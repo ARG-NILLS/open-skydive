@@ -14,6 +14,49 @@ function harness(extra = {}, config = {}) {
   return { session, actions, states }
 }
 
+test('an explicit Edge URL replaces the old approval and opens once without a model or pointer input', async () => {
+  const opened = []
+  const { session, actions, states } = harness(
+    { openAddress: async (address) => opened.push(address) },
+    { desktop: true, mode: 'vision', countdown: false },
+  )
+  const previous = session.submitActions([click])
+  assert.equal(session.state.phase, 'review')
+  const oldId = session.state.id
+  const oldStates = states.length
+  await session.submit('在edge浏览器打开www.baidu.com')
+  session.review(oldId, true)
+  await previous
+  assert.deepEqual(opened, [{ url: 'https://www.baidu.com/', edge: true }])
+  assert.deepEqual(actions, [])
+  assert.deepEqual(states.slice(oldStates).map(({ phase }) => phase), ['running', 'done'])
+  assert.equal(session.state.report.requests.length, 0)
+  assert.deepEqual(session.memory, [])
+})
+
+test('a withdrawn address never reaches the browser or the planner, including typed vision requests', async () => {
+  const calls = []
+  const { session } = harness(
+    {
+      openAddress: async () => calls.push('browser'),
+      plan: async () => {
+        calls.push('plan')
+        return [done]
+      },
+    },
+    { mode: 'vision', desktop: true, incremental: false },
+  )
+  for (const voice of [false, true]) {
+    for (const text of ['打开 https://example.com/a，先别打开', '在 Edge 打开www.example.com取消', 'open https://example.com then cancel']) {
+      await session.submit(text, { voice })
+      assert.equal(session.state.phase, 'idle')
+    }
+  }
+  assert.deepEqual(calls, [])
+  await session.submit('打开 https://example.com/a，如果登录了再打开')
+  assert.deepEqual(calls, ['plan'])
+})
+
 test('MCP commands stay local, require review and cannot resume after takeover', async () => {
   let plans = 0
   const { session, actions } = harness(

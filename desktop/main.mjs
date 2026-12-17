@@ -7,7 +7,8 @@ import { speechEvidence, SpeechTurns } from './duplex.mjs'
 import { IncrementalPlan, speechRoute, VoiceOnset } from './incremental.mjs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join, dirname } from 'node:path'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { promisify } from 'node:util'
 import { createSetup } from './setup.mjs'
 import { probeConnection } from './probe.mjs'
@@ -471,6 +472,23 @@ async function planNativeDual(task, scene, run, signal, retried = false) {
 const host = {
   timing,
   focusToken,
+  async openAddress({ url, edge }, signal) {
+    signal.throwIfAborted()
+    try {
+      if (!edge || process.platform === 'win32') {
+        await shell.openExternal(edge ? 'microsoft-edge:' + url : url)
+      } else if (process.platform === 'darwin') {
+        await promisify(execFile)('/usr/bin/open', ['-b', 'com.microsoft.edgemac', url], { signal, timeout: 10000 })
+      } else {
+        const browser = spawn('/usr/bin/microsoft-edge', [url], { detached: true, stdio: 'ignore' })
+        await once(browser, 'spawn')
+        browser.unref()
+      }
+    } catch {
+      signal.throwIfAborted()
+      throw Error(edge ? '无法打开 Microsoft Edge，请检查是否已安装' : '无法打开默认浏览器')
+    }
+  },
   watchPlanning({ frame, compact, initialFocus, ...options }) {
     // Local only. Reuse the speech sampler when active, but require each
     // acquisition to start after the check. Never start a second video feed.
@@ -1143,6 +1161,9 @@ async function configure(options, notify = true) {
           }
         },
         user: ({ onPanel, changedFocus }) => {
+          // The OS is opening an explicit URL. There is no pending pointer or
+          // keyboard input for physical mouse movement to take over.
+          if (session.task?.navigation) return
           if (
             session.state.phase !== 'review' ||
             changedFocus ||

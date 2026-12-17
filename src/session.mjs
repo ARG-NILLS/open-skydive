@@ -1,7 +1,7 @@
 import { action, delay, describe, needsReview, ocrTarget, visibleOnly } from './actions.mjs'
 import { PlanningTurn, StalePlan, untilAbort } from './planning-turn.mjs'
 import { Activity } from './activity.mjs'
-import { quickPlan } from './fast.mjs'
+import { browserAddress, quickPlan, withdrawnAddress } from './fast.mjs'
 import { planLocal, withdrawn } from './local.mjs'
 
 export const COUNTDOWN_MS = 2500
@@ -418,6 +418,7 @@ export class Session {
     if (!text || text.length > 2500) return this.stop('请输入 1 到 2500 个字符')
     if (
       /^(停止|停下|取消|stop|cancel)[。.!！]?$/i.test(text) ||
+      (this.config.desktop && withdrawnAddress(text)) ||
       ((this.config.mode === 'local' || (voice && this.config.incremental)) && withdrawn(text))
     )
       return this.stop()
@@ -437,17 +438,22 @@ export class Session {
     if (prev && !revisions) this.remember(prev, '已被新指令打断')
     const previous = this.scroll
     this.scroll = null
+    // Direct URL commands are accepted only here, from a complete user request.
+    // Model actions and MCP actions cannot dispatch browser launches.
+    const navigation = this.host.openAddress && this.config.desktop && !this.config.guide &&
+      this.config.quick !== false && !revisions && !flow?.started ? browserAddress(goal) : null
     this.task = {
-      activity: (voice && !revisions && voiceActivity) || new Activity(),
+      activity: (voice && !revisions && !navigation && voiceActivity) || new Activity(),
       goal,
       revisions,
       revisionTarget: revisions ? prev.revisionTarget : undefined,
       voice,
-      flow: revisions ? undefined : flow,
+      flow: revisions || navigation ? undefined : flow,
       history: [],
       pending: [],
       rounds: 0,
-      local: this.config.mode === 'local',
+      local: this.config.mode === 'local' || !!navigation,
+      ...(navigation && { navigation, external: true }),
     }
     // A local follow-up can only use the immediately preceding scroll. Never
     // include its direction or timestamp in the task given to a model planner.
@@ -553,6 +559,16 @@ export class Session {
   }
 
   async runTask(task, cfg, previous, parent) {
+    if (task.navigation) {
+      task.activity.route = 'local'
+      this.update('running', '正在打开网址', { kind: 'navigate' })
+      parent.throwIfAborted()
+      await untilAbort(this.host.openAddress(task.navigation, parent), parent)
+      parent.throwIfAborted()
+      this.update('done', '已将网址交给浏览器')
+      this.controller = this.task = null
+      return
+    }
     while (true) {
       parent.throwIfAborted()
       let signature

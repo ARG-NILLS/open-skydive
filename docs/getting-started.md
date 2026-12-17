@@ -23,6 +23,8 @@ Check the yellow background, **08.24** and the sticker. **Export** saves an edit
 
 **The selection limits screenshots and pointer targets. Keystrokes go to the focused window.** Choose **Cancel** for a wrong target. Move the mouse to pause, then click **Resume**. Press **Esc twice within one second** to exit. One **Esc** stops the task and mutes the mic. Completed actions stay in effect.
 
+With desktop control and local shortcuts enabled, a direct request such as `Open https://example.com in Edge` sends that address to the installed browser. Model-proposed clicks and typing still follow the review settings.
+
 ## 3. Let a model see your screen
 
 <a id="model-setup"></a>
