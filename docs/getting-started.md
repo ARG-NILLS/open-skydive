@@ -25,7 +25,34 @@ Check the yellow background, **08.24** and the sticker. **Export** saves an edit
 
 ## 3. Let a model see your screen
 
-In 0.5.0, click **Home** on the canvas. Start with **Single** to let one vision model plan the next step.
+<a id="model-setup"></a>
+
+### Configure your vision model
+
+From the practice canvas, click **Home** to return to the launch screen. Open **More settings → Model connection** to see all providers.
+
+- **DeepSeek Vision** is the default at first launch. The app selects DeepSeek V4.1 Flash (`deepseek-flash`) automatically. Click **Create a DeepSeek API key**, paste the key itself and click **Test connection**. You can also choose **DeepSeek Vision** in **Model connection**. [DeepSeek API keys](https://platform.deepseek.com/api_keys)
+- For **OpenAI**, click **Use OpenAI** at launch or select **OpenAI** in **Model connection**. Choose `gpt-6.1-terra` (default), `gpt-6-luna`, `gpt-6.2-sol`, or **Custom model ID**. Custom models need image input and JSON output on the Responses API. Paste the API key itself, usually beginning with `sk-`. Use a project with access to that model. Usage is billed through the API platform. [OpenAI API keys](https://platform.openai.com/api-keys)
+- For a third-party service, choose **Compatible service**. Enter its **Base URL** (for example, `https://api.example.com/v1`), replace **Model ID** with the exact ID from the provider and paste its **API key**. For vision, the service must accept images and return JSON through `/v1/responses`. Remote addresses in this form require HTTPS. HTTP works on loopback addresses such as `127.0.0.1`.
+- **Anthropic Claude**, **OpenRouter**, **Ollama** and **LM Studio** each have their own provider option. Start Ollama or LM Studio locally, enter the installed vision model ID and use the prefilled local URL. Leave the key blank if your local server allows it.
+
+In the v0.5.0 release, use **More settings → Model connection**, type the model ID for OpenAI and run the text-based **Test connection**. The launch shortcuts, OpenAI presets and official image tests shown here are available when running the updated source. [Run from source](../README.md#build)
+
+### Test the connection and choose what to share
+
+1. In **Model connection**, click **Test connection**, then **Use connection** when the test passes. The official DeepSeek and OpenAI tests send a built-in image with a fixed text prompt. Other providers are checked with a text prompt.
+2. Set **Target** to **Primary display**. Use **Select area** to limit screenshots to an area or leave the full primary display selected. Review the sharing scope, then click **Allow screenshots & control**. To share the full primary display from the DeepSeek launch form, click **Allow screenshots and desktop control** after the image test.
+3. With the field guide visible, try `Circle the start time`. Review each proposed click before approving.
+
+Keys last until you quit by default. If system encryption is available, you can choose to remember the key. Applying a new connection replaces any saved one. [Launch-time configuration](../.env.example)
+
+**Privacy** — Vision tasks share screenshots, commands, partial transcripts and recent actions with your provider. Enabling early location sends DeepSeek a screenshot when the mic opens. API fees may apply.
+
+<img src="media/launch-en.png" width="560" alt="Launch screen with Single, Dual, speech download and practice canvas">
+
+### Choose Single or Dual
+
+Start with **Single** to let one vision model plan the next step. Set the mode on the launch screen or under **Execution mode** in the controls.
 
 **Dual** also sends workspace screenshots and speech transcripts to Valen 4B by default. It checks intent, targets, risk and visible results. A disagreement blocks the click. Desktop clicks still require your approval. Extra requests can add latency and cost.
 
@@ -35,21 +62,10 @@ During a task, say “Revise: keep the title but use the evening slot.” A reco
 
 **Upgrading from 0.4.0?** Speech recognition now runs locally. Install the speech pack to use the microphone. Direct audio connections to Gemini Live and OpenAI Realtime have been removed. If you saved a Gemini connection, choose a supported provider in **More settings → Model connection** and test the new connection.
 
-**Using OpenAI?** Click **Use OpenAI** on the launch screen and pick a model. Start with **GPT-6.1 Terra** or choose **Custom model ID** for another model that supports image input and JSON output on the Responses API. Paste the key itself (usually starts with `sk-`) from the [OpenAI API keys page](https://platform.openai.com/api-keys), then click **Test connection → Use connection**. The OpenAI API has its own project permissions and billing.
-
-**Choose what to share**
-
-- **Selected area** — Start with **More settings → Model connection**. Choose a provider, enter your key and click **Test connection → Use connection**. Choose **Select area**, check the selection and click **Allow screenshots & control**.
-- **Entire primary display** — DeepSeek V4.1 Flash is the default. Click **Create a DeepSeek API key** on the launch screen, paste the key, and click **Test connection**. Once the image test passes, click **Allow screenshots and desktop control**.
-
-With the field guide visible, try `Circle the start time`. Review each proposed click before approving.
-
-<img src="media/launch-en.png" width="560" alt="Current launch screen with Single, Dual, speech download and practice canvas">
-
-**Privacy** — Connection tests send a fixed text prompt. For DeepSeek and OpenAI, the test includes a built-in image. Vision tasks share screenshots, commands, partial transcripts and recent actions with your provider. Enabling early location sends DeepSeek a screenshot when the mic opens. API fees may apply. Keys last until you quit by default. Applying a new connection replaces any saved one.
-
 <details>
 <summary>Optional goal checks for DeepSeek Flash text mode</summary>
+
+With **Compatible service**, `deepseek-v4.1-flash` and IDs with a four-digit suffix such as `deepseek-v4.1-flash-1214` use OCR text through `/v1/chat/completions`.
 
 When goal checks are enabled, the app can verify favorite, unfavorite and reset actions locally on the practice canvas. For other tasks the verifier evaluates the goal against current OCR text or canvas state while the planner prepares the next step. The planner continues on timeout or insufficient evidence. Checks are off by default. Enabling them uses Valen unless you configure `SKYDIVE_GOAL_DECIDER=jev` and `TYPESAFE_API_KEY`. In the original window, start a correction with `Revise:` while a task is active or paused.
 
@@ -83,6 +99,6 @@ Choose **Set up speech → Download speech pack** on the canvas or **Download ·
 ## Troubleshooting
 
 - **Window won't respond.** macOS requires Accessibility and Screen Recording under Privacy & Security. Use a non-elevated window on Windows. Linux needs X11, libX11 and libXtst. Use the canvas on Wayland.
-- **Connection fails.** Check network access, key, quota and model permissions. A successful test only verifies a text response.
+- **Connection fails.** Check network access, the API key, quota and model permissions. If a compatible provider passes its text test but vision tasks fail, check image input and JSON output on the selected API route.
 - **Wrong target.** Narrow the selection while keeping nearby labels visible.
 - **Speech download fails.** Downloads use GitHub directly. If it is slow, [enable mirror selection or install offline](packaging.md#optional-speech-pack).

@@ -68,8 +68,8 @@ Open **♫ Moon Beat** from the installed practice canvas or [try the online can
 
 ## Use a vision model
 
-1. **Choose a mode.** Start with **Single** and enter your DeepSeek API key. By default, **Dual** also shares workspace screenshots and transcripts with Valen to check intent, click targets and results.
-2. **Choose what to share.** Close private windows first. **Allow screenshots and desktop control** shares the entire primary display. To share less, configure your connection under **More settings** first, then select an area.
+1. **Connect a model.** Start with the default DeepSeek Vision, choose **Use OpenAI**, or add a compatible endpoint in **More settings → Model connection**. [Model setup guide](docs/getting-started.md#model-setup)
+2. **Choose a mode and sharing area.** Start with **Single**. By default, **Dual** also shares workspace screenshots and transcripts with Valen to check intent, click targets and results. Close private windows before sharing. **Allow screenshots and desktop control** shares the entire primary display. Use **Select area** in settings to share a smaller area.
 3. **Give a command.** Type directly, or download the 134 MB speech pack and click the microphone. Focus the target window. Try `Circle the search box` first.
 
 **Pause or exit.** Review the target before each click. Keystrokes go to the focused window. Move the pointer to pause. Press **Esc** once to interrupt or twice within a second to exit desktop control.
