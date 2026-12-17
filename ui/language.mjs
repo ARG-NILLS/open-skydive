@@ -311,7 +311,7 @@ const setupErrors = {
   'Choose a provider.': '请选择服务商',
   'Enter a valid API key.': '请输入有效的 API 密钥',
   'Enter a valid model ID.': '请检查模型名称',
-  'Use an HTTPS base URL or local HTTP.': '请使用 HTTPS 服务地址。HTTP 仅限本机。',
+  'Use an HTTPS base URL or local/private-network HTTP.': '请使用 HTTPS 服务地址。HTTP 仅限本机或内网。',
   'Secure storage is unavailable.': '系统加密存储不可用',
   'Could not update the saved connection.': '无法更新已保存的连接',
 }
