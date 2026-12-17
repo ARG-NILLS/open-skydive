@@ -18,8 +18,8 @@
 
 <a id="product-demo"></a>
 <p align="center">
-  <img src="docs/media/open-skydive-demo-en.gif" width="840" alt="Adjust Chrome settings and switch music modes by voice, then move the pointer to take over">
-  <br><a href="https://raw.githubusercontent.com/Valen-Team/open-skydive/v0.5.0/docs/media/open-skydive-demo-en.gif">Open animated GIF</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/open-skydive-demo-en.mp4"><b>Download the 80-second demo with sound</b></a> (MP4, 12 MB)
+  <img src="docs/media/open-skydive-demo-en.gif" width="840" alt="Navigate Chrome settings, turn on Rave mode, change two seats to three and move the mouse to take over">
+  <br><a href="docs/media/open-skydive-demo-en.gif?raw=true">Open the 32-second GIF</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/open-skydive-demo-en.mp4"><b>Download the 80-second demo with sound</b></a> (MP4, 12 MB)
   <br><sub>Edited desktop footage with synthetic speech, automated approvals and a scripted poster edit.</sub>
 </p>
 

@@ -18,8 +18,8 @@
 
 <a id="product-demo"></a>
 <p align="center">
-  <img src="docs/media/open-skydive-demo-zh.gif" width="840" alt="用语音调整 Chrome 设置、切换音乐模式，再移动鼠标接管桌面">
-  <br><a href="https://raw.githubusercontent.com/Valen-Team/open-skydive/v0.5.0/docs/media/open-skydive-demo-zh.gif">打开 GIF 动图</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/open-skydive-demo-zh.mp4"><b>下载 80 秒有声演示</b></a>（MP4，约 12 MB）
+  <img src="docs/media/open-skydive-demo-zh.gif" width="840" alt="连续切换 Chrome 设置，打开电音模式，把两人连座改成三人连座，最后移动鼠标接管桌面">
+  <br><a href="docs/media/open-skydive-demo-zh.gif?raw=true">查看 32 秒动图</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/open-skydive-demo-zh.mp4"><b>下载 80 秒有声演示</b></a>（MP4，约 12 MB）
   <br><sub>桌面实录剪辑，使用合成语音和脚本确认。海报编辑由脚本提交本地指令。</sub>
 </p>
 
