@@ -4,7 +4,7 @@
 
 ## 1. Edit a poster offline
 
-**No account, key, speech pack or desktop permissions needed.** Launch 0.5.0 and choose **Open practice canvas**. The [standalone HTML](open-skydive.html?raw=true) supports in-page exercises only.
+**No account, key, speech pack or desktop permissions needed.** Launch 0.6.0 and choose **Open practice canvas**. The [standalone HTML](open-skydive.html?raw=true) supports in-page exercises only.
 
 Open **♫ Moon Beat → Poster**, paste this command and press Enter.
 
@@ -38,7 +38,7 @@ From the practice canvas, click **Home** to return to the launch screen. The lau
 - For a third-party service, choose **Custom endpoint**. Enter its **Base URL** (for example, `https://api.example.com/v1`), exact **Model ID** and **API key**. Select the **API protocol** documented by the service. **Responses** uses `/v1/responses` for vision and **Chat Completions** uses `/v1/chat/completions`. The model must accept images and return JSON for desktop vision. Use HTTPS for public endpoints. HTTP is allowed on localhost and private IP addresses, but it sends the API key and request data unencrypted.
 - **Anthropic Claude**, **OpenRouter**, **Ollama** and **LM Studio** each have their own provider option. Start Ollama or LM Studio locally, enter the installed vision model ID and use the prefilled local URL. Leave the key blank if your local server allows it.
 
-In the v0.5.0 release, use **More settings → Model connection**, type the model ID for OpenAI and run the text-based **Test connection**. The launch shortcuts, OpenAI presets and official image tests shown here are available when running the updated source. [Run from source](../README.md#build)
+**Upgrading from 0.5.0?** Check any OpenAI model ID you entered manually. If the model is unavailable, choose **OpenAI** at launch, select a model you can access, run **Test connection**, then choose **Apply connection**.
 
 ### Test the connection and choose what to share
 
