@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { loadConfig } from './config.mjs'
 import { isLoopbackUrl, isPrivateNetworkUrl } from './chat-vision.mjs'
 
-const invalidUrl = 'Use an HTTPS base URL or local/private-network HTTP.'
+const invalidUrl = 'Use an HTTPS base URL or HTTP with localhost or a private IP address.'
 const unavailable = 'Secure storage is unavailable.'
 const failed = 'Could not update the saved connection.'
 const digest = (value) => createHash('sha256').update(value).digest('hex')

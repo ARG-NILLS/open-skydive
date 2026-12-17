@@ -132,8 +132,8 @@ const translations = {
   'LM Studio（本地免密）': 'LM Studio (Local · No key)',
   兼容视觉模型: 'Compatible Vision',
   '可选（本机或内网无需密钥）': 'Optional (no key needed on local or private networks)',
-  '仅向本机或内网模型服务发送固定短文本，可不填密钥。':
-    'Sends a short text probe to your local or private-network server; API key is optional.',
+  '请使用本机地址或内网 IP。测试会发送固定短文本和已填写的密钥。HTTP 为明文传输。':
+    'Use localhost or a private IP address. The test sends fixed text and any key you enter. HTTP is unencrypted.',
   环境与权限自检: 'System & permission check',
   重新检查: 'Re-check',
   '正在检查环境…': 'Checking environment…',
@@ -335,7 +335,7 @@ const setupErrors = {
   'Choose a provider.': '请选择服务商',
   'Enter a valid API key.': '请输入有效的 API 密钥',
   'Enter a valid model ID.': '请检查模型名称',
-  'Use an HTTPS base URL or local/private-network HTTP.': '请使用 HTTPS 服务地址。HTTP 仅限本机或内网。',
+  'Use an HTTPS base URL or HTTP with localhost or a private IP address.': '请使用 HTTPS 服务地址。HTTP 仅限本机或内网 IP 地址。',
   'Secure storage is unavailable.': '系统加密存储不可用',
   'Could not update the saved connection.': '无法更新已保存的连接',
 }

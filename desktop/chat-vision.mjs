@@ -24,20 +24,13 @@ function isPrivateIpv4([a, b, c, d]) {
   )
 }
 
-// Private-network hosts are allowed for intranet model endpoints (for example a
-// company LAN server). Public HTTP stays rejected so API keys are not sent in
-// cleartext over the internet.
+// Only IP literals establish a private destination. Even a short name or a
+// name ending in .lan can resolve to a public address.
 export function isPrivateNetworkUrl(value) {
   const url = value instanceof URL ? value : URL.parse(typeof value === 'string' ? value.trim() : '')
   if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return false
-  let host = url.hostname.toLowerCase()
-  const trailingDot = host.endsWith('.')
-  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1)
-  if (trailingDot) host = host.slice(0, -1)
-  if (!host || host.startsWith('.') || host.includes('..')) return false
-  const suffixes = ['.local', '.lan', '.home', '.home.arpa', '.internal', '.intranet', '.corp', '.localdomain']
-  if (suffixes.some((suffix) => host.length > suffix.length && host.endsWith(suffix))) return true
-  if (host.includes(':')) {
+  if (url.hostname.startsWith('[')) {
+    const host = url.hostname.slice(1, -1)
     // IPv6 unique-local fc00::/7 and link-local fe80::/10.
     const first = Number.parseInt(host.split(':')[0] || '0', 16)
     if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80) return true
@@ -48,10 +41,8 @@ export function isPrivateNetworkUrl(value) {
     const low = Number.parseInt(mapped[2], 16)
     return isPrivateIpv4([high >> 8, high & 0xff, low >> 8, low & 0xff])
   }
-  if (!host.includes('.'))
-    return !trailingDot && host !== 'localhost' && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(host)
-  if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return false
-  return isPrivateIpv4(host.split('.').map(Number))
+  if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(url.hostname)) return false
+  return isPrivateIpv4(url.hostname.split('.').map(Number))
 }
 
 // Generic OpenAI-compatible Chat Completions vision planner (Ollama, LM Studio,

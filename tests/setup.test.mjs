@@ -110,7 +110,17 @@ test('invalid replacement cannot borrow prior credentials or alter a saved conne
   for (const baseUrl of [
     '',
     'http://example.org',
+    'http://ai/v1',
+    'http://com/v1',
+    'http://vllm:8000/v1',
+    'http://gpu-node-01:11434/v1',
+    'http://model.local:8000/v1',
+    'http://model.lan:8000/v1',
+    'http://model.internal:8000/v1',
+    'http://model.home.arpa:8000/v1',
+    'http://model.corp:8000/v1',
     'http://8.8.8.8/v1',
+    'http://[::ffff:8.8.8.8]/v1',
     'http://172.32.0.1/v1',
     'http://100.128.0.1/v1',
     'http://[2001:db8::1]/v1',
@@ -131,8 +141,6 @@ test('invalid replacement cannot borrow prior credentials or alter a saved conne
   assert.equal(c.config, active)
   assert.equal(readFileSync(file, 'utf8'), record)
   assert.equal(isPrivateNetworkUrl('http://[::ffff:192.168.1.1]:8000/v1'), true)
-  assert.equal(isPrivateNetworkUrl('http://vllm:8000/v1'), true)
-  assert.equal(isPrivateNetworkUrl('http://gpu-node-01:11434/v1'), true)
   for (const baseUrl of [
     'http://localhost:3000/v1',
     'http://com./v1',
@@ -166,12 +174,8 @@ test('invalid replacement cannot borrow prior credentials or alter a saved conne
     'http://[fd00::1]:8000/v1',
     'http://[fc12:3456::1]:8000/v1',
     'http://[fe80::1]:8000/v1',
-    'http://vllm:8000/v1',
-    'http://model.local:8000/v1',
-    'http://model.lan:8000/v1',
-    'http://model.internal:8000/v1',
-    'http://model.home.arpa:8000/v1',
-    'http://model.corp:8000/v1',
+    'http://[::ffff:192.168.1.1]:8000/v1',
+    'https://model.lan:8000/v1',
     'http://[::1]/v1',
     'http://127.0.0.1/path',
     'https://api.example.org',

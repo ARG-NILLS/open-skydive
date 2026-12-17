@@ -53,7 +53,23 @@ test('Chat visual fallback only requests one independent target and can resolve 
   assert.deepEqual(actions.map(({ name, x, y }) => [name, x, y]), [['mark', 300, 400]])
 })
 
-test('Ollama and LM Studio allow keyless loopback connections while remote hosts require a key', async () => {
+test('hostnames cannot enable keyless chat or receive screenshots based on their spelling', async () => {
+  let sent = false
+  for (const baseUrl of ['http://ai', 'http://vllm:8000', 'http://model.lan', 'https://model.internal']) {
+    const config = loadConfig('/missing', { CHAT_BASE_URL: baseUrl })
+    assert.equal(modelMenu(config).chat, undefined)
+    assert.throws(() => selectModel(config, 'chat'), /未配置/)
+    await assert.rejects(
+      planChatVision({ chatUrl: config.chatUrl, model: 'test' }, { config: {} }, IMAGE, undefined, () => {
+        sent = true
+      }),
+      /API 密钥/,
+    )
+  }
+  assert.equal(sent, false)
+})
+
+test('Ollama and LM Studio allow keyless loopback and private IP connections', async () => {
   assert.equal(isLoopbackUrl('http://127.0.0.1:11434/v1'), true)
   assert.equal(isLoopbackUrl('http://localhost:1234/v1'), true)
   assert.equal(isLoopbackUrl('http://[::1]:11434/v1'), true)
