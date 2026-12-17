@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { delay, observedLabel, ocrTarget } from '../src/actions.mjs'
+import { delay, isAxClick, observedLabel, ocrTarget } from '../src/actions.mjs'
 import { checkReplan, checkRisk, confirmListSelection, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, riskReview, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
 import { DuplexPreview } from './duplex-preview.mjs'
@@ -18,7 +18,8 @@ import { viewport } from '../src/viewport.mjs'
 import { canvasGoal, canvasGoalMet, paletteNames } from '../src/canvas-state.mjs'
 import { Session, defaults } from '../src/session.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
-import { snapshot, visualEvidence, compareEvidence, inspectTarget, selectionPanels, revalidateAction } from './capture.mjs'
+import { snapshot, snapshotWithMeta, visualEvidence, compareEvidence, inspectTarget, selectionPanels, revalidateAction } from './capture.mjs'
+import { captureDesktopSample, createAxCollector, observeDesktopFrame } from './ax.mjs'
 import { VisualStream } from './visual-stream.mjs'
 import { watchPlanning } from './planning-watch.mjs'
 import { VoiceFlow, awaitingReplacement, literalClicks } from './voice-flow.mjs'
@@ -27,7 +28,7 @@ import { Control } from './control.mjs'
 import { defaultVisionSlot, loadConfig, modelMenu, selectModel } from './config.mjs'
 import { createOcrReader, resolveLabel } from './ocr.mjs'
 import { screenRows, textPlan } from './text-model.mjs'
-import { nativePlanner as createNativePlanner, verifyScreenGoal, visualReviewer } from './native-route.mjs'
+import { nativePlanner as createNativePlanner, supportsAxTree, verifyScreenGoal, visualReviewer } from './native-route.mjs'
 import { landmarks } from './landmarks.mjs'
 import { indexDeepSeek } from './deepseek-vision.mjs'
 import { ControlIndex } from './control-index.mjs'
@@ -77,6 +78,7 @@ let selecting = null
 let win,
   overlay,
   control,
+  axCollector,
   bridge,
   geometry,
   shortcut = '',
@@ -140,75 +142,90 @@ function timing(stage, start) {
     console.info('timing', stage, Math.round(performance.now() - start))
 }
 
+function getAxCollector() {
+  if (!control || !session.config.axTree || !supportsAxTree()) return null
+  if (!axCollector) axCollector = createAxCollector()
+  return axCollector
+}
+
 // Only a digest crosses the observation boundary. Never cache a previous frame as new evidence.
 const digest = (value) => createHash('sha256').update(value).digest('hex')
 async function observeFrame(task, signal, compact) {
   let after = task.inputAt ?? -Infinity
   const previous = task.history.at(-1)
-  // The watcher and pre-dispatch checks need evidence in all desktop modes.
-  // Keep the stronger post-click effect requirement on its original routes.
-  const checking = task.priorEvidence && previous?.name === 'click' && !task.config.localOcr &&
-    (task.flow || task.config.brain === 'dual')
+  const provider = task.config.mode === 'vision' ? selectModel(config, task.config.modelSlot) : null
+  const checking =
+    task.priorEvidence &&
+    previous?.name === 'click' &&
+    !task.config.localOcr &&
+    (task.flow || task.config.brain === 'dual' || isAxClick(previous))
   const literal = checking && !task.flow && !requiresSave(task.goal) && literalClicks(task)
-  let evidence, change
-  const frame = await task.observeAfterInput(
-    async () => {
-      const frame = await recentImage(signal, compact, after)
-      // An unchanged retry may bypass sufficient(). Do not attribute a
-      // transient pressed-state frame to a later, reverted observation.
-      evidence = undefined
-      change = undefined
-      task.targetUpdated = false
-      after = performance.now()
-      // A cleared canvas preview can survive for one compositor frame. Read
-      // again only on mismatch. Reuse still requires an exact digest match.
-      const draft = !control && currentDraft(task)
-      if (draft?.route === 'vision' && draft.job?.target && draft.job.scene !== digest(frame))
-        return image(signal, compact)
-      return frame
-    },
+  return observeDesktopFrame({
+    task,
+    signal,
+    compact,
+    hasControl: !!control,
     digest,
-    (sample) => {
-      if (!checking) return true
-      evidence = targets.describeFrame(sample)
-      change = compareEvidence(task.priorEvidence, evidence, previous, {
-        allowListUpdate: task.flow
-          ? !task.flow.tail && task.flow.index < task.flow.units.length
-          : task.history.length < (literal?.length ?? 0),
+    describeFrame: (sample) => targets.describeFrame(sample),
+    allowListUpdate: task.flow
+      ? !task.flow.tail && task.flow.index < task.flow.units.length
+      : task.history.length < (literal?.length ?? 0),
+    allowDistantChange: Boolean(control && task.config.fastDecision && !task.voice && !task.flow && !literal),
+    earlyCheckWait: Boolean(task.config.fastDecision && (literal || task.flow?.sequence || task.flow?.started)),
+    canRecordAx: () => Boolean(control && task.config.axTree && session.config.axTree && supportsAxTree()),
+    async captureSample() {
+      const sample = await captureDesktopSample({
+        task,
+        provider,
+        signal,
+        compact,
+        recentImage: async (sig, cmp) => {
+          const frame = await recentImage(sig, cmp, after)
+          after = performance.now()
+          const draft = !control && currentDraft(task)
+          if (draft?.route === 'vision' && draft.job?.target && draft.job.scene !== digest(frame))
+            return image(sig, cmp)
+          return frame
+        },
+        captureWithMeta: async (sig, cmp) => {
+          control.assertDisplay()
+          const meta = await snapshotWithMeta(electron, control, win, session.config.region, sig, cmp)
+          after = performance.now()
+          return meta
+        },
+        focusToken,
+        getPanelBounds: () => win.getBounds(),
+        getArea: () => control.area,
+        getDisplay: () => control.display,
+        assertDisplay: () => control.assertDisplay(),
+        getAxCollector,
       })
-      task.targetUpdated = change.target
-      // The first compositor frame can be a pressed button with the old
-      // page still underneath. Use the existing bounded second observation
-      // before binding another request to that in-between state.
-      if (task.config.fastDecision && (literal || task.flow?.sequence || task.flow?.started) &&
-          performance.now() - task.inputAt < 100) return false
-      return change.relevant
+      return sample
     },
-  )
-  // A typed desktop task can update a status or details panel away from
-  // the click. Let the semantic checks inspect that fresh frame.
-  task.distantChange = change?.changed && !change.relevant && control && task.config.fastDecision &&
-    !task.voice && !task.flow && !literal
-  if (checking && !change?.relevant && !task.distantChange) {
-    const { flow } = task
-    const ack = executedActions.get(task.activity)
-    const completed = flow?.ended && flow.sequence && !flow.tail && flow.index === flow.units.length
-      ? flow.completed.at(-1)
-      : literal && literal.length === task.history.length && ack?.scene?.literalIndex === literal.length - 1
-        ? literal.at(-1) : null
-    if (!task.config.fastDecision || ack?.action !== previous || !completed?.label ||
-        completed.gesture !== 'click' || completed.desired || requiresSave(task.goal) ||
-        !compareEvidence(task.priorEvidence, evidence, previous, { allowListUpdate: true }).relevant)
-      throw Error('未能确认目标变化，请检查屏幕')
-    task.verifySelection = completed.label
-  }
-  if (control && !task.config.guide) {
-    const next = evidence || targets.describeFrame(frame)
-    if (!next) throw Error('屏幕帧已过期，请重新下令')
-    task.recordEvidence(next)
-    task.observedEvidence = next
-  }
-  return frame
+    fallbackCheck(evidence, prev) {
+      const { flow } = task
+      const ack = executedActions.get(task.activity)
+      const completed =
+        flow?.ended && flow.sequence && !flow.tail && flow.index === flow.units.length
+          ? flow.completed.at(-1)
+          : literal && literal.length === task.history.length && ack?.scene?.literalIndex === literal.length - 1
+            ? literal.at(-1)
+            : null
+      if (
+        !task.config.fastDecision ||
+        ack?.action !== prev ||
+        !completed?.label ||
+        completed.gesture !== 'click' ||
+        completed.desired ||
+        requiresSave(task.goal) ||
+        !compareEvidence(task.priorEvidence, evidence, prev, { allowListUpdate: true }).relevant
+      ) {
+        return false
+      }
+      task.verifySelection = completed.label
+      return true
+    },
+  })
 }
 
 const focusToken = () => control && (win.isFocused() ? control.target : control.driver.foreground())
@@ -545,6 +562,12 @@ const host = {
   clearPreview() {
     mark({ name: 'clearPreview' })
   },
+  hitTest(request, signal) {
+    if (!control || !session.config.axTree || !supportsAxTree() || !axCollector) {
+      return Promise.resolve({ ok: false, reason: 'ax_unavailable' })
+    }
+    return axCollector.hitTest({ ...request, excludePid: process.pid }, signal)
+  },
   async recheck(before, a, signal, compact) {
     mark({ name: 'clearPreview' })
     // Approval may have been open for minutes. Clear the overlay, acquire
@@ -786,7 +809,12 @@ const host = {
     }
     const inference = performance.now()
     const native = nativePlanner(task.config.modelSlot, provider)
-    const view = { ...task, controls: control ? undefined : (scene?.controls ?? geometry) }
+    const axContext = control && task.config.axTree && !scene ? task.axContext : null
+    const view = {
+      ...task,
+      controls: control ? undefined : (scene?.controls ?? geometry),
+      axContext: axContext ?? undefined,
+    }
     const actions = scene
       ? await planNativeDual(view, scene, native, signal)
       : await task.streamActions(
@@ -1017,6 +1045,10 @@ function dispose() {
   stopMic()
   speech.close()
   session.forget()
+  if (axCollector) {
+    void axCollector.close()
+    axCollector = null
+  }
   control?.close()
   control = null
   if (overlay && !overlay.isDestroyed()) overlay.destroy()
@@ -1260,6 +1292,7 @@ function permissionHandlers() {
 }
 
 function capabilities() {
+  const axSupported = supportsAxTree()
   return {
     connection: setup.status(),
     canInstallVoice: !config.voicePath,
@@ -1273,6 +1306,11 @@ function capabilities() {
     hotkey: shortcut,
     voiceHotkey: voiceShortcut,
     platform: process.platform,
+    axTree: {
+      supported: axSupported,
+      disabledByEnv: process.env.SKYDIVE_AX_TREE === '0',
+      trusted: axSupported ? Boolean(systemPreferences.isTrustedAccessibilityClient?.(false)) : false,
+    },
   }
 }
 

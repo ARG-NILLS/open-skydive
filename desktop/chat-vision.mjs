@@ -94,6 +94,7 @@ export async function planChatVision(provider, task, image, signal, send = fetch
     ;({ res, data, axContext } = await requestPlan(task, combined, request, { protocol: 'chat' }))
   } catch (e) {
     signal?.throwIfAborted()
+    if (e?.message === '无障碍观测已失效') throw e
     throw Error(e.name === 'TimeoutError' ? '模型 45 秒内没有响应' : '模型连接失败，请检查网络和基础地址')
   }
   signal?.throwIfAborted()

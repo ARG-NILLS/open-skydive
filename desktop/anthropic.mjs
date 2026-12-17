@@ -51,6 +51,7 @@ export async function planAnthropic(provider, task, image, signal, send = fetch)
     ;({ res, data, axContext } = await requestPlan(task, combined, request, { protocol: 'anthropic' }))
   } catch (e) {
     signal?.throwIfAborted()
+    if (e?.message === '无障碍观测已失效') throw e
     throw Error(e.name === 'TimeoutError' ? 'Anthropic 45 秒内没有响应' : 'Anthropic 连接失败或响应无效')
   }
   signal?.throwIfAborted()
