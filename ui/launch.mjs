@@ -1,6 +1,7 @@
 import { en, t, connectionMessage, probeMessage } from './language.mjs'
 
 const $ = (id) => document.getElementById(id)
+const providerButtons = { launchDeepSeek: 'deepseek', launchOpenAI: 'openai', launchCustom: 'proxy' }
 
 export function preferredBrain() {
   return localStorage.getItem('brain') === 'dual' ? 'dual' : 'single'
@@ -52,7 +53,7 @@ export function createLaunch({ call, connected, settings, practice }) {
         ? slot === 'deepseek'
           ? t('DeepSeek 视觉')
           : model.model
-        : t('请在更多设置中选择视觉模型')
+        : t('请选择视觉模型')
     const endpoint = ['primary', 'alternate'].includes(slot) ? caps.endpoint : model?.endpoint
     const recipient = slot && slot !== 'deepseek' ? endpoint : 'DeepSeek'
     $('launchDisclosure').hidden = !ready && !needsKey
@@ -66,7 +67,7 @@ export function createLaunch({ call, connected, settings, practice }) {
     $('launchTest').disabled = busy || !hasKey
     for (const id of [
       'launchKey',
-      'launchOpenAI',
+      ...Object.keys(providerButtons),
       'launchDeepSeekKeys',
       'launchPersist',
       'launchUnlock',
@@ -195,20 +196,17 @@ export function createLaunch({ call, connected, settings, practice }) {
     show(false)
     practice()
   }
-  $('launchOpenAI').onclick = () => {
+  function openSettings(slot, provider) {
     $('launchKey').value = ''
     $('launchPrelocate').checked = false
     resetTest()
     update()
-    settings(null, brain, 'openai')
+    settings(slot, brain, provider)
   }
-  $('launchSettings').onclick = () => {
-    $('launchKey').value = ''
-    $('launchPrelocate').checked = false
-    resetTest()
-    update()
-    settings($('launchReady').hidden ? null : caps.defaultVisionSlot, brain)
+  for (const [id, provider] of Object.entries(providerButtons)) {
+    $(id).onclick = () => openSettings(null, provider)
   }
+  $('launchSettings').onclick = () => openSettings($('launchReady').hidden ? null : caps.defaultVisionSlot)
   return {
     show,
     refresh(next, voiceState) {

@@ -838,7 +838,7 @@ if (native) {
         if (provider) {
           $('provider').value = provider
           $('provider').onchange()
-          $('openaiModel').focus()
+          $({ deepseek: 'apiKey', openai: 'openaiModel', proxy: 'baseUrl' }[provider]).focus()
         } else {
           $('provider').focus()
         }
@@ -863,9 +863,27 @@ if (native) {
     const openai = $('provider').value === 'openai'
     const preset = openai && !!$('openaiModel').value
     $('modelIdLabel').hidden = $('modelId').hidden = $('modelId').disabled = preset
-    $('modelIdLabel').textContent = t(openai ? '自定义模型 ID' : '主模型')
   }
   $('openaiModel').onchange = showModelInput
+  function updateProtocol() {
+    const provider = $('provider').value
+    const custom = provider === 'proxy'
+    const customChat = custom && $('apiProtocol').value === 'chat'
+    const localChat = provider === 'ollama' || provider === 'lmstudio'
+    $('secondLabel').hidden =
+      $('secondModel').hidden =
+      $('secondModel').disabled =
+        !(provider === 'openai' || (custom && !customChat))
+    const imageTest = provider === 'openai' || provider === 'deepseek' || customChat
+    $('testNote').textContent = imageTest
+      ? t('测试只发送内置图片和固定短文本，可能产生 API 费用。')
+      : localChat
+        ? t('仅向本机模型服务发送固定短文本，无需密钥。')
+        : t('测试会给主模型发送固定短文本，不含画面或声音。可能产生费用。')
+    if (custom) $('testNote').textContent += ' ' + t('请先核对服务地址，测试会将密钥发给该服务。')
+    if (provider === 'deepseek') $('testNote').textContent += ' ' + t('应用连接后，请先确认画面共享范围。')
+  }
+  $('apiProtocol').onchange = updateProtocol
   $('createProviderKey').onclick = () => call('openApiKeys', $('provider').value).catch(report)
   $('provider').onchange = () => {
     const provider = $('provider').value
@@ -873,14 +891,14 @@ if (native) {
     resetProbe()
     $('connectionError').hidden = true
     const localChat = provider === 'ollama' || provider === 'lmstudio'
-    const needsBase = provider === 'proxy' || localChat
+    const custom = provider === 'proxy'
+    const needsBase = custom || localChat
     const fixedModel = provider === 'deepseek' ? 'deepseek-flash' : null
     const defaultModels = {
       anthropic: 'claude-sonnet-4-5',
       openrouter: 'anthropic/claude-sonnet-4.5',
       ollama: 'qwen2.5vl',
       lmstudio: 'qwen2.5-vl-7b-instruct',
-      proxy: 'deepseek-v4.1-flash',
     }
     const defaultUrls = {
       ollama: 'http://127.0.0.1:11434/v1',
@@ -889,15 +907,13 @@ if (native) {
     $('baseLabel').hidden = $('baseUrl').hidden = $('baseUrl').disabled = !needsBase
     $('baseUrl').required = needsBase
     $('baseUrl').value = defaultUrls[provider] || ''
+    $('protocolLabel').hidden = $('apiProtocol').hidden = $('apiProtocol').disabled = !custom
+    $('apiProtocol').value = 'responses'
     $('openaiModelLabel').hidden = $('openaiModel').hidden = $('openaiModel').disabled = !openai
     $('openaiModel').value = DEFAULT_OPENAI_MODEL
     $('modelId').value = fixedModel || defaultModels[provider] || ''
     $('modelId').readOnly = !!fixedModel
     showModelInput()
-    $('secondLabel').hidden =
-      $('secondModel').hidden =
-      $('secondModel').disabled =
-        !['openai', 'proxy'].includes(provider)
     $('secondModel').value = $('apiKey').value = ''
     $('apiKey').required = !localChat
     $('apiKey').placeholder = openai ? 'sk-…' : localChat ? t('可选（本机无需密钥）') : t('输入新密钥')
@@ -914,13 +930,7 @@ if (native) {
     } else {
       $('apiKey').removeAttribute('aria-describedby')
     }
-    $('testNote').textContent = officialVision
-      ? t('测试只发送内置图片和固定短文本，可能产生 API 费用。')
-      : localChat
-        ? t('仅向本机模型服务发送固定短文本，无需密钥。')
-        : t('测试会给主模型发送固定短文本，不含画面或声音。可能产生费用。') +
-          (provider === 'proxy' ? ' ' + t('请先核对服务地址，测试会将密钥发给该服务。') : '')
-    if (fixedModel) $('testNote').textContent += ' ' + t('应用连接后，请先确认画面共享范围。')
+    updateProtocol()
   }
   $('provider').onchange()
   $('providerForm').oninput = () => {
@@ -941,6 +951,7 @@ if (native) {
     return {
       provider: $('provider').value,
       baseUrl: $('baseUrl').value,
+      protocol: $('apiProtocol').value,
       token: $('apiKey').value,
       model: $('modelId').disabled ? $('openaiModel').value : $('modelId').value,
       alternate: $('secondModel').value,

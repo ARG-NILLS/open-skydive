@@ -42,11 +42,13 @@
         <button id="launchPractice" class="outline" aria-describedby="launchPracticeHint">进入练习画布</button>
         <p id="launchPracticeHint">无需 API 密钥或桌面权限。</p>
       </div>
+      <div class="launchProviders" role="group" aria-label="模型连接">
+        <button id="launchDeepSeek" type="button" class="outline" aria-controls="modelHelp">DeepSeek</button>
+        <button id="launchOpenAI" type="button" class="outline" aria-controls="modelHelp">OpenAI</button>
+        <button id="launchCustom" type="button" class="outline" aria-controls="modelHelp">自定义服务</button>
+      </div>
       <div id="launchCredentials">
-        <div class="between">
-          <label for="launchKey">DeepSeek API 密钥</label>
-          <button id="launchOpenAI" type="button" class="setupLink">使用 OpenAI</button>
-        </div>
+        <label for="launchKey">DeepSeek API 密钥</label>
         <input id="launchKey" type="password" maxlength="4096" autocomplete="off" spellcheck="false" placeholder="粘贴 API 密钥" aria-describedby="launchKeyHint">
         <p id="launchKeyHint">默认使用 DeepSeek V4.1 Flash。粘贴 DeepSeek 开放平台创建的 API 密钥。</p>
         <div class="between launchConnectionActions">
@@ -150,13 +152,18 @@
             <option value="openrouter">OpenRouter</option>
             <option value="ollama">Ollama（本地免密）</option>
             <option value="lmstudio">LM Studio（本地免密）</option>
-            <option value="proxy">兼容服务</option>
+            <option value="proxy">自定义服务</option>
           </select>
           <label id="baseLabel" for="baseUrl" hidden>服务地址</label>
           <input type="url" id="baseUrl" disabled hidden placeholder="https://example.com/v1" maxlength="2048">
+          <label id="protocolLabel" for="apiProtocol" hidden>API 协议</label>
+          <select id="apiProtocol" disabled hidden>
+            <option value="responses">Responses</option>
+            <option value="chat">Chat Completions</option>
+          </select>
           <label id="openaiModelLabel" for="openaiModel" hidden>主模型</label>
           <select id="openaiModel" disabled hidden>
-            <option value="">自定义模型 ID</option>
+            <option value="">手动输入模型 ID</option>
           </select>
           <label id="modelIdLabel" for="modelId">主模型</label>
           <input id="modelId" required maxlength="160" spellcheck="false">

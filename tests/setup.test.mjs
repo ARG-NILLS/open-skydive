@@ -49,6 +49,23 @@ function fixture(t) {
   return { directory, file, safeStorage, start }
 }
 
+test('a custom Chat Completions connection keeps its vision route after restoring', (t) => {
+  const { start } = fixture(t)
+  const setup = start()
+  const draft = { ...proxy, protocol: 'chat', model: 'deepseek-v4.1-flash-1017' }
+  assert.throws(() => setup.save({ ...draft, protocol: 'other' }), /API protocol/)
+  setup.save(draft)
+  const restored = start().config
+  assert.equal(defaultVisionSlot(restored), 'chat')
+  const model = selectModel(restored, 'chat')
+  assert.equal(model.chatUrl.href, 'https://new.invalid/private/v1/chat/completions')
+  assert.equal(model.model, draft.model)
+  assert.equal(model.chatKey, draft.token)
+  assert.equal(model.textOnly, false)
+  assert.equal(restored.alternate, null)
+  assert(!JSON.stringify(modelMenu(restored)).includes(draft.token))
+})
+
 test('switching credentials rebuilds provider settings and never returns a key over IPC', (t) => {
   const { start, file, directory } = fixture(t)
   writeFileSync(join(directory, '.env'), 'AUTH_TOKEN=sentinel')

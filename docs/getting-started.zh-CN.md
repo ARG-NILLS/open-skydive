@@ -29,18 +29,18 @@
 
 ### 配置视觉模型
 
-在练习画布点 **返回首页**。打开 **更多设置 → 模型连接** 可以查看所有服务商选项。
+在练习画布点 **返回首页**。首页始终显示 **DeepSeek**、**OpenAI** 和 **自定义服务**。打开 **更多设置 → 模型连接** 可以查看所有服务商选项。
 
 - 首次启动默认使用 **DeepSeek 视觉**，应用会自动选择 DeepSeek V4.1 Flash（`deepseek-flash`）。点 **创建 DeepSeek API 密钥**，粘贴密钥本身，再点 **测试连接**。也可以在 **模型连接** 里选择 **DeepSeek 视觉**。[DeepSeek API 密钥页面](https://platform.deepseek.com/api_keys)
-- 使用 **OpenAI** 时，点首页的 **使用 OpenAI**，或在 **模型连接** 里选 **OpenAI**。可选 `gpt-6.1-terra`（默认）、`gpt-6-luna`、`gpt-6.2-sol` 或 **自定义模型 ID**。自定义模型需要支持 Responses API 的图片输入和 JSON 输出。粘贴密钥本身（通常以 `sk-` 开头），确认该 API 项目有权使用所选模型。请求通过 API 平台计费。[OpenAI API 密钥页面](https://platform.openai.com/api-keys)
-- 接入第三方服务时，选 **兼容服务**，填写 **服务地址**（例如 `https://api.example.com/v1`），把 **主模型** 改成服务商给出的准确模型 ID，再粘贴该服务的 **API 密钥**。使用视觉功能需要服务通过 `/v1/responses` 接收图片并返回 JSON。界面配置的远程地址必须使用 HTTPS。`127.0.0.1` 等本机回环地址可以使用 HTTP。
+- 使用 **OpenAI** 时，点首页的 **OpenAI**，或在 **模型连接** 里选 **OpenAI**。可选 `gpt-6.1-terra`（默认）、`gpt-6-luna`、`gpt-6.2-sol` 或 **手动输入模型 ID**。自定义模型需要支持 Responses API 的图片输入和 JSON 输出。粘贴密钥本身（通常以 `sk-` 开头），确认该 API 项目有权使用所选模型。请求通过 API 平台计费。[OpenAI API 密钥页面](https://platform.openai.com/api-keys)
+- 接入第三方服务时，选 **自定义服务**，填入 **服务地址**（例如 `https://api.example.com/v1`）、服务商提供的 **主模型** ID 和 **API 密钥**。按服务商文档选择 **API 协议**。**Responses** 的视觉接口为 `/v1/responses`，**Chat Completions** 的视觉接口为 `/v1/chat/completions`。桌面视觉功能需要模型支持图片输入和 JSON 输出。界面配置的远程地址必须使用 HTTPS。`127.0.0.1` 等本机回环地址可以使用 HTTP。
 - **Anthropic Claude**、**OpenRouter**、**Ollama** 和 **LM Studio** 都有单独的服务商选项。先在本机启动 Ollama 或 LM Studio，再填入已安装的视觉模型 ID，沿用预填的本机地址。如果本机服务无需鉴权，密钥可以留空。
 
 如果用的是 v0.5.0 安装包，可以到 **更多设置 → 模型连接** 手动填写 OpenAI 模型 ID，再运行仅发送文字的 **测试连接**。首页快捷入口、OpenAI 模型预设和官方图片测试可在更新后的源码版使用。[从源码运行](../README.zh-CN.md#build)
 
 ### 测试连接并选择共享范围
 
-1. 在 **模型连接** 里点 **测试连接**，通过后点 **应用连接**。DeepSeek 和 OpenAI 官方连接会发送一张内置图片和固定短文本。其他服务商通过固定短文本测试回复。
+1. 在 **模型连接** 里点 **测试连接**，通过后点 **应用连接**。DeepSeek 和 OpenAI 官方连接以及自定义 **Chat Completions** 连接会发送一张内置图片和固定短文本。其他连接通过固定短文本测试回复。
 2. 将 **操作范围** 设为 **主屏幕**。点 **框选工作区** 可以只分享选区，也可以保持整个主屏。核对共享范围后点 **允许截图并控制**。如果在 DeepSeek 首页表单测试后要直接共享整个主屏，点 **允许截图并开启桌面控制**。
 3. 让屏幕显示上面的徒步手册，试试 `圈出出发时间`。确认点击前请核对目标。
 
@@ -65,7 +65,7 @@
 <details>
 <summary>DeepSeek Flash 文本模式的可选核验</summary>
 
-在 **兼容服务** 里填写 `deepseek-v4.1-flash` 或带四位数字后缀的 ID（例如 `deepseek-v4.1-flash-1214`），会通过 `/v1/chat/completions` 发送 OCR 文字。
+在 **自定义服务** 中选择 **Responses** 时，`deepseek-v4.1-flash` 和带四位数字后缀的 ID 沿用原有的 OCR 文本路径。如果这类模型的部署支持图片输入，可以选 **Chat Completions** 使用视觉功能。
 
 开启「用决策模型核对任务结果」后，应用可在本地检查练习画布上的收藏、取消收藏和重置。其他任务由核验模型根据目标和当前 OCR 文字或画布状态判断，同时规划模型准备下一步。证据不足或超时就由规划模型继续。此选项默认关闭。启用后默认使用 Valen，也可配置 `SKYDIVE_GOAL_DECIDER=jev` 和 `TYPESAFE_API_KEY`。执行中或暂停后，可在原窗口用「改口」修改任务。
 
