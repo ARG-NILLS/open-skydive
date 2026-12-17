@@ -1161,6 +1161,9 @@ async function configure(options, notify = true) {
           }
         },
         user: ({ onPanel, changedFocus }) => {
+          // The OS is opening an explicit URL. There is no pending pointer or
+          // keyboard input for physical mouse movement to take over.
+          if (session.task?.navigation) return
           if (
             session.state.phase !== 'review' ||
             changedFocus ||
