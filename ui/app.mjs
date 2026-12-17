@@ -7,7 +7,7 @@ import { showReport } from './activity.mjs'
 import { icons } from './icons.mjs'
 import { ink } from './ink.mjs'
 import { anchors, bounds, canvasControls, perform, setupLab, cancelLab } from './lab.mjs'
-import { createLaunch, preferredBrain, dualDisclosure } from './launch.mjs'
+import { createLaunch, preferredBrain, preferredTaskReview, dualDisclosure } from './launch.mjs'
 import { openMic, endMic } from './media.mjs'
 
 const $ = (id) => document.getElementById(id)
@@ -172,8 +172,10 @@ function render(state) {
   $('dismiss').hidden = review || ['paused', 'running', 'thinking'].includes(phase)
   if (review) {
     const ms = state.countdownMs > 0 ? state.countdownMs : 0
-    $('allow').textContent = t(ms ? '立即执行' : '确认执行')
-    if (ms) {
+    $('allow').textContent = t(state.taskReview ? '允许连续输入' : ms ? '立即执行' : '确认执行')
+    if (state.taskReview) {
+      $('why').textContent = t('允许本条指令在当前应用连续输入文字和使用导航键。点击、提交和提示复核的动作需另行确认。')
+    } else if (ms) {
       const deadline = performance.now() + ms
       const tick = () => {
         const left = Math.max(0.1, (deadline - performance.now()) / 1000).toFixed(1)
@@ -310,12 +312,15 @@ function notice() {
   incrementalOptions(model, desktop)
   $('advancedMode').textContent = $('continuous').checked ? t('语音分步执行') : ''
   const dual = !$('brainBox').hidden && $('brain').value === 'dual'
-  $('fastClicks').disabled = dual || $('continuous').checked
+  $('taskReviewBox').hidden = !desktop || !model || dual || $('guide').checked
+  const groupReview = !$('taskReviewBox').hidden && $('taskReview').checked
+  $('fastClicks').disabled = dual || $('continuous').checked || groupReview
   if ($('fastClicks').disabled) $('fastClicks').checked = false
   $('fastBox').hidden = !desktop || $('guide').checked || $('fastClicks').disabled
   const parts = []
   if (dual && !$('guide').checked) parts.push(dualDisclosure(mode !== 'valen' && caps.fastDecider))
   if (desktop && $('continuous').checked && !$('guide').checked) parts.push(t('边说边执行，点击需确认。'))
+  if (groupReview) parts.push(t('单脑文字任务可合并确认连续键盘输入。点击仍需逐次确认。'))
   if (desktop && $('guide').checked) parts.push(t('只在屏幕上标注，不点击或输入。1 秒内双按 Esc 退出。'))
   else if (desktop)
     parts.push(
@@ -462,6 +467,7 @@ function showSettings(desktop = cfg.desktop) {
   $('modelHelp').hidden = !native || cfg.desktop
   $('settings').scrollTop = 0
   $('fastClicks').checked = cfg.fastClicks
+  $('taskReview').checked = preferredTaskReview()
   $('verifyGoal').checked = cfg.verifyGoal === true
   $('incremental').checked = cfg.incremental === true && (vision || desktop === cfg.desktop)
   $('continuous').checked = cfg.continuous === true && vision
@@ -1110,12 +1116,15 @@ $('apply').onclick = async () => {
       instructions: $('instructions').value,
       guide: $('guide').checked,
       fastClicks: !$('fastBox').hidden && $('fastClicks').checked,
+      taskReview: !$('taskReviewBox').hidden && $('taskReview').checked,
       continuous,
       prelocate: continuous && canPrelocate() && $('prelocate').checked,
       ...(continuous && { countdown: false }),
       verifyGoal,
       incremental: !verifyGoal && !$('incrementalBox').hidden && $('incremental').checked,
     })
+    if (!$('taskReviewBox').hidden)
+      localStorage.setItem('groupKeyboardApproval', $('taskReview').checked ? 'on' : 'off')
     if (!$('launch').hidden && !cfg.desktop) launch.show(false)
   } catch (e) {
     closeSettings()
@@ -1152,7 +1161,7 @@ function changeScope() {
 }
 $('mode').onchange = changeRoute
 for (const id of ['target', 'localOcr']) $(id).onchange = changeScope
-for (const id of ['brain', 'fastClicks', 'verifyGoal', 'quick']) $(id).onchange = notice
+for (const id of ['brain', 'fastClicks', 'taskReview', 'verifyGoal', 'quick']) $(id).onchange = notice
 $('instructions').oninput = notice
 $('guide').onchange = () => {
   $('continuous').checked = false

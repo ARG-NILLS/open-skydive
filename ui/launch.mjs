@@ -7,6 +7,10 @@ export function preferredBrain() {
   return localStorage.getItem('brain') === 'dual' ? 'dual' : 'single'
 }
 
+export function preferredTaskReview() {
+  return localStorage.getItem('groupKeyboardApproval') === 'on'
+}
+
 export function dualDisclosure(fast) {
   if (!fast) return t('同一模型独立核对点击位置，共用密钥，可能额外计费。')
   const name = [fast.name, fast.model].filter(Boolean).join(' · ')
@@ -29,6 +33,7 @@ export function createLaunch({ call, connected, settings, practice }) {
     $('brainSingle').setAttribute('aria-pressed', String(!dual))
     $('brainDual').setAttribute('aria-pressed', String(dual))
     $('brainHint').textContent = dual ? dualDisclosure(caps?.fastDecider) : t('一个视觉模型直接定位目标，响应更快。')
+    update()
   }
   $('brainSingle').onclick = () => setBrain('single')
   $('brainDual').onclick = () => setBrain('dual')
@@ -58,8 +63,12 @@ export function createLaunch({ call, connected, settings, practice }) {
     const recipient = slot && slot !== 'deepseek' ? endpoint : 'DeepSeek'
     $('launchDisclosure').hidden = !ready && !needsKey
     $('launchDisclosure').textContent = en
-      ? `Audio stays local. ${recipient} receives partial transcripts, commands, recent actions and main screen images. API fees may apply. Steps can run as you speak. Approve clicks. Press Esc twice to exit.`
-      : `语音在本机识别。${recipient} 接收转写片段、指令、近期操作和主屏截图，可能计费。边说边执行，点击需确认。双按 Esc 退出。`
+      ? `Audio stays local. ${recipient} receives partial transcripts, commands, recent actions and main screen images. API fees may apply. Steps can run as you speak. Press Esc twice to exit.`
+      : `语音在本机识别。${recipient} 接收转写片段、指令、近期操作和主屏截图，可能计费。边说边执行。双按 Esc 退出。`
+    const reviewNote = brain === 'single' && preferredTaskReview()
+      ? '单脑文字任务可合并确认连续键盘输入。点击仍需逐次确认。'
+      : '核对后确认点击。'
+    $('launchDisclosure').textContent += ' ' + t(reviewNote)
     if (endpoint?.startsWith('http:')) $('launchDisclosure').textContent += t('当前连接使用明文 HTTP。')
     $('launchPrelocateRow').hidden = !needsKey && !(ready && slot === 'deepseek')
     const hasKey = !!$('launchKey').value.trim()
@@ -105,10 +114,7 @@ export function createLaunch({ call, connected, settings, practice }) {
     $('launchPersist').checked = $('launchPrelocate').checked = false
     $('launchError').hidden = true
     resetTest()
-    if (visible) {
-      setBrain(preferredBrain())
-      update()
-    }
+    if (visible) setBrain(preferredBrain())
   }
 
   async function begin(unlock) {
@@ -145,6 +151,7 @@ export function createLaunch({ call, connected, settings, practice }) {
         prelocate: modelSlot === 'deepseek' && prelocate,
         quick: true,
         fastClicks: false,
+        taskReview: brain === 'single' && preferredTaskReview(),
         countdown: false,
       })
     } catch (e) {

@@ -182,11 +182,22 @@ export function describe(a) {
 export function needsReview(a, config) {
   if (!config.desktop || visibleOnly.has(a.name)) return false
   if (a.review) return true
-  // Even after opting in to fast navigation, keystrokes and text are always reviewed.
+  // The fast-click setting never authorizes keyboard input.
   return (
     ['key', 'type', 'drag', 'rightClick', 'doubleClick'].includes(a.name) ||
     (a.name === 'click' && !config.fastClicks)
   )
+}
+
+const navigationKeys = new Set([
+  'tab', 'shift+tab', 'left', 'right', 'up', 'down', 'home', 'end', 'pageup', 'pagedown',
+  'primary+a',
+])
+
+export function canShareTaskApproval(a) {
+  // A foreground token cannot prove which window or button is under a click.
+  if (a.review || a[ocrTarget]) return false
+  return a.name === 'type' || (a.name === 'key' && navigationKeys.has(a.key))
 }
 
 export function delay(ms, signal) {

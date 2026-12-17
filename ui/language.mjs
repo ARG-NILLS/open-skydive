@@ -19,6 +19,13 @@ const translations = {
   语音与操作选项: 'Speech and action options',
   语音分步执行: 'Act as you speak',
   '边说边执行，点击需确认。': 'Steps can run as you speak. Clicks need approval.',
+  合并确认连续键盘输入: 'Group keyboard approvals',
+  允许连续输入: 'Allow typing',
+  '允许本条指令在当前应用连续输入文字和使用导航键。点击、提交和提示复核的动作需另行确认。':
+    'Allow consecutive typing and navigation keys in this app for this request. Approve clicks, submissions and flagged actions separately.',
+  '单脑文字任务可合并确认连续键盘输入。点击仍需逐次确认。':
+    'Typed Single requests can group keyboard approvals. Each click still needs approval.',
+  '核对后确认点击。': 'Review clicks before approving them.',
   返回首页: 'Home',
   更多设置: 'More settings',
   '边说边操作，随时接管桌面。': 'Control your desktop as you speak. Take over anytime.',
