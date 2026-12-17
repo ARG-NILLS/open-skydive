@@ -59,21 +59,25 @@ function connection(input) {
     if (!isLoopbackUrl(url) && !isPrivateNetworkUrl(url)) throw Error(invalidUrl)
     return { provider, token, model, alternate: '', baseUrl: url }
   }
+  const protocol = provider === 'proxy' ? input.protocol ?? 'responses' : null
+  if (provider === 'proxy' && !['responses', 'chat'].includes(protocol)) throw Error('Choose an API protocol.')
+  const baseUrl = provider === 'proxy' ? proxyUrl(input.baseUrl) : ''
+  if (protocol === 'chat') return { provider, token, model, protocol, baseUrl }
   const alternate =
     input.alternate == null || (typeof input.alternate === 'string' && !input.alternate.trim())
       ? ''
       : modelId(input.alternate)
-  return { provider, token, model, alternate, baseUrl: provider === 'proxy' ? proxyUrl(input.baseUrl) : '' }
+  return { provider, token, model, alternate, baseUrl, ...(protocol && { protocol }) }
 }
 
 export function draftConfig(input, base = {}) {
-  const { provider, token, baseUrl, model, alternate } = connection(input)
+  const { provider, token, baseUrl, model, alternate, protocol } = connection(input)
   // Neither the project .env nor inherited variables may fill missing keys.
   const local = { SKYDIVE_ASR_DIR: base.voicePath, SKYDIVE_OCR_LANG: base.ocrLang, VALEN_DISABLED: '1' }
   if (provider === 'deepseek') return loadConfig(devNull, { ...local, DEEPSEEK_API_KEY: token })
   if (provider === 'anthropic')
     return loadConfig(devNull, { ...local, ANTHROPIC_API_KEY: token, ANTHROPIC_MODEL: model })
-  if (provider === 'openrouter' || provider === 'ollama' || provider === 'lmstudio')
+  if (protocol === 'chat' || provider === 'openrouter' || provider === 'ollama' || provider === 'lmstudio')
     return loadConfig(devNull, { ...local, CHAT_BASE_URL: baseUrl, CHAT_MODEL: model, CHAT_API_KEY: token })
   return loadConfig(devNull, {
     ...local,

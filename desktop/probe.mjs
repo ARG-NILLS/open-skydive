@@ -31,7 +31,7 @@ function failure(status, imageProbe) {
   return 'model'
 }
 
-async function checkConnection(config, signal, send, openai) {
+async function checkConnection(config, signal, send, { openai, customChat }) {
   const deepseek = !!config.deepseekKey
   const anthropic = !!config.anthropicKey
   const chatApi = !!config.chatUrl
@@ -89,6 +89,21 @@ async function checkConnection(config, signal, send, openai) {
         },
       ],
     }
+  } else if (customChat) {
+    body = {
+      model,
+      temperature: 0,
+      max_tokens: 512,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: imagePrompt },
+            { type: 'image_url', image_url: { url: testImage } },
+          ],
+        },
+      ],
+    }
   } else if (anthropic) {
     body = { model, max_tokens: 16, messages: [{ role: 'user', content: prompt }] }
   } else if (chat) {
@@ -118,7 +133,7 @@ async function checkConnection(config, signal, send, openai) {
   })
   if (!res.ok) {
     await res.body?.cancel()
-    return failure(res.status, openai || deepseek)
+    return failure(res.status, openai || deepseek || customChat)
   }
   // A custom endpoint may serve a login page or an unbounded stream.
   if (!res.body) return 'invalid'
@@ -165,13 +180,18 @@ async function checkConnection(config, signal, send, openai) {
         .map((b) => b.text)
         .join('')
     : chatContent
+  const completedChat =
+    (choice?.finish_reason === 'stop' || choice?.finish_reason === 'end_turn' || (chatApi && !choice?.finish_reason)) &&
+    nonempty(chatText)
+  if (customChat) {
+    return completedChat && !choice?.message?.refusal
+      ? imageResult(chatText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''))
+      : 'invalid'
+  }
   const completed = anthropic
     ? Array.isArray(result?.content) && result.content.some((b) => b?.type === 'text' && nonempty(b.text))
     : chat
-      ? (choice?.finish_reason === 'stop' ||
-          choice?.finish_reason === 'end_turn' ||
-          (chatApi && !choice?.finish_reason)) &&
-        nonempty(chatText)
+      ? completedChat
       : result?.status === 'completed' &&
         Array.isArray(result.output) &&
         result.output.some(
@@ -187,11 +207,12 @@ async function checkConnection(config, signal, send, openai) {
 export async function probeConnection(input, { send = fetch, timeout } = {}) {
   const config = draftConfig(input)
   const openai = input.provider === 'openai'
+  const customChat = input.provider === 'proxy' && input.protocol === 'chat'
   const controller = new AbortController()
   const { signal } = controller
-  const timer = setTimeout(() => controller.abort(), timeout ?? (openai ? 30000 : 12000))
+  const timer = setTimeout(() => controller.abort(), timeout ?? (openai || customChat ? 30000 : 12000))
   try {
-    return await checkConnection(config, signal, send, openai)
+    return await checkConnection(config, signal, send, { openai, customChat })
   } catch {
     if (signal.aborted) return 'timeout'
     return 'network'
