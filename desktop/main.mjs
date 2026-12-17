@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { delay, ocrTarget } from '../src/actions.mjs'
-import { checkReplan, checkRisk, confirmListSelection, stepEvidence, createDecider, decideSpeech, decisionReviewer, expectedEffect, routeSpeech } from './dual-brain.mjs'
-import { decisionProvider, developmentDecisions } from './decision-provider.mjs'
+import { checkReplan, checkRisk, confirmListSelection, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, routeSpeech } from './dual-brain.mjs'
+import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
 import { DuplexPreview } from './duplex-preview.mjs'
 import { speechEvidence, SpeechTurns } from './duplex.mjs'
 import { IncrementalPlan, speechRoute, VoiceOnset } from './incremental.mjs'
@@ -26,11 +26,11 @@ import { Control } from './control.mjs'
 import { defaultVisionSlot, loadConfig, modelMenu, selectModel } from './config.mjs'
 import { createOcrReader, resolveLabel } from './ocr.mjs'
 import { screenRows, textPlan } from './text-model.mjs'
-import { executionSettings, nativePlanner as createNativePlanner, visualReviewer } from './native-route.mjs'
+import { nativePlanner as createNativePlanner, visualReviewer } from './native-route.mjs'
 import { landmarks } from './landmarks.mjs'
 import { indexDeepSeek } from './deepseek-vision.mjs'
 import { ControlIndex } from './control-index.mjs'
-import { createGoalVerifier, nativeGoalVerifier, planWithGoalCheck, requiresSave } from './goal-check.mjs'
+import { planWithGoalCheck, requiresSave } from './goal-check.mjs'
 import { MAC_SETTINGS_URLS, runDoctor } from './doctor.mjs'
 import { modelFiles } from './speech.mjs'
 import { startBridge } from './bridge.mjs'
@@ -42,13 +42,27 @@ const nativePlanner = (slot, provider) => createNativePlanner(slot, provider, sc
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const base = loadConfig(join(root, '.env'))
 const development = await developmentDecisions(base, app.isPackaged)
-const goalVerifier = createGoalVerifier(base, development)
-const fastProvider = decisionProvider(base, development)
-const fastDecider = fastProvider && createDecider(fastProvider, fetch, timing)
-const fastGoalVerifier = fastProvider && nativeGoalVerifier(fastProvider)
 let config = base,
+  goalVerifier,
+  fastProvider,
+  fastDecider,
+  fastGoalVerifier,
   setup,
   installing = false
+
+function syncDeciders(next = config) {
+  config = next
+  const deciders = buildDeciders(config, {
+    development: config === base ? development : undefined,
+    send: fetch,
+    timing,
+  })
+  goalVerifier = deciders.goalVerifier
+  fastProvider = deciders.fastProvider
+  fastDecider = deciders.fastDecider
+  fastGoalVerifier = deciders.fastGoalVerifier
+}
+syncDeciders(base)
 const index = join(root, 'ui/index.html')
 const winURL = pathToFileURL(index).href
 const prefs = (file) => ({
@@ -1107,15 +1121,7 @@ function makeStudio() {
 }
 
 async function configure(options, notify = true) {
-  const settings = executionSettings(options, config, !!goalVerifier, !!fastDecider)
-  if (app.isPackaged && ((settings.brain === 'dual' && ['proxy', 'jev-proxy'].includes(base.dualDecider)) ||
-      (options.verifyGoal && base.goalDecider === 'jev-proxy')))
-    throw Error('安装版不支持内部决策代理。使用 Jev 请选择 jev 并设置 TYPESAFE_API_KEY')
-  if (settings.brain === 'dual' && base.dualDecider === 'jev' && !fastProvider)
-    throw Error('请设置 TypeSafe 官方密钥 TYPESAFE_API_KEY 或 JEV_API_KEY 后重启')
-  if (settings.brain === 'dual' && !settings.guide && !fastProvider && base.dualDecider !== 'planner' &&
-      !(base.dualDecider === 'valen' && !base.valenUrl))
-    throw Error('双脑决策服务配置不完整，请检查 SKYDIVE_DUAL_DECIDER、模型地址和密钥')
+  const settings = configureExecution(options, config, { goalVerifier, fastProvider, fastDecider }, app.isPackaged)
   const { region } = settings
   if (region) {
     const d = screen.getPrimaryDisplay()
@@ -1303,7 +1309,7 @@ function register() {
           if (op === 'saveConnection') setup.save(data)
           else if (op === 'unlockConnection') setup.unlock()
           else setup.clear()
-          config = setup.config
+          syncDeciders(setup.config)
           await configure({ ...defaults }, false)
           return capabilities()
         case 'installVoice':
@@ -1415,7 +1421,7 @@ else app.whenReady().then(async () => {
     directory: app.getPath('userData'),
     base,
   })
-  config = setup.config
+  syncDeciders(setup.config)
   Menu.setApplicationMenu(
     process.platform === 'darwin'
       ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
