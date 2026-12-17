@@ -461,7 +461,9 @@ export class Session {
       if (countdownMs > 0) {
         timer = setTimeout(() => this.review(id, true), countdownMs)
       }
-      this.update('review', describe(a), { id, review: a.review || '', countdownMs, ...(grouped && { taskReview: true }) })
+      this.update('review', describe(a), {
+        id, review: a.review || '', countdownMs, ...(grouped && { taskReview: true, kind: a.name }),
+      })
     })
   }
 
@@ -722,14 +724,28 @@ export class Session {
         const error = await checked
         if (error) throw error
       }
+      const groupReview = cfg.taskReview && cfg.desktop && !task.local && !task.voice && !task.flow
+      const groupKeyboard = groupReview && focus != null
+      const hitsProtected = (act) => {
+        const axArea = task.axContext?.scope?.area
+        return (
+          !isAxClick(act) &&
+          cfg.desktop &&
+          clicks.has(act.name) &&
+          act.x != null &&
+          axArea != null &&
+          task.axContext.hitsProtected(toPoint(act, axArea))
+        )
+      }
       if (cfg.fastDecision && !task.local && isInput(a)) {
         if (task.flow?.hold) await task.flow.wait(signal, true)
         assertFocus()
         // A fresh sample and the risk vote are independent read-only work.
         // The approved input still needs its own post-review check.
         const prevAx = a[axTarget]
+        const allowGroupedRisk = groupKeyboard && !isAxClick(a) && !hitsProtected(a)
         const [assessed] = await untilAbort(Promise.all([
-          this.host.assessAction(a, task, signal),
+          this.host.assessAction(a, task, signal, allowGroupedRisk),
           task.turn?.check(a),
         ]), signal)
         if (prevAx && assessed && !assessed[axTarget]) a = action({ ...assessed, [axTarget]: prevAx })
@@ -741,26 +757,20 @@ export class Session {
         const resolved = resolveAxBinding(a, task.axContext)
         if (!resolved || !task.axContext.lock(resolved.id)) throw new StalePlan('ax')
       }
-      const axArea = task.axContext?.scope?.area
-      const protectedHit =
-        !axClick &&
-        cfg.desktop &&
-        clicks.has(a.name) &&
-        a.x != null &&
-        axArea != null &&
-        task.axContext.hitsProtected(toPoint(a, axArea))
+      const protectedHit = hitsProtected(a)
       const forceManual = axClick || protectedHit
       // A closed stream object can already be reviewed. The actuator is
       // still gated by final validation and the pre-dispatch scene check.
-      const groupReview = cfg.taskReview && cfg.desktop && cfg.brain === 'single' && !task.local && !task.voice
-      const shareApproval = !forceManual && groupReview && focus != null && canShareTaskApproval(a)
-      // Only consecutive edits with the same known focus can share approval.
+      const shareApproval = !forceManual && groupKeyboard && canShareTaskApproval(a)
+      // Every click is still shown for review. Its confirmation can also
+      // cover the typing that follows it in the same app unless manual review is forced.
+      const startApproval = !forceManual && groupKeyboard && (shareApproval || (a.name === 'click' && !a.review))
       if (!shareApproval || task.approvedFocus !== focus) task.approvedFocus = undefined
       const review = forceManual
         ? true
         : shareApproval
           ? task.approvedFocus !== focus
-          : needsReview(a, cfg) || (crossCheck && cfg.desktop)
+          : startApproval || needsReview(a, cfg) || (crossCheck && cfg.desktop)
       const recheckTarget = axClick || (review && task.evidence && clicks.has(a.name) && this.host.recheck)
       if (task.turn && a.name !== 'wait') {
         if (!cfg.fastDecision || !isInput(a)) await task.turn.check(a)
@@ -775,7 +785,7 @@ export class Session {
         this.host.preview?.(a)
         signal.throwIfAborted()
         const start = performance.now()
-        const approval = this.ask(a, signal, { grouped: shareApproval, required: groupReview || forceManual }).then(() => {
+        const approval = this.ask(a, signal, { grouped: startApproval, required: groupReview || forceManual }).then(() => {
           signal.throwIfAborted()
           this.host.timing?.('approval', start)
           if (crossCheck) this.update('thinking', '正在核对点击位置…', { checkingTarget: true })
@@ -849,7 +859,7 @@ export class Session {
       }
       assertFocus()
       if (axClick && !resolveAxBinding(a, task.axContext)) throw new StalePlan('ax')
-      if (shareApproval && review) task.approvedFocus = focus
+      if (startApproval && review) task.approvedFocus = focus
       // A takeover can discard an unapproved plan. Count the batch only at its first dispatch.
       if (signature !== undefined) {
         task.repeatedBatch = task.previousBatch === signature

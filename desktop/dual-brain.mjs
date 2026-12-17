@@ -1,5 +1,5 @@
 import { choiceAnswer } from './decision-answer.mjs'
-import { ocrTarget } from '../src/actions.mjs'
+import { canShareTaskApproval, ocrTarget } from '../src/actions.mjs'
 import { matchingLabels } from './ocr.mjs'
 import { queryValen } from './valen-decision.mjs'
 import { voiceLabel } from './voice-intent.mjs'
@@ -382,4 +382,13 @@ export async function checkRisk(decide, { action, scene, signal, activity }) {
   })
   const risk = verdict(answers, question, 0.55)
   return risk === 'low' ? verdict(answers, question, 0.84) : risk
+}
+
+export function riskReview(action, risk, provider, groupKeyboard) {
+  if (action.review) return action.review
+  if (risk === 'needs_review') return provider + ' · 需确认'
+  // The click still has its own prompt. Routine keyboard input can use
+  // the user's scoped approval when the decision provider abstains.
+  const grouped = groupKeyboard && (action.name === 'click' || canShareTaskApproval(action))
+  if (risk === 'unknown' && !grouped) return provider + ' · 风险待确认'
 }

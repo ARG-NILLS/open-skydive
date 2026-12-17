@@ -1,6 +1,6 @@
 import { parseResult } from '../src/actions.mjs'
 import { requestPlan } from './action-stream.mjs'
-import { instructions, requestText, reviewerInstructions, withScreenshotCoordinates } from './vision.mjs'
+import { goalReviewInstructions, instructions, requestText, reviewerInstructions, withScreenshotCoordinates } from './vision.mjs'
 import { enforceVerification, verifyOnly, verifyPrompt, voiceDraft, voiceIntent } from './voice-intent.mjs'
 
 // Use a smaller action vocabulary only for a complete, bounded one-step
@@ -36,6 +36,7 @@ function query(task, indexing) {
     return { prompt: task.streamTag ? prompt + alignment : prompt, text, limit: 40 }
   }
   const text = requestText(task)
+  if (task.verifyingGoal) return { prompt: goalReviewInstructions, text, limit: 128 }
   if (task.reviewing) return { prompt: reviewerInstructions, text, limit: 112 }
   if (verifyOnly(task))
     return { prompt: instructions + '\n' + verifyPrompt, text, limit: 256, verifying: true }
