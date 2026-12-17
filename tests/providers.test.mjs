@@ -106,6 +106,62 @@ test('Ollama and LM Studio allow keyless loopback connections while remote hosts
     },
   )
   assert.equal(probed, 'text')
+
+  const intranet = draftConfig({
+    provider: 'ollama',
+    baseUrl: 'http://192.168.1.20:11434/v1',
+    model: 'qwen2.5vl',
+    token: '',
+  })
+  assert.equal(selectModel(intranet, 'chat').chatUrl.href, 'http://192.168.1.20:11434/v1/chat/completions')
+  assert.equal(modelMenu(intranet).chat.local, false)
+
+  let intranetSeen
+  const intranetActions = await planChatVision(
+    selectModel(intranet, 'chat'),
+    { goal: 'Click Save', config: { desktop: true }, history: [], memory: [], rounds: 1 },
+    IMAGE,
+    new AbortController().signal,
+    async (url, init) => {
+      intranetSeen = { url, headers: init.headers }
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [{ finish_reason: 'stop', message: { content: '{"actions":[{"name":"click","x":120,"y":240}]}' } }],
+        }),
+      }
+    },
+  )
+  assert.equal(intranetSeen.url, 'http://192.168.1.20:11434/v1/chat/completions')
+  assert.equal(intranetSeen.headers.Authorization, undefined)
+  assert.equal(intranetActions[0].name, 'click')
+
+  const intranetProbed = await probeConnection(
+    { provider: 'lmstudio', baseUrl: 'http://10.0.0.8:1234/v1', model: 'qwen2.5-vl-7b', token: '' },
+    {
+      send: async (url, init) => {
+        assert.equal(String(url), 'http://10.0.0.8:1234/v1/chat/completions')
+        assert.equal(init.headers.Authorization, undefined)
+        return {
+          ok: true,
+          body: Readable.from([
+            Buffer.from(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'OK' } }] })),
+          ]),
+        }
+      },
+    },
+  )
+  assert.equal(intranetProbed, 'text')
+
+  await assert.rejects(
+    planChatVision(
+      { chatUrl: 'https://remote.example/v1/chat/completions', model: 'qwen2.5vl', chatKey: '' },
+      { config: {} },
+      IMAGE,
+      new AbortController().signal,
+    ),
+    /API 密钥/,
+  )
 })
 
 test('OpenRouter and native Anthropic Claude send isolated credentials and parse actions', async () => {

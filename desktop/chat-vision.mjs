@@ -13,15 +13,56 @@ export function isLoopbackUrl(value) {
   }
 }
 
+function isPrivateIpv4([a, b, c, d]) {
+  if ([a, b, c, d].some((octet) => octet > 255)) return false
+  return (
+    a === 10 || // RFC 1918 10.0.0.0/8
+    (a === 172 && b >= 16 && b <= 31) || // RFC 1918 172.16.0.0/12
+    (a === 192 && b === 168) || // RFC 1918 192.168.0.0/16
+    (a === 100 && b >= 64 && b <= 127) || // CGNAT 100.64.0.0/10 (e.g. Tailscale)
+    (a === 169 && b === 254) // link-local 169.254.0.0/16
+  )
+}
+
+// Private-network hosts are allowed for intranet model endpoints (for example a
+// company LAN server). Public HTTP stays rejected so API keys are not sent in
+// cleartext over the internet.
+export function isPrivateNetworkUrl(value) {
+  const url = value instanceof URL ? value : URL.parse(typeof value === 'string' ? value.trim() : '')
+  if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return false
+  let host = url.hostname.toLowerCase()
+  const trailingDot = host.endsWith('.')
+  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1)
+  if (trailingDot) host = host.slice(0, -1)
+  if (!host || host.startsWith('.') || host.includes('..')) return false
+  const suffixes = ['.local', '.lan', '.home', '.home.arpa', '.internal', '.intranet', '.corp', '.localdomain']
+  if (suffixes.some((suffix) => host.length > suffix.length && host.endsWith(suffix))) return true
+  if (host.includes(':')) {
+    // IPv6 unique-local fc00::/7 and link-local fe80::/10.
+    const first = Number.parseInt(host.split(':')[0] || '0', 16)
+    if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80) return true
+    // IPv4-mapped ::ffff:a.b.c.d (URL normalises it to ::ffff:xxxx:xxxx).
+    const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host)
+    if (!mapped) return false
+    const high = Number.parseInt(mapped[1], 16)
+    const low = Number.parseInt(mapped[2], 16)
+    return isPrivateIpv4([high >> 8, high & 0xff, low >> 8, low & 0xff])
+  }
+  if (!host.includes('.'))
+    return !trailingDot && host !== 'localhost' && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(host)
+  if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return false
+  return isPrivateIpv4(host.split('.').map(Number))
+}
+
 // Generic OpenAI-compatible Chat Completions vision planner (Ollama, LM Studio,
-// OpenRouter, Qwen-VL, etc.). Empty API keys are permitted on loopback hosts only.
+// OpenRouter, Qwen-VL, etc.). Empty API keys are permitted on loopback and private-network hosts only.
 export async function planChatVision(provider, task, image, signal, send = fetch) {
   signal?.throwIfAborted()
   if (!provider?.chatUrl) throw Error('未配置兼容视觉模型地址')
   const url = provider.chatUrl instanceof URL ? provider.chatUrl : new URL(String(provider.chatUrl))
   if (!['http:', 'https:'].includes(url.protocol)) throw Error('未配置兼容视觉模型地址')
   const key = provider.chatKey?.trim() || ''
-  if (!key && !isLoopbackUrl(url)) throw Error('远程视觉模型需要 API 密钥')
+  if (!key && !isLoopbackUrl(url) && !isPrivateNetworkUrl(url)) throw Error('远程视觉模型需要 API 密钥')
   const model = typeof provider.model === 'string' ? provider.model.trim() : ''
   if (!model) throw Error('未配置兼容视觉模型名称')
   if (typeof image !== 'string' || !/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(image)) {

@@ -131,9 +131,9 @@ const translations = {
   'Ollama（本地免密）': 'Ollama (Local · No key)',
   'LM Studio（本地免密）': 'LM Studio (Local · No key)',
   兼容视觉模型: 'Compatible Vision',
-  '可选（本机无需密钥）': 'Optional (no key needed locally)',
-  '仅向本机模型服务发送固定短文本，无需密钥。':
-    'Sends a short text probe to your local server with no API key.',
+  '可选（本机或内网无需密钥）': 'Optional (no key needed on local or private networks)',
+  '仅向本机或内网模型服务发送固定短文本，可不填密钥。':
+    'Sends a short text probe to your local or private-network server; API key is optional.',
   环境与权限自检: 'System & permission check',
   重新检查: 'Re-check',
   '正在检查环境…': 'Checking environment…',

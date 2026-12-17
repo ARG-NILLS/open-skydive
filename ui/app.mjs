@@ -900,7 +900,7 @@ if (native) {
         !['openai', 'proxy'].includes(provider)
     $('secondModel').value = $('apiKey').value = ''
     $('apiKey').required = !localChat
-    $('apiKey').placeholder = openai ? 'sk-…' : localChat ? t('可选（本机无需密钥）') : t('输入新密钥')
+    $('apiKey').placeholder = openai ? 'sk-…' : localChat ? t('可选（本机或内网无需密钥）') : t('输入新密钥')
     const officialVision = openai || provider === 'deepseek'
     $('providerKeyHelp').hidden = !officialVision
     if (officialVision) {
@@ -917,7 +917,7 @@ if (native) {
     $('testNote').textContent = officialVision
       ? t('测试只发送内置图片和固定短文本，可能产生 API 费用。')
       : localChat
-        ? t('仅向本机模型服务发送固定短文本，无需密钥。')
+        ? t('仅向本机或内网模型服务发送固定短文本，可不填密钥。')
         : t('测试会给主模型发送固定短文本，不含画面或声音。可能产生费用。') +
           (provider === 'proxy' ? ' ' + t('请先核对服务地址，测试会将密钥发给该服务。') : '')
     if (fixedModel) $('testNote').textContent += ' ' + t('应用连接后，请先确认画面共享范围。')

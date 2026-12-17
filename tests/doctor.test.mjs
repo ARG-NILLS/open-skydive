@@ -145,3 +145,21 @@ test('runDoctor keeps POSIX PATH lookup case-sensitive and omits Windows-only en
   assert.equal(seenOptions.windowsHide, true)
   assert.deepEqual(seenOptions.env, { PATH: '/usr/local/bin' })
 })
+
+test('runDoctor recognizes keyless private-network chat models as configured', async () => {
+  const report = await runDoctor({
+    platform: 'linux',
+    nodeVersion: '22.14.0',
+    env: { DISPLAY: ':0' },
+    config: loadConfig('/missing', {
+      VALEN_DISABLED: '1',
+      CHAT_BASE_URL: 'http://192.168.1.20:11434/v1',
+      CHAT_MODEL: 'qwen2.5vl',
+    }),
+    exec: async () => ({ stdout: 'eng\n' }),
+    checkVoice: () => true,
+  })
+  const models = report.checks.find((c) => c.id === 'models')
+  assert.equal(models.status, 'ok')
+  assert.match(models.detail, /Chat \(qwen2\.5vl @ http:\/\/192\.168\.1\.20:11434\)/)
+})

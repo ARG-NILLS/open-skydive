@@ -5,51 +5,13 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSy
 import { devNull } from 'node:os'
 import { join } from 'node:path'
 import { loadConfig } from './config.mjs'
-import { isLoopbackUrl } from './chat-vision.mjs'
+import { isLoopbackUrl, isPrivateNetworkUrl } from './chat-vision.mjs'
 
 const invalidUrl = 'Use an HTTPS base URL or local/private-network HTTP.'
 const unavailable = 'Secure storage is unavailable.'
 const failed = 'Could not update the saved connection.'
 const digest = (value) => createHash('sha256').update(value).digest('hex')
 
-// Private-network HTTP is allowed for intranet model endpoints (for example a
-// company LAN server). Public HTTP stays rejected so API keys are not sent in
-// cleartext over the internet. Hostnames are only trusted for well-known
-// intranet suffixes; anything else must be a literal private/reserved IP.
-export function isPrivateNetworkUrl(value) {
-  const url = value instanceof URL ? value : URL.parse(typeof value === 'string' ? value.trim() : '')
-  if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return false
-  let host = url.hostname.toLowerCase()
-  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1)
-  if (host.endsWith('.')) host = host.slice(0, -1)
-  const suffixes = ['.local', '.lan', '.home', '.home.arpa', '.internal', '.intranet', '.corp', '.localdomain']
-  if (suffixes.some((suffix) => host.length > suffix.length && host.endsWith(suffix))) return true
-  if (host.includes(':')) {
-    // IPv6 unique-local fc00::/7 and link-local fe80::/10.
-    const first = Number.parseInt(host.split(':')[0] || '0', 16)
-    if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80) return true
-    // IPv4-mapped ::ffff:a.b.c.d (URL normalises it to ::ffff:xxxx:xxxx).
-    const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host)
-    if (!mapped) return false
-    const high = Number.parseInt(mapped[1], 16)
-    const low = Number.parseInt(mapped[2], 16)
-    return isPrivateIpv4([high >> 8, high & 0xff, low >> 8, low & 0xff])
-  }
-  const parts = host.split('.')
-  const isOctet = (part) => part.length > 0 && [...part].every((ch) => ch >= '0' && ch <= '9')
-  if (parts.length !== 4 || !parts.every(isOctet)) return false
-  return isPrivateIpv4(parts.map(Number))
-}
-function isPrivateIpv4([a, b, c, d]) {
-  if ([a, b, c, d].some((octet) => octet > 255)) return false
-  return (
-    a === 10 || // RFC 1918 10.0.0.0/8
-    (a === 172 && b >= 16 && b <= 31) || // RFC 1918 172.16.0.0/12
-    (a === 192 && b === 168) || // RFC 1918 192.168.0.0/16
-    (a === 100 && b >= 64 && b <= 127) || // CGNAT 100.64.0.0/10 (e.g. Tailscale)
-    (a === 169 && b === 254) // link-local 169.254.0.0/16
-  )
-}
 function proxyUrl(value) {
   const text = typeof value === 'string' ? value.trim() : ''
   if (
