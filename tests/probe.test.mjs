@@ -18,6 +18,24 @@ const response = {
 }
 const chat = { choices: [{ message: { content: 'OK' }, finish_reason: 'stop' }] }
 
+test('a custom Chat Completions connection uses a built-in vision probe', async () => {
+  const input = { ...draft, protocol: 'chat', model: 'deepseek-v4.1-flash-1017' }
+  const send = async (url, init) => {
+    assert.equal(url.href, 'https://service.invalid/custom/v1/chat/completions')
+    assert.equal(init.headers.Authorization, 'Bearer ' + draft.token)
+    assert.equal(init.redirect, 'error')
+    assert.doesNotMatch(init.body, /private|secret|another-model/)
+    const body = JSON.parse(init.body)
+    assert.equal(body.model, input.model)
+    assert.match(body.messages[0].content[1].image_url.url, /^data:image\/png;base64,/)
+    return Response.json({
+      choices: [{ finish_reason: 'stop', message: { content: '{"color":"blue"}' } }],
+    })
+  }
+  assert.equal(await probeConnection(input, { send }), 'vision')
+  assert.equal(await probeConnection(input, { send: async () => Response.json(chat) }), 'invalid')
+})
+
 test('a probe uses only the selected model, fixed text and draft credentials', async () => {
   for (const [provider, model, url, reply] of [
     ['proxy', draft.model, 'https://service.invalid/custom/v1/responses', response],

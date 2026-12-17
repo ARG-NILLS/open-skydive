@@ -19,13 +19,19 @@ const translations = {
   语音与操作选项: 'Speech and action options',
   语音分步执行: 'Act as you speak',
   '边说边执行，点击需确认。': 'Steps can run as you speak. Clicks need approval.',
+  合并确认连续键盘输入: 'Group keyboard approvals',
+  允许连续输入: 'Allow typing',
+  '允许本条指令在当前应用连续输入文字和使用导航键。点击、提交和提示复核的动作需另行确认。':
+    'Allow consecutive typing and navigation keys in this app for this request. Approve clicks, submissions and flagged actions separately.',
+  '单脑文字任务可合并确认连续键盘输入。点击仍需逐次确认。':
+    'Typed Single requests can group keyboard approvals. Each click still needs approval.',
+  '核对后确认点击。': 'Review clicks before approving them.',
   返回首页: 'Home',
   更多设置: 'More settings',
   '边说边操作，随时接管桌面。': 'Control your desktop as you speak. Take over anytime.',
   'DeepSeek API 密钥': 'DeepSeek API key',
-  '使用 OpenAI': 'Use OpenAI',
   推荐: 'Recommended',
-  '自定义模型 ID': 'Custom model ID',
+  '手动输入模型 ID': 'Enter model ID',
   '粘贴 OpenAI Platform 上创建的密钥本身（通常以 sk- 开头）。':
     'Paste the key itself from the OpenAI Platform (usually starts with sk-).',
   '创建 OpenAI API 密钥': 'Create an OpenAI API key',
@@ -51,7 +57,7 @@ const translations = {
   使用系统加密存储记住密钥: 'Remember key in encrypted system storage',
   已配置: 'Configured',
   连接已锁定: 'Connection locked',
-  请在更多设置中选择视觉模型: 'Choose a vision model in More settings',
+  请选择视觉模型: 'Choose a vision model',
   执行模式: 'Execution mode',
   单脑: 'Single',
   双脑: 'Dual',
@@ -149,7 +155,8 @@ const translations = {
   '语音控制仍在测试中，桌面单击需要确认。': 'Voice control is experimental. Desktop clicks require approval.',
   '可能产生 API 费用。连接失败时不会切换到其他服务。':
     'API charges may apply. A failed connection never switches to another provider.',
-  兼容服务: 'Compatible service',
+  自定义服务: 'Custom endpoint',
+  'API 协议': 'API protocol',
   服务地址: 'Base URL',
   主模型: 'Model ID',
   备选模型: 'Alternate ID',
@@ -174,12 +181,16 @@ const translations = {
   '请等待上一次测试完成。': 'Wait for the previous test to finish.',
   '测试会给主模型发送固定短文本，不含画面或声音。可能产生费用。':
     'Sends a fixed text prompt to the primary model without images or audio. Charges may apply.',
-  '请先核对服务地址，测试会将密钥发给该服务。':
-    'Verify the base URL first. The test sends your key to that service.',
+  '请先核对服务地址，测试会将密钥发给该服务。HTTP 为明文传输。':
+    'Verify the base URL first. The test sends your key to that service. HTTP is unencrypted.',
   '关闭设置，点击麦克风开始说话。再次点击波形可停止收音。':
     'Close Settings and click the microphone to speak. Click the waveform to stop listening.',
   '正在下载并校验语音包…': 'Downloading and verifying the speech pack…',
   本地快捷指令: 'Local shortcuts',
+  正在打开网址: 'Opening web address',
+  已将网址交给浏览器: 'Address sent to the browser',
+  '无法打开 Microsoft Edge，请检查是否已安装': 'Could not open Microsoft Edge. Check that it is installed.',
+  无法打开默认浏览器: 'Could not open the default browser.',
   离线语音: 'Offline speech',
   下载语音包: 'Download speech pack',
   请先退出桌面控制: 'Exit desktop control first.',
@@ -333,6 +344,7 @@ const translations = {
 }
 const setupErrors = {
   'Choose a provider.': '请选择服务商',
+  'Choose an API protocol.': '请选择 API 协议',
   'Enter a valid API key.': '请输入有效的 API 密钥',
   'Enter a valid model ID.': '请检查模型名称',
   'Use an HTTPS base URL or HTTP with localhost or a private IP address.': '请使用 HTTPS 服务地址。HTTP 仅限本机或内网 IP 地址。',

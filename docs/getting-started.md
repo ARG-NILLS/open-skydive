@@ -23,24 +23,26 @@ Check the yellow background, **08.24** and the sticker. **Export** saves an edit
 
 **The selection limits screenshots and pointer targets. Keystrokes go to the focused window.** Choose **Cancel** for a wrong target. Move the mouse to pause, then click **Resume**. Press **Esc twice within one second** to exit. One **Esc** stops the task and mutes the mic. Completed actions stay in effect.
 
+With desktop control and local shortcuts enabled, a direct request such as `Open https://example.com in Edge` sends that address to the installed browser. Model-proposed clicks and typing still follow the review settings.
+
 ## 3. Let a model see your screen
 
 <a id="model-setup"></a>
 
 ### Configure your vision model
 
-From the practice canvas, click **Home** to return to the launch screen. Open **More settings → Model connection** to see all providers.
+From the practice canvas, click **Home** to return to the launch screen. The launch screen keeps **DeepSeek**, **OpenAI** and **Custom endpoint** available after you connect a model. Open **More settings → Model connection** to see all providers.
 
 - **DeepSeek Vision** is the default at first launch. The app selects DeepSeek V4.1 Flash (`deepseek-flash`) automatically. Click **Create a DeepSeek API key**, paste the key itself and click **Test connection**. You can also choose **DeepSeek Vision** in **Model connection**. [DeepSeek API keys](https://platform.deepseek.com/api_keys)
-- For **OpenAI**, click **Use OpenAI** at launch or select **OpenAI** in **Model connection**. Choose `gpt-6.1-terra` (default), `gpt-6-luna`, `gpt-6.2-sol`, or **Custom model ID**. Custom models need image input and JSON output on the Responses API. Paste the API key itself, usually beginning with `sk-`. Use a project with access to that model. Usage is billed through the API platform. [OpenAI API keys](https://platform.openai.com/api-keys)
-- For a third-party service, choose **Compatible service**. Enter its **Base URL** (for example, `https://api.example.com/v1`), replace **Model ID** with the exact ID from the provider and paste its **API key**. For vision, the service must accept images and return JSON through `/v1/responses`. Remote addresses in this form require HTTPS. HTTP works on loopback addresses such as `127.0.0.1`.
+- For **OpenAI**, click **OpenAI** at launch or select **OpenAI** in **Model connection**. Choose `gpt-6.1-terra` (default), `gpt-6-luna`, `gpt-6.2-sol`, or **Enter model ID**. Custom models need image input and JSON output on the Responses API. Paste the API key itself, usually beginning with `sk-`. Use a project with access to that model. Usage is billed through the API platform. [OpenAI API keys](https://platform.openai.com/api-keys)
+- For a third-party service, choose **Custom endpoint**. Enter its **Base URL** (for example, `https://api.example.com/v1`), exact **Model ID** and **API key**. Select the **API protocol** documented by the service. **Responses** uses `/v1/responses` for vision and **Chat Completions** uses `/v1/chat/completions`. The model must accept images and return JSON for desktop vision. Use HTTPS for public endpoints. HTTP is allowed on localhost and private IP addresses, but it sends the API key and request data unencrypted.
 - **Anthropic Claude**, **OpenRouter**, **Ollama** and **LM Studio** each have their own provider option. Start Ollama or LM Studio locally, enter the installed vision model ID and use the prefilled local URL. Leave the key blank if your local server allows it.
 
 In the v0.5.0 release, use **More settings → Model connection**, type the model ID for OpenAI and run the text-based **Test connection**. The launch shortcuts, OpenAI presets and official image tests shown here are available when running the updated source. [Run from source](../README.md#build)
 
 ### Test the connection and choose what to share
 
-1. In **Model connection**, click **Test connection**, then **Use connection** when the test passes. The official DeepSeek and OpenAI tests send a built-in image with a fixed text prompt. Other providers are checked with a text prompt.
+1. In **Model connection**, click **Test connection**, then **Use connection** when the test passes. Official DeepSeek and OpenAI connections and custom **Chat Completions** endpoints are tested with a built-in image and a fixed text prompt. Other connection tests use text.
 2. Set **Target** to **Primary display**. Use **Select area** to limit screenshots to an area or leave the full primary display selected. Review the sharing scope, then click **Allow screenshots & control**. To share the full primary display from the DeepSeek launch form, click **Allow screenshots and desktop control** after the image test.
 3. With the field guide visible, try `Circle the start time`. Review each proposed click before approving.
 
@@ -54,6 +56,8 @@ Keys last until you quit by default. If system encryption is available, you can 
 
 Start with **Single** to let one vision model plan the next step. Set the mode on the launch screen or under **Execution mode** in the controls.
 
+**Group keyboard approvals** is off by default. Enable it under **Speech and action options** for typed requests in **Single** mode. Choose **Allow typing** to approve consecutive text entry, Select All and navigation keys such as Tab or the arrow keys while the same app stays focused. Each click, Enter and any flagged action requires separate approval and ends the group. Switching apps, giving a new instruction or taking over also resets approval.
+
 **Dual** also sends workspace screenshots and speech transcripts to Valen 4B by default. It checks intent, targets, risk and visible results. A disagreement blocks the click. Desktop clicks still require your approval. Extra requests can add latency and cost.
 
 For Jev, set `SKYDIVE_DUAL_DECIDER=jev` and your own `TYPESAFE_API_KEY` in the launch environment. Restart and check that the displayed recipient is `https://api.typesafe.ai`. Installers contain neither an API key nor the internal decision proxy adapter. See [decision providers](performance.md#decision-providers) for custom models. The text planner has its own `SKYDIVE_GOAL_DECIDER` setting.
@@ -65,7 +69,7 @@ During a task, say “Revise: keep the title but use the evening slot.” A reco
 <details>
 <summary>Optional goal checks for DeepSeek Flash text mode</summary>
 
-With **Compatible service**, `deepseek-v4.1-flash` and IDs with a four-digit suffix such as `deepseek-v4.1-flash-1214` use OCR text through `/v1/chat/completions`.
+Under **Custom endpoint**, the **Responses** option keeps the existing OCR text route for `deepseek-v4.1-flash` and its four-digit suffix variants. Choose **Chat Completions** to use image input with a compatible deployment of these models.
 
 When goal checks are enabled, the app can verify favorite, unfavorite and reset actions locally on the practice canvas. For other tasks the verifier evaluates the goal against current OCR text or canvas state while the planner prepares the next step. The planner continues on timeout or insufficient evidence. Checks are off by default. Enabling them uses Valen unless you configure `SKYDIVE_GOAL_DECIDER=jev` and `TYPESAFE_API_KEY`. In the original window, start a correction with `Revise:` while a task is active or paused.
 

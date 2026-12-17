@@ -7,7 +7,7 @@ import { showReport } from './activity.mjs'
 import { icons } from './icons.mjs'
 import { ink } from './ink.mjs'
 import { anchors, bounds, canvasControls, perform, setupLab, cancelLab } from './lab.mjs'
-import { createLaunch, preferredBrain, dualDisclosure } from './launch.mjs'
+import { createLaunch, preferredBrain, preferredTaskReview, dualDisclosure } from './launch.mjs'
 import { openMic, endMic } from './media.mjs'
 
 const $ = (id) => document.getElementById(id)
@@ -172,8 +172,10 @@ function render(state) {
   $('dismiss').hidden = review || ['paused', 'running', 'thinking'].includes(phase)
   if (review) {
     const ms = state.countdownMs > 0 ? state.countdownMs : 0
-    $('allow').textContent = t(ms ? '立即执行' : '确认执行')
-    if (ms) {
+    $('allow').textContent = t(state.taskReview ? '允许连续输入' : ms ? '立即执行' : '确认执行')
+    if (state.taskReview) {
+      $('why').textContent = t('允许本条指令在当前应用连续输入文字和使用导航键。点击、提交和提示复核的动作需另行确认。')
+    } else if (ms) {
       const deadline = performance.now() + ms
       const tick = () => {
         const left = Math.max(0.1, (deadline - performance.now()) / 1000).toFixed(1)
@@ -310,12 +312,15 @@ function notice() {
   incrementalOptions(model, desktop)
   $('advancedMode').textContent = $('continuous').checked ? t('语音分步执行') : ''
   const dual = !$('brainBox').hidden && $('brain').value === 'dual'
-  $('fastClicks').disabled = dual || $('continuous').checked
+  $('taskReviewBox').hidden = !desktop || !model || dual || $('guide').checked
+  const groupReview = !$('taskReviewBox').hidden && $('taskReview').checked
+  $('fastClicks').disabled = dual || $('continuous').checked || groupReview
   if ($('fastClicks').disabled) $('fastClicks').checked = false
   $('fastBox').hidden = !desktop || $('guide').checked || $('fastClicks').disabled
   const parts = []
   if (dual && !$('guide').checked) parts.push(dualDisclosure(mode !== 'valen' && caps.fastDecider))
   if (desktop && $('continuous').checked && !$('guide').checked) parts.push(t('边说边执行，点击需确认。'))
+  if (groupReview) parts.push(t('单脑文字任务可合并确认连续键盘输入。点击仍需逐次确认。'))
   if (desktop && $('guide').checked) parts.push(t('只在屏幕上标注，不点击或输入。1 秒内双按 Esc 退出。'))
   else if (desktop)
     parts.push(
@@ -462,6 +467,7 @@ function showSettings(desktop = cfg.desktop) {
   $('modelHelp').hidden = !native || cfg.desktop
   $('settings').scrollTop = 0
   $('fastClicks').checked = cfg.fastClicks
+  $('taskReview').checked = preferredTaskReview()
   $('verifyGoal').checked = cfg.verifyGoal === true
   $('incremental').checked = cfg.incremental === true && (vision || desktop === cfg.desktop)
   $('continuous').checked = cfg.continuous === true && vision
@@ -838,13 +844,18 @@ if (native) {
         if (provider) {
           $('provider').value = provider
           $('provider').onchange()
-          $('openaiModel').focus()
+          $({ deepseek: 'apiKey', openai: 'openaiModel', proxy: 'baseUrl' }[provider]).focus()
         } else {
           $('provider').focus()
         }
       }
     },
-    practice: () => field.focus({ preventScroll: true }),
+    practice() {
+      // The first local command can arrive before ResizeObserver delivers the new layout.
+      const points = anchors()
+      if (points) call('anchors', points).catch(report)
+      field.focus({ preventScroll: true })
+    },
   })
   $('home').onclick = async () => {
     if (settingsOpen) closeSettings()
@@ -863,9 +874,27 @@ if (native) {
     const openai = $('provider').value === 'openai'
     const preset = openai && !!$('openaiModel').value
     $('modelIdLabel').hidden = $('modelId').hidden = $('modelId').disabled = preset
-    $('modelIdLabel').textContent = t(openai ? '自定义模型 ID' : '主模型')
   }
   $('openaiModel').onchange = showModelInput
+  function updateProtocol() {
+    const provider = $('provider').value
+    const custom = provider === 'proxy'
+    const customChat = custom && $('apiProtocol').value === 'chat'
+    const localChat = provider === 'ollama' || provider === 'lmstudio'
+    $('secondLabel').hidden =
+      $('secondModel').hidden =
+      $('secondModel').disabled =
+        !(provider === 'openai' || (custom && !customChat))
+    const imageTest = provider === 'openai' || provider === 'deepseek' || customChat
+    $('testNote').textContent = imageTest
+      ? t('测试只发送内置图片和固定短文本，可能产生 API 费用。')
+      : localChat
+        ? t('请使用本机地址或内网 IP。测试会发送固定短文本和已填写的密钥。HTTP 为明文传输。')
+        : t('测试会给主模型发送固定短文本，不含画面或声音。可能产生费用。')
+    if (custom) $('testNote').textContent += ' ' + t('请先核对服务地址，测试会将密钥发给该服务。HTTP 为明文传输。')
+    if (provider === 'deepseek') $('testNote').textContent += ' ' + t('应用连接后，请先确认画面共享范围。')
+  }
+  $('apiProtocol').onchange = updateProtocol
   $('createProviderKey').onclick = () => call('openApiKeys', $('provider').value).catch(report)
   $('provider').onchange = () => {
     const provider = $('provider').value
@@ -873,14 +902,14 @@ if (native) {
     resetProbe()
     $('connectionError').hidden = true
     const localChat = provider === 'ollama' || provider === 'lmstudio'
-    const needsBase = provider === 'proxy' || localChat
+    const custom = provider === 'proxy'
+    const needsBase = custom || localChat
     const fixedModel = provider === 'deepseek' ? 'deepseek-flash' : null
     const defaultModels = {
       anthropic: 'claude-sonnet-4-5',
       openrouter: 'anthropic/claude-sonnet-4.5',
       ollama: 'qwen2.5vl',
       lmstudio: 'qwen2.5-vl-7b-instruct',
-      proxy: 'deepseek-v4.1-flash',
     }
     const defaultUrls = {
       ollama: 'http://127.0.0.1:11434/v1',
@@ -889,15 +918,13 @@ if (native) {
     $('baseLabel').hidden = $('baseUrl').hidden = $('baseUrl').disabled = !needsBase
     $('baseUrl').required = needsBase
     $('baseUrl').value = defaultUrls[provider] || ''
+    $('protocolLabel').hidden = $('apiProtocol').hidden = $('apiProtocol').disabled = !custom
+    $('apiProtocol').value = 'responses'
     $('openaiModelLabel').hidden = $('openaiModel').hidden = $('openaiModel').disabled = !openai
     $('openaiModel').value = DEFAULT_OPENAI_MODEL
     $('modelId').value = fixedModel || defaultModels[provider] || ''
     $('modelId').readOnly = !!fixedModel
     showModelInput()
-    $('secondLabel').hidden =
-      $('secondModel').hidden =
-      $('secondModel').disabled =
-        !['openai', 'proxy'].includes(provider)
     $('secondModel').value = $('apiKey').value = ''
     $('apiKey').required = !localChat
     $('apiKey').placeholder = openai ? 'sk-…' : localChat ? t('可选（本机或内网无需密钥）') : t('输入新密钥')
@@ -914,13 +941,7 @@ if (native) {
     } else {
       $('apiKey').removeAttribute('aria-describedby')
     }
-    $('testNote').textContent = officialVision
-      ? t('测试只发送内置图片和固定短文本，可能产生 API 费用。')
-      : localChat
-        ? t('请使用本机地址或内网 IP。测试会发送固定短文本和已填写的密钥。HTTP 为明文传输。')
-        : t('测试会给主模型发送固定短文本，不含画面或声音。可能产生费用。') +
-          (provider === 'proxy' ? ' ' + t('请先核对服务地址，测试会将密钥发给该服务。') : '')
-    if (fixedModel) $('testNote').textContent += ' ' + t('应用连接后，请先确认画面共享范围。')
+    updateProtocol()
   }
   $('provider').onchange()
   $('providerForm').oninput = () => {
@@ -941,6 +962,7 @@ if (native) {
     return {
       provider: $('provider').value,
       baseUrl: $('baseUrl').value,
+      protocol: $('apiProtocol').value,
       token: $('apiKey').value,
       model: $('modelId').disabled ? $('openaiModel').value : $('modelId').value,
       alternate: $('secondModel').value,
@@ -1094,12 +1116,15 @@ $('apply').onclick = async () => {
       instructions: $('instructions').value,
       guide: $('guide').checked,
       fastClicks: !$('fastBox').hidden && $('fastClicks').checked,
+      taskReview: !$('taskReviewBox').hidden && $('taskReview').checked,
       continuous,
       prelocate: continuous && canPrelocate() && $('prelocate').checked,
       ...(continuous && { countdown: false }),
       verifyGoal,
       incremental: !verifyGoal && !$('incrementalBox').hidden && $('incremental').checked,
     })
+    if (!$('taskReviewBox').hidden)
+      localStorage.setItem('groupKeyboardApproval', $('taskReview').checked ? 'on' : 'off')
     if (!$('launch').hidden && !cfg.desktop) launch.show(false)
   } catch (e) {
     closeSettings()
@@ -1136,7 +1161,7 @@ function changeScope() {
 }
 $('mode').onchange = changeRoute
 for (const id of ['target', 'localOcr']) $(id).onchange = changeScope
-for (const id of ['brain', 'fastClicks', 'verifyGoal', 'quick']) $(id).onchange = notice
+for (const id of ['brain', 'fastClicks', 'taskReview', 'verifyGoal', 'quick']) $(id).onchange = notice
 $('instructions').oninput = notice
 $('guide').onchange = () => {
   $('continuous').checked = false

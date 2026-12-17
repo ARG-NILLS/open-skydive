@@ -14,6 +14,49 @@ function harness(extra = {}, config = {}) {
   return { session, actions, states }
 }
 
+test('an explicit Edge URL replaces the old approval and opens once without a model or pointer input', async () => {
+  const opened = []
+  const { session, actions, states } = harness(
+    { openAddress: async (address) => opened.push(address) },
+    { desktop: true, mode: 'vision', countdown: false },
+  )
+  const previous = session.submitActions([click])
+  assert.equal(session.state.phase, 'review')
+  const oldId = session.state.id
+  const oldStates = states.length
+  await session.submit('在edge浏览器打开www.baidu.com')
+  session.review(oldId, true)
+  await previous
+  assert.deepEqual(opened, [{ url: 'https://www.baidu.com/', edge: true }])
+  assert.deepEqual(actions, [])
+  assert.deepEqual(states.slice(oldStates).map(({ phase }) => phase), ['running', 'done'])
+  assert.equal(session.state.report.requests.length, 0)
+  assert.deepEqual(session.memory, [])
+})
+
+test('a withdrawn address never reaches the browser or the planner, including typed vision requests', async () => {
+  const calls = []
+  const { session } = harness(
+    {
+      openAddress: async () => calls.push('browser'),
+      plan: async () => {
+        calls.push('plan')
+        return [done]
+      },
+    },
+    { mode: 'vision', desktop: true, incremental: false },
+  )
+  for (const voice of [false, true]) {
+    for (const text of ['打开 https://example.com/a，先别打开', '在 Edge 打开www.example.com取消', 'open https://example.com then cancel']) {
+      await session.submit(text, { voice })
+      assert.equal(session.state.phase, 'idle')
+    }
+  }
+  assert.deepEqual(calls, [])
+  await session.submit('打开 https://example.com/a，如果登录了再打开')
+  assert.deepEqual(calls, ['plan'])
+})
+
 test('MCP commands stay local, require review and cannot resume after takeover', async () => {
   let plans = 0
   const { session, actions } = harness(
@@ -434,6 +477,134 @@ test('an explicit model wait is not followed by another fixed observation delay'
 })
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
+const taskReviewConfig = {
+  desktop: true,
+  mode: 'vision',
+  continuous: true,
+  taskReview: true,
+  speed: 'fast',
+}
+
+test('only consecutive keyboard edits share approval, even if an unflagged click keeps focus', async () => {
+  const select = { name: 'key', key: 'primary+a' }
+  const type = { name: 'type', text: 'trail map' }
+  const tab = { name: 'key', key: 'tab' }
+  const other = { ...click, x: 210 }
+  const second = { name: 'type', text: 'evening' }
+  const enter = { name: 'key', key: 'enter' }
+  const flagged = { name: 'type', text: 'address', review: 'Check this target' }
+  const plans = [[click, select, type], [tab], [other, second], [flagged], [enter], [done]]
+  const rechecked = []
+  const { session, actions, states } = harness({
+    focusToken: () => 'browser',
+    async plan(task) {
+      await task.observeAfterInput(async () => String(task.rounds), String)
+      task.recordEvidence({ id: task.rounds })
+      return plans[task.rounds - 1]
+    },
+    recheck: async (frame, a) => rechecked.push([frame.id, a.x]),
+  }, { ...taskReviewConfig, continuous: false, countdown: true })
+  const reviewAfter = async (count) => {
+    for (let i = 0; i < 100 && states.filter((s) => s.phase === 'review').length < count; i++)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(session.state.phase, 'review', session.state.text)
+    assert.equal(states.filter((s) => s.phase === 'review').length, count)
+    assert.equal(session.state.countdownMs, 0)
+  }
+  const work = session.submit('Filter the trails, open the routes tab, then apply the selection')
+  try {
+    await reviewAfter(1)
+    assert.equal(session.state.taskReview, undefined)
+    assert.deepEqual(actions, [])
+    session.review(session.state.id, true)
+    await reviewAfter(2)
+    assert.equal(session.state.taskReview, true)
+    assert.deepEqual(actions, [click])
+    session.review(session.state.id, true)
+    await reviewAfter(3)
+    assert.equal(session.state.taskReview, undefined)
+    assert.deepEqual(actions, [click, select, type, tab])
+    session.review(session.state.id, true)
+    await reviewAfter(4)
+    assert.equal(session.state.taskReview, true)
+    assert.deepEqual(actions, [click, select, type, tab, other])
+    session.review(session.state.id, true)
+    await reviewAfter(5)
+    assert.equal(session.state.review, flagged.review)
+    assert.equal(session.state.taskReview, undefined)
+    session.review(session.state.id, true)
+    await reviewAfter(6)
+    assert.equal(session.state.taskReview, undefined)
+    assert.deepEqual(actions, [click, select, type, tab, other, second, flagged])
+    session.review(session.state.id, true)
+    await work
+    assert.deepEqual(actions, [click, select, type, tab, other, second, flagged, enter])
+    assert.deepEqual(rechecked, [[1, click.x], [3, other.x]])
+    assert.equal(session.state.phase, 'done')
+  } finally {
+    session.stop()
+    await work
+  }
+})
+
+test('a different focus owner or takeover requires fresh task approval', async () => {
+  let focus = 'first-window'
+  const tab = { name: 'key', key: 'tab' }
+  const typed = { name: 'type', text: 'sample' }
+  const { session, actions } = harness({
+    focusToken: () => focus,
+    async plan(task) {
+      await task.observeAfterInput(async () => String(task.rounds), String)
+      return task.history.length ? [typed] : [tab]
+    },
+    perform(a) {
+      actions.push(a)
+      focus = 'second-window'
+    },
+  }, taskReviewConfig)
+  const work = session.submit('Fill the next field')
+  await tick()
+  assert.equal(session.state.taskReview, true)
+  session.review(session.state.id, true)
+  await tick()
+  assert.equal(session.state.taskReview, true)
+  assert.deepEqual(actions, [tab])
+  const staleId = session.state.id
+  session.takeOver()
+  await work
+  const resumed = session.resume()
+  await tick()
+  session.review(staleId, true)
+  assert.equal(session.state.taskReview, true)
+  assert.notEqual(session.state.id, staleId)
+  assert.deepEqual(actions, [tab])
+  session.review(session.state.id, false)
+  await resumed
+  assert.equal(session.state.phase, 'idle')
+})
+
+test('missing focus, speech and disabled grouping retain individual keyboard prompts', async () => {
+  const select = { name: 'key', key: 'primary+a' }
+  const type = { name: 'type', text: 'sample' }
+  for (const [focus, voice, taskReview] of [[null, false, true], ['app', true, true], ['app', false, false]]) {
+    const { session, actions } = harness({
+      focusToken: () => focus,
+      plan: () => [select, type],
+    }, { ...taskReviewConfig, taskReview })
+    const work = session.submit('Fill the next field', { voice })
+    await tick()
+    assert.equal(session.state.phase, 'review')
+    assert.equal(session.state.taskReview, undefined)
+    session.review(session.state.id, true)
+    await tick()
+    assert.deepEqual(actions, [select])
+    assert.equal(session.state.phase, 'review')
+    assert.equal(session.state.taskReview, undefined)
+    session.review(session.state.id, false)
+    await work
+  }
+})
+
 test('continuous approval is bound to fresh evidence until dispatch, including asynchronous takeover', async () => {
   for (const outcome of ['move', 'takeover', 'deny', 'approve']) {
     const evidence = Object.freeze({ width: 64 })
@@ -456,11 +627,12 @@ test('continuous approval is bound to fresh evidence until dispatch, including a
           await gate.promise
         },
       },
-      { desktop: true, mode: 'vision', speed: 'fast', countdown: false, continuous: true },
+      { ...taskReviewConfig, countdown: false },
     )
     const work = session.submit('Click Sunset', { voice: true, flow: {} })
     await tick()
     assert.equal(session.state.phase, 'review')
+    assert.equal(session.state.taskReview, undefined)
     const id = session.state.id
     session.review(id, outcome !== 'deny')
     await tick()

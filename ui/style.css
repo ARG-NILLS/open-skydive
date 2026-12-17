@@ -1283,6 +1283,17 @@ body:not(.desktop) #status {
 .launchCheck {
   color: #506580;
 }
+.launchProviders {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.launchProviders button {
+  min-height: 36px;
+  padding: 4px 6px;
+  font-size: 13px;
+}
 #launchCredentials label[for='launchKey'] {
   font-weight: 600;
 }

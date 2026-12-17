@@ -50,6 +50,32 @@ function fixture(t) {
   return { directory, file, safeStorage, start }
 }
 
+test('a custom Chat Completions connection keeps its vision route after restoring', (t) => {
+  const { start } = fixture(t)
+  const setup = start()
+  const draft = { ...proxy, protocol: 'chat', model: 'deepseek-v4.1-flash-1017' }
+  assert.throws(() => setup.save({ ...draft, protocol: 'other' }), /API protocol/)
+  setup.save(draft)
+  const restored = start().config
+  assert.equal(defaultVisionSlot(restored), 'chat')
+  const model = selectModel(restored, 'chat')
+  assert.equal(model.chatUrl.href, 'https://new.invalid/private/v1/chat/completions')
+  assert.equal(model.model, draft.model)
+  assert.equal(model.chatKey, draft.token)
+  assert.equal(model.textOnly, false)
+  assert.equal(restored.alternate, null)
+  assert(!JSON.stringify(modelMenu(restored)).includes(draft.token))
+})
+
+test('a custom Chat Completions endpoint allows private HTTP without enabling public HTTP', (t) => {
+  const setup = fixture(t).start()
+  const chat = { ...proxy, protocol: 'chat', persist: false }
+  setup.save({ ...chat, baseUrl: 'http://192.168.1.20:8000/v1' })
+  assert.equal(setup.config.chatUrl.href, 'http://192.168.1.20:8000/v1/chat/completions')
+  assert.equal(modelMenu(setup.config).chat.local, false)
+  assert.throws(() => setup.save({ ...chat, baseUrl: 'http://example.invalid' }), /HTTPS/)
+})
+
 test('switching credentials rebuilds provider settings and never returns a key over IPC', (t) => {
   const { start, file, directory } = fixture(t)
   writeFileSync(join(directory, '.env'), 'AUTH_TOKEN=sentinel')

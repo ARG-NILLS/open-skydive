@@ -32,6 +32,7 @@ try {
   p.on('pageerror', (e) => errors.push(e.message))
   await p.waitForSelector('body[data-ready=yes]')
   assert(await $('launch').isVisible())
+  for (const id of ['launchDeepSeek', 'launchOpenAI', 'launchCustom']) assert(await $(id).isVisible())
   assert.equal(await $('brainSingle').getAttribute('aria-pressed'), 'true')
   assert.equal(await $('launchPrelocate').isChecked(), false)
   if (!(await boot()).defaultVisionSlot) {
@@ -93,8 +94,10 @@ try {
   // the OS pointer and correctly trigger takeover mid-command on macOS.
   await p.bringToFront()
   const before = await boot()
-  await $('runDemo').press('Enter')
-  await p.waitForFunction(() => document.querySelector('#feedback').dataset.phase === 'done')
+  await $('runDemo').evaluate((button) => button.click())
+  await p.waitForFunction(() => document.querySelector('#feedback').dataset.phase === 'done').catch(async (error) => {
+    throw Error('The offline demo did not finish: ' + await $('status').textContent(), { cause: error })
+  })
   assert.equal(await $('title').inputValue(), 'Golden Hour')
   assert.equal(await $('ink').locator('ellipse').count(), 1)
   await $('guideDesktop').click()
@@ -119,8 +122,13 @@ try {
   assert.equal(before.connection.source, 'default')
   await $('config').click()
   await $('modelHelp').locator('summary').click()
+  await $('provider').selectOption('ollama')
+  assert.match(await $('testNote').innerText(), /内网 IP|private IP/)
+  assert.match(await $('testNote').innerText(), /明文传输|unencrypted/)
   await $('provider').selectOption('proxy')
   const demo = 'local-test-value-000'
+  assert.equal(await $('apiProtocol').inputValue(), 'responses')
+  await $('modelId').fill('deepseek-v4.1-flash')
   await $('baseUrl').fill('http://not-local.invalid')
   await $('apiKey').fill(demo)
   await $('testConnection').click()
@@ -269,6 +277,54 @@ try {
     await $('modelHelp').locator('summary').click()
     await $('clearConnection').click()
     await p.waitForFunction(() => document.querySelector('#mode').value === 'local')
+  }
+  await $('closeSettings').click()
+  await $('home').click()
+  await $('launchCustom').click()
+  assert.equal(await $('provider').inputValue(), 'proxy')
+  assert(await $('baseUrl').evaluate((node) => node === document.activeElement))
+  assert(await $('openaiModel').isHidden())
+  await $('apiProtocol').selectOption('chat')
+  assert.match(await $('testNote').innerText(), /明文传输|unencrypted/)
+  assert(await $('secondModel').isHidden())
+  await $('baseUrl').fill('https://example.invalid/vision')
+  await $('modelId').fill('deepseek-v4.1-flash-1017')
+  await $('apiKey').fill(demo)
+  await app.evaluate(() => {
+    globalThis.testOriginalFetch = globalThis.fetch
+    globalThis.fetch = async (url, init) => {
+      const body = JSON.parse(init.body)
+      if (
+        url.href !== 'https://example.invalid/vision/v1/chat/completions' ||
+        body.model !== 'deepseek-v4.1-flash-1017' ||
+        body.messages[0]?.content[1]?.type !== 'image_url'
+      ) throw Error('Expected the Chat Completions vision probe')
+      return Response.json({
+        choices: [{ finish_reason: 'stop', message: { content: '{"color":"blue"}' } }],
+      })
+    }
+  })
+  try {
+    await $('testConnection').click()
+    await p.waitForFunction(() => !document.querySelector('#testConnection').disabled)
+    assert.match(await $('testResult').innerText(), /图片测试通过|Image test passed/)
+  } finally {
+    await app.evaluate(() => {
+      globalThis.fetch = globalThis.testOriginalFetch
+      delete globalThis.testOriginalFetch
+    })
+  }
+  await $('saveConnection').click()
+  await p.waitForFunction(() => document.getElementById('mode').value === 'chat')
+  const custom = await boot()
+  assert.equal(custom.defaultVisionSlot, 'chat')
+  assert.equal(custom.settings.desktop, false)
+  assert(!JSON.stringify(custom).includes(demo))
+  await $('closeSettings').click()
+  for (const [id, provider] of [['launchDeepSeek', 'deepseek'], ['launchOpenAI', 'openai'], ['launchCustom', 'proxy']]) {
+    await $(id).click()
+    assert.equal(await $('provider').inputValue(), provider)
+    await $('closeSettings').click()
   }
   assert.deepEqual(errors, [])
   console.log('Session-only setup, URL validation, model consent, secret isolation and restore passed')
