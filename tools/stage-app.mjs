@@ -24,6 +24,9 @@ const sources = {
   desktop: [
     'action-stream.mjs',
     'anthropic.mjs',
+    'ax-macos.mjs',
+    'ax-worker.mjs',
+    'ax.mjs',
     'bridge.mjs',
     'capture.mjs',
     'chat-vision.mjs',
