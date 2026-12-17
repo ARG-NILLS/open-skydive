@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { modelName } from '../desktop/speech.mjs'
+import { modelFiles, modelName } from '../desktop/speech.mjs'
 import { installVoice, resolveTarCommand } from '../tools/voice-install.mjs'
 
 test('resolveTarCommand selects System32\\tar.exe on Windows when present and falls back safely', () => {
@@ -136,5 +136,56 @@ test('corrupt downloads and offline archives never reach extraction', async () =
     assert.equal(existsSync(options.target), false)
   } finally {
     rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('reinstall repairs an incomplete or non-directory speech pack target', async () => {
+  const payload = Buffer.from('mock-voice-archive')
+  const sha = createHash('sha256').update(payload).digest('hex')
+  for (const damage of ['incomplete', 'file']) {
+    const root = mkdtempSync(join(tmpdir(), 'skydive-voice-repair-'))
+    try {
+      const target = join(root, modelName)
+      if (damage === 'incomplete') {
+        mkdirSync(target, { recursive: true })
+        writeFileSync(join(target, 'tokens.txt'), 'stale')
+      } else {
+        writeFileSync(target, 'not a directory')
+      }
+      const installed = await installVoice({
+        exec: (_command, args) => {
+          const dest = args[args.indexOf('-C') + 1]
+          const extracted = join(dest, modelName)
+          mkdirSync(extracted, { recursive: true })
+          writeFileSync(join(extracted, 'tokens.txt'), 'a')
+          writeFileSync(join(extracted, 'encoder.onnx'), '')
+          writeFileSync(join(extracted, 'decoder.onnx'), '')
+          writeFileSync(join(extracted, 'joiner.onnx'), '')
+        },
+        envFile: join(root, '.env'),
+        env: {},
+        fetchImpl: async () => new Response(payload),
+        home: root,
+        target,
+        expectedSha256: sha,
+        log: () => {},
+      })
+      assert.equal(installed, true)
+      assert.equal(existsSync(join(target, 'encoder.onnx')), true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+})
+
+test('modelFiles treats a file at the model path as not installed', () => {
+  const root = mkdtempSync(join(tmpdir(), 'skydive-voice-file-'))
+  try {
+    const target = join(root, modelName)
+    writeFileSync(target, 'not a directory')
+    assert.equal(modelFiles(target), undefined)
+    assert.equal(modelFiles(join(root, 'missing')), undefined)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })
