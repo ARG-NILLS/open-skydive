@@ -1,6 +1,6 @@
 # Use Open Skydive from other agents (MCP)
 
-The Open Skydive source tree includes a zero-dependency stdio [Model Context Protocol](https://modelcontextprotocol.io/) server (`desktop/mcp.mjs`) so coding agents such as **Claude Code**, **Codex** and **Cursor** can observe the screen, locate any UI element or icon via **Valen-Decision** (free API, no key required), ask structured screen questions, draw live annotations, and trigger desktop actions through Open Skydive's approval gate.
+The Open Skydive source tree includes a zero-dependency stdio [Model Context Protocol](https://modelcontextprotocol.io/) server (`desktop/mcp.mjs`) so coding agents such as **Claude Code**, **Codex**, **Cursor** and **OpenCode** can observe the screen, locate any UI element or icon via **Valen-Decision** (free API, no key required), ask structured screen questions, draw live annotations, and trigger desktop actions through Open Skydive's approval gate.
 
 ## Quick setup (standalone, zero API key)
 
@@ -30,6 +30,28 @@ args = ["/path/to/open-skydive/desktop/mcp.mjs"]
     "open-skydive": {
       "command": "node",
       "args": ["/path/to/open-skydive/desktop/mcp.mjs"]
+    }
+  }
+}
+```
+
+### OpenCode
+
+```sh
+opencode mcp add open-skydive -- node /path/to/open-skydive/desktop/mcp.mjs
+```
+
+Or add it manually in `opencode.json` / `opencode.jsonc`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "open-skydive": {
+        "type": "local",
+        "command": ["node", "/path/to/open-skydive/desktop/mcp.mjs"]
+      }
     }
   }
 }
