@@ -1023,3 +1023,185 @@ test('AXCell and AXGroup wrappers enforce sensitivity, bounds, geometry and occl
     }
   }
 })
+
+test('2A-1: hitTest rejects nested interactive controls instead of climbing to an approved ancestor row, while allowing static/icon/wrapper children', () => {
+  const area = { x: 0, y: 0, width: 800, height: 600 }
+  const windows = [{ id: 901, pid: 5000, layer: 0, alpha: 1, rect: area }]
+  const rowRect = { x: 20, y: 20, width: 80, height: 30 }
+  const center = { x: 60, y: 35 }
+
+  // Baseline: sample AXRow("Profile") cleanly with a static caption.
+  const makeNodes = (extraChild = null) => {
+    const map = new Map([
+      ['app', { AXRole: 'AXApplication' }],
+      ['win1', { cgWinId: 901, AXRole: 'AXWindow', rect: area, children: ['row'] }],
+      [
+        'row',
+        {
+          parent: 'win1',
+          window: 'win1',
+          AXRole: 'AXRow',
+          AXTitle: 'Profile',
+          AXEnabled: true,
+          rect: rowRect,
+          children: extraChild ? ['lbl', extraChild.id] : ['lbl'],
+        },
+      ],
+      ['lbl', { parent: 'row', window: 'win1', AXRole: 'AXStaticText', AXValue: 'Profile', rect: { x: 24, y: 25, width: 50, height: 20 } }],
+    ])
+    if (extraChild) map.set(extraChild.id, { parent: 'row', window: 'win1', ...extraChild.attrs })
+    return map
+  }
+
+  // Acquire approved binding for AXRow("Profile") first.
+  const baseNodes = makeNodes()
+  const baseHit = new Map([['60,35', 'row']])
+  const baseApi = makeFakeApi({ pid: 5000, windows, nodes: baseNodes, hitMap: baseHit })
+  const baseReader = createMacAxReader(baseApi)
+  const snap = baseReader.snapshot({ pid: 5000, area })
+  assert.equal(snap.ok, true)
+  const rowBinding = snap.observation.bindings.c1
+  assert.equal(rowBinding.role, 'listitem')
+  assert.equal(rowBinding.name, 'Profile')
+
+  // Control group: direct row hit & static caption hit both pass.
+  assert.equal(baseReader.hitTest({ binding: rowBinding, point: center, area }).ok, true)
+  baseHit.set('60,35', 'lbl')
+  assert.equal(baseReader.hitTest({ binding: rowBinding, point: center, area }).ok, true)
+  assert.equal(baseApi.activeRefs, 0)
+
+  // Nested interactive children at (60,35) must be rejected immediately (never climb past them!).
+  const interactiveChildren = [
+    ['AXButton', { AXRole: 'AXButton', AXTitle: 'Delete', AXEnabled: true, rect: { x: 40, y: 25, width: 40, height: 20 } }],
+    ['AXLink', { AXRole: 'AXLink', AXTitle: 'Details', AXEnabled: true, rect: { x: 40, y: 25, width: 40, height: 20 } }],
+    ['AXCheckBox', { AXRole: 'AXCheckBox', AXTitle: 'Select', AXEnabled: true, rect: { x: 40, y: 25, width: 40, height: 20 } }],
+    ['AXTextField', { AXRole: 'AXTextField', AXTitle: 'Rename', AXEnabled: true, rect: { x: 40, y: 25, width: 40, height: 20 } }],
+    // Even same-role nested AXRow with different name must be rejected rather than climbing to outer AXRow.
+    ['AXRow_nested', { AXRole: 'AXRow', AXTitle: 'Inner', AXEnabled: true, rect: { x: 40, y: 25, width: 40, height: 20 } }],
+  ]
+  for (const [label, attrs] of interactiveChildren) {
+    const nodes = makeNodes({ id: 'child', attrs })
+    const hitMap = new Map([['60,35', 'child']])
+    const api = makeFakeApi({ pid: 5000, windows, nodes, hitMap })
+    const res = createMacAxReader(api).hitTest({ binding: rowBinding, point: center, area })
+    assert.equal(res.ok, false, `Expected nested ${label} hit to be rejected`)
+    assert.equal(api.activeRefs, 0, `CFRef leak on ${label}`)
+  }
+
+  // Sensitive child and undecidable/unknown child must also be rejected.
+  const unsafeChildren = [
+    ['sensitive', { AXRole: 'AXTextField', AXSubrole: 'AXSecureTextField', rect: { x: 40, y: 25, width: 40, height: 20 } }, 'sensitive_target'],
+    ['unknown_role', { AXRole: 'AXUnknown', rect: { x: 40, y: 25, width: 40, height: 20 } }, 'unverifiable_hit'],
+    ['empty_role', { AXRole: '', rect: { x: 40, y: 25, width: 40, height: 20 } }, 'unverifiable_hit'],
+    ['missing_rect_static', { AXRole: 'AXStaticText', AXValue: 'Profile', rect: null }, 'unverifiable_hit'],
+  ]
+  for (const [label, attrs, expectedReason] of unsafeChildren) {
+    const nodes = makeNodes({ id: 'child', attrs })
+    const hitMap = new Map([['60,35', 'child']])
+    const api = makeFakeApi({ pid: 5000, windows, nodes, hitMap })
+    const res = createMacAxReader(api).hitTest({ binding: rowBinding, point: center, area })
+    assert.equal(res.ok, false, `Expected ${label} hit to be rejected`)
+    assert.equal(res.reason, expectedReason, `Reason mismatch for ${label}`)
+    assert.equal(api.activeRefs, 0, `CFRef leak on ${label}`)
+  }
+})
+
+test('2A-2: hitTest re-verifies AXFocusedWindow and occlusion before returning success when focus switches mid-check', () => {
+  const area = { x: 0, y: 0, width: 1200, height: 600 }
+  const rectA = { x: 20, y: 40, width: 520, height: 500 }
+  const rectB = { x: 600, y: 40, width: 520, height: 500 }
+
+  const makeScenario = (onElementAtPos) => {
+    const windows = [
+      { id: 911, pid: 5000, layer: 0, alpha: 1, rect: rectA },
+      { id: 912, pid: 5000, layer: 0, alpha: 1, rect: rectB },
+    ]
+    const nodes = new Map([
+      ['app', { AXRole: 'AXApplication', mainWindow: 'winA' }],
+      ['winA', { cgWinId: 911, AXRole: 'AXWindow', rect: rectA, children: ['btnA'] }],
+      ['btnA', { parent: 'winA', window: 'winA', AXRole: 'AXButton', AXTitle: 'Save', AXIdentifier: 'save-a', AXEnabled: true, rect: { x: 60, y: 100, width: 100, height: 32 } }],
+      ['winB', { cgWinId: 912, AXRole: 'AXWindow', rect: rectB, children: ['btnB'] }],
+      ['btnB', { parent: 'winB', window: 'winB', AXRole: 'AXButton', AXTitle: 'Cancel', AXEnabled: true, rect: { x: 640, y: 100, width: 100, height: 32 } }],
+    ])
+    const hitMap = new Map([['110,116', 'btnA']])
+    const state = { focused: 'winA', focusErr: null, focusReads: 0 }
+    const api = makeFakeApi({ pid: 5000, windows, nodes, hitMap })
+    const origCopy = api.copyAttribute.bind(api)
+    api.copyAttribute = (ref, attr) => {
+      if (ref.id === 'app' && attr === 'AXFocusedWindow') {
+        state.focusReads++
+        api.reads.push([ref.id, attr])
+        if (state.focusErr) return state.focusErr
+        if (!state.focused) return { err: -25212, value: null }
+        nodes.get('app').mainWindow = state.focused
+        return origCopy(ref, 'AXMainWindow')
+      }
+      return origCopy(ref, attr)
+    }
+    const origAtPos = api.elementAtPosition.bind(api)
+    api.elementAtPosition = (appRef, x, y) => {
+      const res = origAtPos(appRef, x, y)
+      onElementAtPos?.(state, windows)
+      return res
+    }
+    const reader = createMacAxReader(api)
+    const snap = reader.snapshot({ pid: 5000, area })
+    assert.equal(snap.ok, true)
+    state.focusReads = 0
+    return { api, reader, state, binding: snap.observation.bindings.c1 }
+  }
+
+  // 1. Control: A stays focused throughout -> passes and performs pre-return re-read.
+  {
+    const { api, reader, state, binding } = makeScenario()
+    const res = reader.hitTest({ binding, point: { x: 110, y: 116 }, area })
+    assert.equal(res.ok, true)
+    assert.equal(state.focusReads, 2)
+    assert.equal(typeof res.stats.recheckMs, 'number')
+    assert.equal(api.activeRefs, 0)
+  }
+
+  // 2. Focus switches to B during elementAtPosition -> must reject on THIS call with window_changed.
+  {
+    const { api, reader, binding } = makeScenario((state) => {
+      state.focused = 'winB'
+    })
+    const res = reader.hitTest({ binding, point: { x: 110, y: 116 }, area })
+    assert.equal(res.ok, false)
+    assert.equal(res.reason, 'window_changed')
+    assert.equal(api.activeRefs, 0)
+  }
+
+  // 3. Focus becomes unreadable during elementAtPosition (even though AXMainWindow is still A) -> no_focused_window.
+  {
+    const { api, reader, binding } = makeScenario((state) => {
+      state.focused = null
+    })
+    const res = reader.hitTest({ binding, point: { x: 110, y: 116 }, area })
+    assert.equal(res.ok, false)
+    assert.equal(res.reason, 'no_focused_window')
+    assert.equal(api.activeRefs, 0)
+  }
+
+  // 4. Focus re-read times out -> timeout.
+  {
+    const { api, reader, binding } = makeScenario((state) => {
+      state.focusErr = { err: -25204, value: null }
+    })
+    const res = reader.hitTest({ binding, point: { x: 110, y: 116 }, area })
+    assert.equal(res.ok, false)
+    assert.equal(res.reason, 'timeout')
+    assert.equal(api.activeRefs, 0)
+  }
+
+  // 5. Popup window appears over A during elementAtPosition while A remains focused -> occluded_by_window.
+  {
+    const { api, reader, binding } = makeScenario((_state, windows) => {
+      windows.unshift({ id: 999, pid: 8888, layer: 3, alpha: 1, rect: { x: 50, y: 90, width: 150, height: 60 } })
+    })
+    const res = reader.hitTest({ binding, point: { x: 110, y: 116 }, area })
+    assert.equal(res.ok, false)
+    assert.equal(res.reason, 'occluded_by_window')
+    assert.equal(api.activeRefs, 0)
+  }
+})

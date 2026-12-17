@@ -41,6 +41,8 @@ const CONTEXT_ROLES = new Set([
 const SELECTED_ROLES = new Set(['tab', 'listitem', 'menuitem', 'radio'])
 const CHECKED_ROLES = new Set(['checkbox', 'radio', 'switch'])
 const EXPANDED_ROLES = new Set(['combobox', 'button', 'listitem'])
+// Non-interactive subordinate roles allowed when climbing from hit element to an approved control.
+const PASSTHROUGH_ROLES = new Set(['AXStaticText', 'AXImage', 'AXCell', 'AXGroup'])
 
 export function sanitizeText(value, maxChars = DEFAULT_MAX_NAME_CHARS) {
   if (typeof value !== 'string') return ''
@@ -969,7 +971,10 @@ export function createMacAxReader(api = macAxApi(), now = () => performance.now(
         if (rawRole === 'AXWindow' || rawRole === 'AXApplication') break
         if (isSensitiveRole(rawRole, rawSubrole)) return finish({ ok: false, reason: 'sensitive_target' })
 
-        if (mapRole(rawRole, rawSubrole) === binding.role) {
+        const role = mapRole(rawRole, rawSubrole)
+        if (role != null) {
+          // Never climb past another interactive control (even of the same role) to match an ancestor.
+          if (role !== binding.role) return finish({ ok: false, reason: 'interactive_child_mismatch' })
           const enabled = readScalarAttr(api, current, 'AXEnabled', budget.apply)
           const failure = attributeFailure(enabled)
           if (failure || enabled.value === false) return finish({ ok: false, reason: failure || 'disabled' })
@@ -989,22 +994,57 @@ export function createMacAxReader(api = macAxApi(), now = () => performance.now(
             }
             const name = readActionableName(api, current, rawRole, checkArea, maskRects, DEFAULT_MAX_NAME_CHARS, budget.apply, children)
             if (binding.name && normKey(name) !== normKey(binding.name)) return finish({ ok: false, reason: 'name_mismatch' })
-            const idOk = !binding.nativeId || readNativeId(api, current, budget.apply) === binding.nativeId
-            if (idOk) {
-              stats.matchedBy = binding.nativeId
-                ? binding.context
-                  ? 'nativeId_context'
-                  : 'nativeId'
-                : binding.context
-                  ? 'role_name_context_rect'
-                  : 'role_name_rect'
-              return finish({ ok: true, matched: true })
+            if (binding.nativeId && readNativeId(api, current, budget.apply) !== binding.nativeId) {
+              return finish({ ok: false, reason: 'target_mismatch' })
             }
           } finally {
             if (children) {
               for (const c of children) api.release(c)
             }
           }
+
+          // Re-verify active focused window and fresh occlusion immediately before returning success.
+          const recheckStart = now()
+          if (budget.expired()) return finish({ ok: false, reason: 'timeout' })
+          const freshOnScreen = api.onScreenWindows()
+          if (budget.expired()) return finish({ ok: false, reason: 'timeout' })
+          const recheckWin = resolveWindow(
+            api,
+            appElem,
+            binding.pid,
+            freshOnScreen,
+            { allowMainWindow: false, expectedWindowId: binding.windowId, excludePid },
+            budget.apply,
+          )
+          stats.recheckMs = Math.round((now() - recheckStart) * 100) / 100
+          if (!recheckWin.ok) return finish({ ok: false, reason: recheckWin.reason })
+          api.release(recheckWin.winElem)
+          if (budget.expired()) return finish({ ok: false, reason: 'timeout' })
+          if (!rectNear(recheckWin.windowRect, targetRect, 4)) return finish({ ok: false, reason: 'window_moved' })
+          if (!pointInRect(point, recheckWin.windowRect)) return finish({ ok: false, reason: 'outside_window' })
+          if (recheckWin.occluders.some((r) => pointInRect(point, r))) {
+            return finish({ ok: false, reason: 'occluded_by_window' })
+          }
+          if (recheckWin.occluders.some((m) => rectsIntersect(rect, m))) {
+            return finish({ ok: false, reason: 'occluded' })
+          }
+
+          stats.matchedBy = binding.nativeId
+            ? binding.context
+              ? 'nativeId_context'
+              : 'nativeId'
+            : binding.context
+              ? 'role_name_context_rect'
+              : 'role_name_rect'
+          return finish({ ok: true, matched: true })
+        }
+
+        // Only climb through provably subordinate decorative/wrapper elements that are visible & unoccluded.
+        if (!PASSTHROUGH_ROLES.has(rawRole)) return finish({ ok: false, reason: 'unverifiable_hit' })
+        const { rect: subRect, timedOut: subTimedOut } = readRect(api, current, budget.apply)
+        if (subTimedOut) return finish({ ok: false, reason: 'timeout' })
+        if (!isVisibleRect(subRect, checkArea, maskRects) || !pointInRect(point, subRect)) {
+          return finish({ ok: false, reason: 'unverifiable_hit' })
         }
 
         const next = readElementAttr(api, current, 'AXParent', budget.apply)
