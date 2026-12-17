@@ -6,13 +6,24 @@ import { ANTHROPIC_URL } from './anthropic.mjs'
 const testImage =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAAAn0lEQVR42u3cQQ0AIAwEwfOGfyn8CeGBg/6bTrIKRsDm3KeiIAAECBAgQIAAARIgQIAAAQI0HChrtw4QIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAGaCGSwJECAAAECBAgQIAECBAgQIECt+zccnITkRDBVAAAAAElFTkSuQmCC'
 
+const imagePrompt = 'What color is the square? Reply in JSON as {"color":"one lowercase English word"}.'
+
+function imageResult(text) {
+  if (typeof text !== 'string' || !text.trim()) return 'invalid'
+  try {
+    return JSON.parse(text)?.color === 'blue' ? 'vision' : 'invalid'
+  } catch {
+    return 'invalid'
+  }
+}
+
 // Only constant result codes may cross IPC. Never echo a server body, URL or network error.
-function failure(status, openai) {
-  if (openai) {
-    if (status === 401) return 'openaiKey'
-    if (status === 403) return 'openaiPermission'
-    if (status === 404) return 'openaiModel'
-    if (status === 400 || status === 422) return 'openaiRequest'
+function failure(status, imageProbe) {
+  if (imageProbe) {
+    if (status === 401) return 'key'
+    if (status === 403) return 'permission'
+    if (status === 404) return 'unavailableModel'
+    if (status === 400 || status === 422) return 'visionRequest'
   }
   if (status === 401 || status === 403) return 'access'
   if (status === 402 || status === 429) return 'quota'
@@ -55,11 +66,25 @@ async function checkConnection(config, signal, send, openai) {
         {
           role: 'user',
           content: [
-            {
-              type: 'input_text',
-              text: 'What color is the square? Reply in JSON as {"color":"one lowercase English word"}.',
-            },
+            { type: 'input_text', text: imagePrompt },
             { type: 'input_image', image_url: testImage },
+          ],
+        },
+      ],
+    }
+  } else if (deepseek) {
+    body = {
+      model,
+      thinking: { type: 'disabled' },
+      temperature: 0,
+      max_tokens: 128,
+      response_format: { type: 'json_object' },
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: imagePrompt },
+            { type: 'image_url', image_url: { url: testImage, detail: 'original' } },
           ],
         },
       ],
@@ -70,7 +95,7 @@ async function checkConnection(config, signal, send, openai) {
     body = {
       model,
       messages: [{ role: 'user', content: prompt }],
-      ...(deepseek || textOnly ? { thinking: { type: 'disabled' } } : {}),
+      ...(textOnly ? { thinking: { type: 'disabled' } } : {}),
       max_tokens: 16,
     }
   } else {
@@ -93,7 +118,7 @@ async function checkConnection(config, signal, send, openai) {
   })
   if (!res.ok) {
     await res.body?.cancel()
-    return failure(res.status, openai)
+    return failure(res.status, openai || deepseek)
   }
   // A custom endpoint may serve a login page or an unbounded stream.
   if (!res.body) return 'invalid'
@@ -125,13 +150,14 @@ async function checkConnection(config, signal, send, openai) {
       .filter((item) => item?.type === 'message' && Array.isArray(item.content))
       .flatMap((item) => item.content)
       .findLast((part) => part?.type === 'output_text' && nonempty(part.text))?.text
-    try {
-      return JSON.parse(text)?.color === 'blue' ? 'vision' : 'invalid'
-    } catch {
-      return 'invalid'
-    }
+    return imageResult(text)
   }
   const choice = result?.choices?.[0]
+  if (deepseek) {
+    return choice?.finish_reason === 'stop' && !choice.message?.refusal
+      ? imageResult(choice.message?.content)
+      : 'invalid'
+  }
   const chatContent = choice?.message?.content
   const chatText = Array.isArray(chatContent)
     ? chatContent
@@ -143,7 +169,7 @@ async function checkConnection(config, signal, send, openai) {
     ? Array.isArray(result?.content) && result.content.some((b) => b?.type === 'text' && nonempty(b.text))
     : chat
       ? (choice?.finish_reason === 'stop' ||
-          (!deepseek && choice?.finish_reason === 'end_turn') ||
+          choice?.finish_reason === 'end_turn' ||
           (chatApi && !choice?.finish_reason)) &&
         nonempty(chatText)
       : result?.status === 'completed' &&

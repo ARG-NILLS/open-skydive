@@ -1280,8 +1280,9 @@ function register() {
             await shell.openExternal(data)
           }
           break
-        case 'openOpenAIKeys':
-          await shell.openExternal('https://platform.openai.com/api-keys')
+        case 'openApiKeys':
+          if (data === 'openai') await shell.openExternal('https://platform.openai.com/api-keys')
+          if (data === 'deepseek') await shell.openExternal('https://platform.deepseek.com/api_keys')
           break
         case 'reloadLanguage':
           if (control || selecting) return

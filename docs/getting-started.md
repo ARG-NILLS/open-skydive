@@ -40,13 +40,13 @@ During a task, say “Revise: keep the title but use the evening slot.” A reco
 **Choose what to share**
 
 - **Selected area** — Start with **More settings → Model connection**. Choose a provider, enter your key and click **Test connection → Use connection**. Choose **Select area**, check the selection and click **Allow screenshots & control**.
-- **Entire primary display** — Enter your **DeepSeek API key** on the launch screen. Verify the provider and click **Allow screenshots and desktop control**.
+- **Entire primary display** — DeepSeek V4.1 Flash is the default. Click **Create a DeepSeek API key** on the launch screen, paste the key, and click **Test connection**. Once the image test passes, click **Allow screenshots and desktop control**.
 
 With the field guide visible, try `Circle the start time`. Review each proposed click before approving.
 
 <img src="media/launch-en.png" width="560" alt="Current launch screen with Single, Dual, speech download and practice canvas">
 
-**Privacy** — Connection tests send a fixed text prompt. For OpenAI, the test includes a built-in image. Vision tasks share screenshots, commands, partial transcripts and recent actions with your provider. Enabling early location sends DeepSeek a screenshot when the mic opens. API fees may apply. Keys last until you quit by default. Applying a new connection replaces any saved one.
+**Privacy** — Connection tests send a fixed text prompt. For DeepSeek and OpenAI, the test includes a built-in image. Vision tasks share screenshots, commands, partial transcripts and recent actions with your provider. Enabling early location sends DeepSeek a screenshot when the mic opens. API fees may apply. Keys last until you quit by default. Applying a new connection replaces any saved one.
 
 <details>
 <summary>Optional goal checks for DeepSeek Flash text mode</summary>

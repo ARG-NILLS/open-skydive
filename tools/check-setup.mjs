@@ -34,14 +34,56 @@ try {
   assert(await $('launch').isVisible())
   assert.equal(await $('brainSingle').getAttribute('aria-pressed'), 'true')
   assert.equal(await $('launchPrelocate').isChecked(), false)
-  if (!process.env.SKYDIVE_TEST_EXECUTABLE && !(await boot()).defaultVisionSlot) {
+  if (!(await boot()).defaultVisionSlot) {
     assert(await $('launchKey').isVisible())
     assert(await $('launchStart').isDisabled())
+    assert(await $('launchTest').isDisabled())
+    await app.evaluate(({ shell }) => {
+      globalThis.testOriginalFetch = globalThis.fetch
+      globalThis.testOriginalOpenExternal = shell.openExternal
+      shell.openExternal = async (url) => { globalThis.testKeyUrl = url }
+      globalThis.fetch = async (url, init) => {
+        if (url.href !== 'https://api.deepseek.com/chat/completions') throw Error('Unexpected host')
+        const body = JSON.parse(init.body)
+        if (body.model !== 'deepseek-flash' || body.messages[0].content[1]?.type !== 'image_url')
+          throw Error('Expected DeepSeek visual request')
+        if (init.headers.Authorization !== 'Bearer local-setup-only') return new Response(null, { status: 401 })
+        return Response.json({
+          choices: [{ message: { content: '{"color":"blue"}' }, finish_reason: 'stop' }],
+        })
+      }
+    })
+    try {
+      await $('launchDeepSeekKeys').click()
+      assert.equal(await app.evaluate(() => globalThis.testKeyUrl), 'https://platform.deepseek.com/api_keys')
+      await $('launchKey').fill('local-invalid-key')
+      await $('launchTest').click()
+      await p.waitForFunction(() => document.querySelector('#launchTestResult').dataset.error === 'yes')
+      assert.match(await $('launchTestResult').innerText(), /拒绝了这个密钥|provider rejected this key/)
+      assert.equal(await $('launchKey').inputValue(), 'local-invalid-key')
+      await $('launchKey').fill('local-setup-only')
+      assert(await $('launchTestResult').isHidden())
+      await $('launchTest').click()
+      await p.waitForFunction(() => !document.querySelector('#launchTest').disabled)
+      assert.match(await $('launchTestResult').innerText(), /图片测试通过|Image test passed/)
+      assert.equal((await boot()).connection.source, 'default')
+      assert.equal((await boot()).settings.desktop, false)
+    } finally {
+      await app.evaluate(({ shell }) => {
+        globalThis.fetch = globalThis.testOriginalFetch
+        shell.openExternal = globalThis.testOriginalOpenExternal
+        delete globalThis.testOriginalFetch
+        delete globalThis.testOriginalOpenExternal
+        delete globalThis.testKeyUrl
+      })
+    }
     await $('launchOpenAI').click()
+    assert(await $('launchTestResult').isHidden())
+    assert.equal(await $('launchKey').inputValue(), '')
     assert.equal(await $('provider').inputValue(), 'openai')
     assert(await $('openaiModel').isVisible())
     assert.equal(await $('openaiModel').inputValue(), 'gpt-6.1-terra')
-    assert(await $('openOpenAIKeys').isVisible())
+    assert(await $('createProviderKey').isVisible())
     assert.equal(await $('apiKey').getAttribute('type'), 'password')
     assert(await $('modelId').isHidden())
     await $('closeSettings').click()

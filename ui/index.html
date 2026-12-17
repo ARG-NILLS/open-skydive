@@ -47,7 +47,14 @@
           <label for="launchKey">DeepSeek API 密钥</label>
           <button id="launchOpenAI" type="button" class="setupLink">使用 OpenAI</button>
         </div>
-        <input id="launchKey" type="password" maxlength="4096" autocomplete="off" spellcheck="false" placeholder="粘贴 API 密钥">
+        <input id="launchKey" type="password" maxlength="4096" autocomplete="off" spellcheck="false" placeholder="粘贴 API 密钥" aria-describedby="launchKeyHint">
+        <p id="launchKeyHint">默认使用 DeepSeek V4.1 Flash。粘贴 DeepSeek 开放平台创建的 API 密钥。</p>
+        <div class="between launchConnectionActions">
+          <button id="launchDeepSeekKeys" type="button" class="setupLink">创建 DeepSeek API 密钥</button>
+          <button id="launchTest" type="button" class="outline" aria-describedby="launchTestNote" disabled>测试连接</button>
+        </div>
+        <p id="launchTestNote">测试只发送内置图片和固定短文本，可能产生 API 费用。</p>
+        <p id="launchTestResult" role="status" hidden></p>
         <label id="rememberRow" class="launchCheck"><input type="checkbox" id="launchPersist" autocomplete="off">使用系统加密存储记住密钥</label>
       </div>
       <div id="launchConnected" class="between" hidden>
@@ -157,9 +164,9 @@
           <input id="secondModel" maxlength="160" placeholder="可选">
           <label for="apiKey">API 密钥</label>
           <input id="apiKey" type="password" autocomplete="off" spellcheck="false" required maxlength="4096" placeholder="输入新密钥">
-          <div class="wide" id="openaiKeyHelp" hidden>
-            <p id="openaiKeyHint">粘贴 OpenAI Platform 上创建的密钥本身（通常以 sk- 开头）。</p>
-            <button id="openOpenAIKeys" class="setupLink" type="button">创建 OpenAI API 密钥</button>
+          <div class="wide" id="providerKeyHelp" hidden>
+            <p id="providerKeyHint"></p>
+            <button id="createProviderKey" class="setupLink" type="button"></button>
           </div>
           <label class="wide remember"><input id="persist" type="checkbox">使用系统加密存储</label>
           <p class="wide" id="modelSetup"></p>

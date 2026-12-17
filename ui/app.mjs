@@ -1,7 +1,7 @@
 import { installStudio } from './studio.mjs'
 import { DEFAULT_OPENAI_MODEL, OPENAI_MODELS } from '../src/openai-models.mjs'
 import { downloadPoster } from './poster-file.mjs'
-import { en, t, localize, connectionMessage } from './language.mjs'
+import { en, t, localize, connectionMessage, probeMessage } from './language.mjs'
 import { defaults, Session } from '../src/session.mjs'
 import { showReport } from './activity.mjs'
 import { icons } from './icons.mjs'
@@ -866,7 +866,7 @@ if (native) {
     $('modelIdLabel').textContent = t(openai ? '自定义模型 ID' : '主模型')
   }
   $('openaiModel').onchange = showModelInput
-  $('openOpenAIKeys').onclick = () => call('openOpenAIKeys').catch(report)
+  $('createProviderKey').onclick = () => call('openApiKeys', $('provider').value).catch(report)
   $('provider').onchange = () => {
     const provider = $('provider').value
     const openai = provider === 'openai'
@@ -901,10 +901,20 @@ if (native) {
     $('secondModel').value = $('apiKey').value = ''
     $('apiKey').required = !localChat
     $('apiKey').placeholder = openai ? 'sk-…' : localChat ? t('可选（本机无需密钥）') : t('输入新密钥')
-    $('openaiKeyHelp').hidden = !openai
-    if (openai) $('apiKey').setAttribute('aria-describedby', 'openaiKeyHint')
-    else $('apiKey').removeAttribute('aria-describedby')
-    $('testNote').textContent = openai
+    const officialVision = openai || provider === 'deepseek'
+    $('providerKeyHelp').hidden = !officialVision
+    if (officialVision) {
+      $('apiKey').setAttribute('aria-describedby', 'providerKeyHint')
+      $('providerKeyHint').textContent = t(
+        openai
+          ? '粘贴 OpenAI Platform 上创建的密钥本身（通常以 sk- 开头）。'
+          : '粘贴 DeepSeek 开放平台创建的 API 密钥。',
+      )
+      $('createProviderKey').textContent = t(openai ? '创建 OpenAI API 密钥' : '创建 DeepSeek API 密钥')
+    } else {
+      $('apiKey').removeAttribute('aria-describedby')
+    }
+    $('testNote').textContent = officialVision
       ? t('测试只发送内置图片和固定短文本，可能产生 API 费用。')
       : localChat
         ? t('仅向本机模型服务发送固定短文本，无需密钥。')
@@ -954,26 +964,11 @@ if (native) {
         result.hidden = false
         result.textContent = t('正在测试连接…')
         result.scrollIntoView({ block: 'nearest' })
-        const code = await call(op, draft())
+        const input = draft()
+        const code = await call(op, input)
         if (version !== probeVersion) return
-        const status = {
-          text: '主模型已回复。点“应用连接”继续。',
-          vision: '图片测试通过。点“应用连接”继续。',
-          openaiKey: 'OpenAI 拒绝了这个密钥。请重新粘贴有效的 API 密钥。',
-          openaiPermission: '这个密钥没有调用权限。请检查 OpenAI 项目和密钥权限。',
-          openaiModel: '这个模型不存在或当前项目无权使用。请选择其他模型，或核对模型 ID。',
-          openaiRequest: 'OpenAI 拒绝了测试请求。请确认模型支持图片输入和 JSON 输出。',
-          access: '请核对密钥和模型访问权限。',
-          quota: '请检查余额、配额和请求频率，稍后重试。',
-          service: '服务暂不可用，请稍后重试。',
-          model: '请求未通过，请核对主模型和接口地址。',
-          invalid: '服务未返回有效回复，请核对接口兼容性和模型。',
-          timeout: '连接超时，请检查网络后重试。',
-          network: '无法连接，请检查网络和服务地址。',
-          busy: '请等待上一次测试完成。',
-        }
         result.dataset.error = code === 'text' || code === 'vision' ? 'no' : 'yes'
-        result.textContent = t(status[code] ?? status.network)
+        result.textContent = probeMessage(code, input.provider)
         result.scrollIntoView({ block: 'nearest' })
         return
       }

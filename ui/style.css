@@ -774,7 +774,7 @@ input[type='checkbox'] {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-#openaiKeyHint {
+#providerKeyHint {
   margin-bottom: 2px;
 }
 #connectionActions {
@@ -790,11 +790,13 @@ input[type='checkbox'] {
 #testConnection {
   margin-left: auto;
 }
-#testResult {
+#testResult,
+#launchTestResult {
   color: #116340;
   line-height: 1.5;
 }
 #testResult[data-error='yes'],
+#launchTestResult[data-error='yes'],
 #connectionError,
 #voiceNote[data-error='yes'] {
   color: #b4362d;
@@ -1292,6 +1294,19 @@ body:not(.desktop) #status {
   border-radius: 10px;
   border: 1px solid #c6d4e6;
   margin: 8px 0;
+}
+#launchKeyHint,
+#launchTestNote {
+  color: #506580;
+  font-size: 12px;
+}
+.launchConnectionActions {
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-block: 5px;
+}
+.launchConnectionActions button {
+  font-size: 13px;
 }
 #launchKey::placeholder {
   color: #697c96;
