@@ -48,13 +48,20 @@ test('Dual cannot bypass review even with early execution disabled or legacy fas
     { speed: 'normal' },
   ]) {
     const cfg = executionSettings(
-      { ...desktop, brain: 'dual', fastClicks: true, countdown: true, prelocate: true, ...change },
+      { ...desktop, brain: 'dual', fastClicks: true, taskReview: true, countdown: true, prelocate: true, ...change },
       config,
     )
-    assert(!cfg.continuous && !cfg.prelocate && !cfg.fastClicks && !cfg.countdown)
+    assert(!cfg.continuous && !cfg.prelocate && !cfg.fastClicks && !cfg.taskReview && !cfg.countdown)
     assert(needsReview(click, cfg))
     assert(!canCountdown(click, cfg))
   }
+})
+
+test('task approval is available alongside continuous speech settings for typed Single requests', () => {
+  const cfg = executionSettings({ ...desktop, taskReview: true }, config)
+  assert(cfg.taskReview && cfg.continuous)
+  for (const change of [{ desktop: false }, { guide: true }, { taskReview: false }, { mode: 'local' }])
+    assert(!executionSettings({ ...desktop, taskReview: true, ...change }, config).taskReview)
 })
 
 test('advance capture needs explicit consent on a supported DeepSeek desktop', () => {

@@ -54,6 +54,8 @@ Keys last until you quit by default. If system encryption is available, you can 
 
 Start with **Single** to let one vision model plan the next step. Set the mode on the launch screen or under **Execution mode** in the controls.
 
+In **Single** mode, **Approve this task** covers routine clicks and typing in the same app for the current typed request. Changing the focused app, giving a new instruction, or taking over resets that approval. Submit keys such as Enter and actions flagged for review have their own confirmation. For individual confirmations, turn off **Approve typed tasks once** under **Speech and action options**.
+
 **Dual** also sends workspace screenshots and speech transcripts to Valen 4B by default. It checks intent, targets, risk and visible results. A disagreement blocks the click. Desktop clicks still require your approval. Extra requests can add latency and cost.
 
 For Jev, set `SKYDIVE_DUAL_DECIDER=jev` and your own `TYPESAFE_API_KEY` in the launch environment. Restart and check that the displayed recipient is `https://api.typesafe.ai`. Installers contain neither an API key nor the internal decision proxy adapter. See [decision providers](performance.md#decision-providers) for custom models. The text planner has its own `SKYDIVE_GOAL_DECIDER` setting.

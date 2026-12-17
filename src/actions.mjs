@@ -189,6 +189,17 @@ export function needsReview(a, config) {
   )
 }
 
+const navigationKeys = new Set([
+  'tab', 'shift+tab', 'left', 'right', 'up', 'down', 'home', 'end', 'pageup', 'pagedown',
+  'primary+a', 'primary+f', 'primary+l', 'primary+t',
+])
+
+export function canShareTaskApproval(a) {
+  return !a.review && !a[ocrTarget] && (
+    a.name === 'click' || a.name === 'type' || (a.name === 'key' && navigationKeys.has(a.key))
+  )
+}
+
 export function delay(ms, signal) {
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {

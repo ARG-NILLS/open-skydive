@@ -58,6 +58,7 @@ export function executionSettings(options, config, textVerifier = false, fastDec
     verifyGoal: !!(options.verifyGoal && textVerifier && provider.textOnly && !options.guide),
     reviseGoal: !!(vision && !options.guide && (provider.textOnly || fastDecision)),
     fastClicks: desktop && !dual && options.fastClicks === true,
+    taskReview: desktop && vision && !dual && !options.guide && options.taskReview === true,
     countdown: !dual && options.countdown !== false,
   }
   settings.incremental = vision && !settings.verifyGoal && (options.incremental ?? native) === true
@@ -69,6 +70,7 @@ export function executionSettings(options, config, textVerifier = false, fastDec
     !settings.guide &&
     options.prelocate === true
   if (settings.continuous) settings.fastClicks = settings.countdown = false
+  if (settings.taskReview) settings.fastClicks = false
   return settings
 }
 

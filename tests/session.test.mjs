@@ -434,6 +434,96 @@ test('an explicit model wait is not followed by another fixed observation delay'
 })
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
+const taskReviewConfig = {
+  desktop: true,
+  mode: 'vision',
+  continuous: true,
+  taskReview: true,
+  speed: 'fast',
+}
+
+test('typed Single tasks share approval across fresh click and field-edit steps', async () => {
+  const select = { name: 'key', key: 'primary+a' }
+  const type = { name: 'type', text: 'trail map' }
+  const tab = { ...click, x: 210 }
+  const enter = { name: 'key', key: 'enter' }
+  const flagged = { ...click, x: 500, review: 'Check this target' }
+  const plans = [[click, select, type], [tab], [enter], [flagged], [done]]
+  const rechecked = []
+  const { session, actions, states } = harness({
+    focusToken: () => 'browser',
+    async plan(task) {
+      await task.observeAfterInput(async () => String(task.rounds), String)
+      task.recordEvidence({ id: task.rounds })
+      return plans[task.rounds - 1]
+    },
+    recheck: async (frame, a) => rechecked.push([frame.id, a.x]),
+  }, taskReviewConfig)
+  const reviewAfter = async (count) => {
+    for (let i = 0; i < 100 && states.filter((s) => s.phase === 'review').length < count; i++)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(session.state.phase, 'review', session.state.text)
+    assert.equal(states.filter((s) => s.phase === 'review').length, count)
+    assert.equal(session.state.countdownMs, 0)
+  }
+  const work = session.submit('Filter the trails, open the routes tab, then apply the selection')
+  try {
+    await reviewAfter(1)
+    assert.equal(session.state.taskReview, true)
+    assert.deepEqual(actions, [])
+    session.review(session.state.id, true)
+    await reviewAfter(2)
+    assert.equal(session.state.taskReview, undefined)
+    assert.deepEqual(actions, [click, select, type, tab])
+    session.review(session.state.id, true)
+    await reviewAfter(3)
+    assert.equal(session.state.review, flagged.review)
+    session.review(session.state.id, true)
+    await work
+    assert.deepEqual(actions, [click, select, type, tab, enter, flagged])
+    assert.deepEqual(rechecked, [[1, click.x], [2, tab.x], [4, flagged.x]])
+    assert.equal(session.state.phase, 'done')
+  } finally {
+    session.stop()
+    await work
+  }
+})
+
+test('a different focus owner or takeover requires fresh task approval', async () => {
+  let focus = 'first-window'
+  const typed = { name: 'type', text: 'sample' }
+  const { session, actions } = harness({
+    focusToken: () => focus,
+    async plan(task) {
+      await task.observeAfterInput(async () => String(task.rounds), String)
+      return task.history.length ? [typed] : [click, typed]
+    },
+    perform(a) {
+      actions.push(a)
+      focus = 'second-window'
+    },
+  }, taskReviewConfig)
+  const work = session.submit('Fill the next field')
+  await tick()
+  assert.equal(session.state.taskReview, true)
+  session.review(session.state.id, true)
+  await tick()
+  assert.equal(session.state.taskReview, true)
+  assert.deepEqual(actions, [click])
+  const staleId = session.state.id
+  session.takeOver()
+  await work
+  const resumed = session.resume()
+  await tick()
+  session.review(staleId, true)
+  assert.equal(session.state.taskReview, true)
+  assert.notEqual(session.state.id, staleId)
+  assert.deepEqual(actions, [click])
+  session.review(session.state.id, false)
+  await resumed
+  assert.equal(session.state.phase, 'idle')
+})
+
 test('continuous approval is bound to fresh evidence until dispatch, including asynchronous takeover', async () => {
   for (const outcome of ['move', 'takeover', 'deny', 'approve']) {
     const evidence = Object.freeze({ width: 64 })
@@ -456,11 +546,12 @@ test('continuous approval is bound to fresh evidence until dispatch, including a
           await gate.promise
         },
       },
-      { desktop: true, mode: 'vision', speed: 'fast', countdown: false, continuous: true },
+      { ...taskReviewConfig, countdown: false },
     )
     const work = session.submit('Click Sunset', { voice: true, flow: {} })
     await tick()
     assert.equal(session.state.phase, 'review')
+    assert.equal(session.state.taskReview, undefined)
     const id = session.state.id
     session.review(id, outcome !== 'deny')
     await tick()

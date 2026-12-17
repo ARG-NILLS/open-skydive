@@ -1,4 +1,4 @@
-import { action, delay, describe, needsReview, ocrTarget, visibleOnly } from './actions.mjs'
+import { action, canShareTaskApproval, delay, describe, needsReview, ocrTarget, visibleOnly } from './actions.mjs'
 import { PlanningTurn, StalePlan, untilAbort } from './planning-turn.mjs'
 import { Activity } from './activity.mjs'
 import { quickPlan } from './fast.mjs'
@@ -28,6 +28,7 @@ export const defaults = Object.freeze({
   instructions: '',
   guide: false,
   fastClicks: false,
+  taskReview: false,
   countdown: true,
   verifyGoal: false,
   reviseGoal: false,
@@ -290,6 +291,7 @@ export class Session {
       this.task.turn?.abort()
       this.task.turn = null
       this.task.reviewer = null
+      this.task.approvedFocus = undefined
     }
     this.approval?.clear?.()
     this.approval = null
@@ -380,10 +382,10 @@ export class Session {
     resolve()
   }
 
-  ask(a, signal) {
+  ask(a, signal, { grouped, required } = {}) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq
-      const countdownMs = canCountdown(a, this.config) ? this.countdownMs : 0
+      const countdownMs = !required && canCountdown(a, this.config) ? this.countdownMs : 0
       let timer = null
       const clear = () => {
         if (timer) {
@@ -409,7 +411,7 @@ export class Session {
       if (countdownMs > 0) {
         timer = setTimeout(() => this.review(id, true), countdownMs)
       }
-      this.update('review', describe(a), { id, review: a.review || '', countdownMs })
+      this.update('review', describe(a), { id, review: a.review || '', countdownMs, ...(grouped && { taskReview: true }) })
     })
   }
 
@@ -534,6 +536,7 @@ export class Session {
           task.turn?.abort(error)
           task.turn = null
           task.reviewer = null
+          task.approvedFocus = undefined
           task.pending = []
           this.host.discardPlan?.(task)
           if (error.reason === 'focus') return this.takeOver('目标窗口已切换，请确认后继续')
@@ -653,7 +656,11 @@ export class Session {
       }
       // A closed stream object can already be reviewed. The actuator is
       // still gated by final validation and the pre-dispatch scene check.
-      const review = needsReview(a, cfg) || (crossCheck && cfg.desktop)
+      const groupReview = cfg.taskReview && cfg.desktop && cfg.brain === 'single' && !task.local && !task.voice
+      if (focus !== undefined && task.approvedFocus !== focus) task.approvedFocus = undefined
+      const shareApproval = groupReview && focus != null && canShareTaskApproval(a)
+      const review = shareApproval ? task.approvedFocus !== focus : needsReview(a, cfg) || (crossCheck && cfg.desktop)
+      const recheckTarget = (review || shareApproval) && task.evidence && clicks.has(a.name) && this.host.recheck
       if (task.turn && a.name !== 'wait') {
         if (!cfg.fastDecision || !isInput(a)) await task.turn.check(a)
         signal.throwIfAborted()
@@ -667,7 +674,7 @@ export class Session {
         this.host.preview?.(a)
         signal.throwIfAborted()
         const start = performance.now()
-        const approval = this.ask(a, signal).then(() => {
+        const approval = this.ask(a, signal, { grouped: shareApproval, required: groupReview }).then(() => {
           signal.throwIfAborted()
           this.host.timing?.('approval', start)
           if (crossCheck) this.update('thinking', '正在核对点击位置…', { checkingTarget: true })
@@ -692,8 +699,7 @@ export class Session {
           // The approval badge masks the point. Remove it before looking
           // there again. The native click checks below already do this and
           // wait for the compositor, so avoid a duplicate acquisition.
-          const nativeCheck = (cfg.fastDecision && isInput(a)) ||
-            (review && task.evidence && clicks.has(a.name) && this.host.recheck)
+          const nativeCheck = (cfg.fastDecision && isInput(a)) || recheckTarget
           if (!nativeCheck && task.turn.watcher && (review || suffix || crossCheck)) {
             if (task.turn.preview) {
               this.host.clearPreview?.()
@@ -718,7 +724,7 @@ export class Session {
           const current = await untilAbort(this.host.revalidatePlan(a, task, signal), signal)
           signal.throwIfAborted()
           if (!current) throw new StalePlan('revalidation')
-        } else if (review && task.evidence && clicks.has(a.name)) {
+        } else if (recheckTarget) {
           assertFocus()
           await untilAbort(this.host.recheck?.(task.evidence, a, signal, cfg.speed === 'fast' && !cfg.localOcr), signal)
           signal.throwIfAborted()
@@ -732,6 +738,7 @@ export class Session {
         if (!guardVoice || (epoch === task.voiceEpoch && this.voiceHold?.task !== task)) break
       }
       assertFocus()
+      if (shareApproval && review) task.approvedFocus = focus
       // A takeover can discard an unapproved plan. Count the batch only at its first dispatch.
       if (signature !== undefined) {
         task.repeatedBatch = task.previousBatch === signature
@@ -777,8 +784,10 @@ export class Session {
         if (cfg.fastDecision) this.host.recordAction(a, task)
         // Clicking into an inactive window can legitimately change focus.
         // Confirm its contents before proposing any follow-up keystrokes.
-        if (a.name === 'click' && task.pending.some(isInput) && focusChanged(this.host, focus))
-          task.pending = []
+        if (focusChanged(this.host, focus)) {
+          task.approvedFocus = undefined
+          if (a.name === 'click' && task.pending.some(isInput)) task.pending = []
+        }
       }
       task.inputInFlight = null
       task.history.push(a)
