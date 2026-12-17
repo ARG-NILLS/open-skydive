@@ -37,11 +37,18 @@ args = ["/path/to/open-skydive/desktop/mcp.mjs"]
 
 ### OpenCode
 
+Check your version with `opencode --version` before choosing a setup method.
+
+- **OpenCode 2** saves the server in the current project by default. To enable Open Skydive across all projects, insert `--global` before `--`.
+- **OpenCode 1.19.6** writes to your user configuration. To limit access to one project, use the manual setup below.
+
+Run the command from the project where you want to use Open Skydive. In both examples, replace `/path/to/open-skydive` with the absolute path to your checkout.
+
 ```sh
 opencode mcp add open-skydive -- node /path/to/open-skydive/desktop/mcp.mjs
 ```
 
-Or add it manually in `opencode.json` / `opencode.jsonc`:
+For manual setup, merge this entry into the project's `opencode.json` or `opencode.jsonc`.
 
 ```json
 {
@@ -56,6 +63,8 @@ Or add it manually in `opencode.json` / `opencode.jsonc`:
   }
 }
 ```
+
+After either setup method, run `opencode mcp list` from the same project. Look for `open-skydive` marked `connected`. If OpenCode 2 initially reports `No MCP servers configured`, wait a moment and run the command again.
 
 ## Tools
 
