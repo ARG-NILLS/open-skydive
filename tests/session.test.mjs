@@ -485,7 +485,7 @@ const taskReviewConfig = {
   speed: 'fast',
 }
 
-test('only consecutive keyboard edits share approval, even if an unflagged click keeps focus', async () => {
+for (const brain of ['single', 'dual']) test(brain + ' groups typing with its preceding click and reviews every click', async () => {
   const select = { name: 'key', key: 'primary+a' }
   const type = { name: 'type', text: 'trail map' }
   const tab = { name: 'key', key: 'tab' }
@@ -494,16 +494,17 @@ test('only consecutive keyboard edits share approval, even if an unflagged click
   const enter = { name: 'key', key: 'enter' }
   const flagged = { name: 'type', text: 'address', review: 'Check this target' }
   const plans = [[click, select, type], [tab], [other, second], [flagged], [enter], [done]]
-  const rechecked = []
+  const rechecked = [], verified = []
   const { session, actions, states } = harness({
     focusToken: () => 'browser',
     async plan(task) {
       await task.observeAfterInput(async () => String(task.rounds), String)
       task.recordEvidence({ id: task.rounds })
+      task.setReviewer((a) => verified.push(a.x))
       return plans[task.rounds - 1]
     },
     recheck: async (frame, a) => rechecked.push([frame.id, a.x]),
-  }, { ...taskReviewConfig, continuous: false, countdown: true })
+  }, { ...taskReviewConfig, brain, continuous: false, countdown: true })
   const reviewAfter = async (count) => {
     for (let i = 0; i < 100 && states.filter((s) => s.phase === 'review').length < count; i++)
       await new Promise((resolve) => setTimeout(resolve, 5))
@@ -514,32 +515,27 @@ test('only consecutive keyboard edits share approval, even if an unflagged click
   const work = session.submit('Filter the trails, open the routes tab, then apply the selection')
   try {
     await reviewAfter(1)
-    assert.equal(session.state.taskReview, undefined)
+    assert.equal(session.state.taskReview, true)
+    assert.equal(session.state.kind, 'click')
     assert.deepEqual(actions, [])
     session.review(session.state.id, true)
     await reviewAfter(2)
     assert.equal(session.state.taskReview, true)
-    assert.deepEqual(actions, [click])
-    session.review(session.state.id, true)
-    await reviewAfter(3)
-    assert.equal(session.state.taskReview, undefined)
+    assert.equal(session.state.kind, 'click')
     assert.deepEqual(actions, [click, select, type, tab])
     session.review(session.state.id, true)
-    await reviewAfter(4)
-    assert.equal(session.state.taskReview, true)
-    assert.deepEqual(actions, [click, select, type, tab, other])
-    session.review(session.state.id, true)
-    await reviewAfter(5)
+    await reviewAfter(3)
     assert.equal(session.state.review, flagged.review)
     assert.equal(session.state.taskReview, undefined)
     session.review(session.state.id, true)
-    await reviewAfter(6)
+    await reviewAfter(4)
     assert.equal(session.state.taskReview, undefined)
     assert.deepEqual(actions, [click, select, type, tab, other, second, flagged])
     session.review(session.state.id, true)
     await work
     assert.deepEqual(actions, [click, select, type, tab, other, second, flagged, enter])
     assert.deepEqual(rechecked, [[1, click.x], [3, other.x]])
+    assert.deepEqual(verified, brain === 'dual' ? [click.x, other.x] : [])
     assert.equal(session.state.phase, 'done')
   } finally {
     session.stop()

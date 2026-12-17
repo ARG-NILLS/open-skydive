@@ -8,7 +8,7 @@ export function preferredBrain() {
 }
 
 export function preferredTaskReview() {
-  return localStorage.getItem('groupKeyboardApproval') === 'on'
+  return localStorage.getItem('groupKeyboardApproval') !== 'off'
 }
 
 export function dualDisclosure(fast) {
@@ -65,8 +65,8 @@ export function createLaunch({ call, connected, settings, practice }) {
     $('launchDisclosure').textContent = en
       ? `Audio stays local. ${recipient} receives partial transcripts, commands, recent actions and main screen images. API fees may apply. Steps can run as you speak. Press Esc twice to exit.`
       : `语音在本机识别。${recipient} 接收转写片段、指令、近期操作和主屏截图，可能计费。边说边执行。双按 Esc 退出。`
-    const reviewNote = brain === 'single' && preferredTaskReview()
-      ? '单脑文字任务可合并确认连续键盘输入。点击仍需逐次确认。'
+    const reviewNote = preferredTaskReview()
+      ? '文字指令可合并确认连续输入。每次点击都需确认。'
       : '核对后确认点击。'
     $('launchDisclosure').textContent += ' ' + t(reviewNote)
     if (endpoint?.startsWith('http:')) $('launchDisclosure').textContent += t('当前连接使用明文 HTTP。')
@@ -151,7 +151,7 @@ export function createLaunch({ call, connected, settings, practice }) {
         prelocate: modelSlot === 'deepseek' && prelocate,
         quick: true,
         fastClicks: false,
-        taskReview: brain === 'single' && preferredTaskReview(),
+        taskReview: preferredTaskReview(),
         countdown: false,
       })
     } catch (e) {

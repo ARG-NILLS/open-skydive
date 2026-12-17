@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { delay, ocrTarget } from '../src/actions.mjs'
-import { checkReplan, checkRisk, confirmListSelection, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, routeSpeech } from './dual-brain.mjs'
+import { checkReplan, checkRisk, confirmListSelection, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, riskReview, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
 import { DuplexPreview } from './duplex-preview.mjs'
 import { speechEvidence, SpeechTurns } from './duplex.mjs'
@@ -27,7 +27,7 @@ import { Control } from './control.mjs'
 import { defaultVisionSlot, loadConfig, modelMenu, selectModel } from './config.mjs'
 import { createOcrReader, resolveLabel } from './ocr.mjs'
 import { screenRows, textPlan } from './text-model.mjs'
-import { nativePlanner as createNativePlanner, visualReviewer } from './native-route.mjs'
+import { nativePlanner as createNativePlanner, verifyScreenGoal, visualReviewer } from './native-route.mjs'
 import { landmarks } from './landmarks.mjs'
 import { indexDeepSeek } from './deepseek-vision.mjs'
 import { ControlIndex } from './control-index.mjs'
@@ -149,15 +149,14 @@ async function observeFrame(task, signal, compact) {
   const checking = task.priorEvidence && previous?.name === 'click' && !task.config.localOcr &&
     (task.flow || task.config.brain === 'dual')
   const literal = checking && !task.flow && !requiresSave(task.goal) && literalClicks(task)
-  let evidence,
-    relevant = !checking
+  let evidence, change
   const frame = await task.observeAfterInput(
     async () => {
       const frame = await recentImage(signal, compact, after)
       // An unchanged retry may bypass sufficient(). Do not attribute a
       // transient pressed-state frame to a later, reverted observation.
       evidence = undefined
-      relevant = !checking
+      change = undefined
       task.targetUpdated = false
       after = performance.now()
       // A cleared canvas preview can survive for one compositor frame. Read
@@ -171,22 +170,25 @@ async function observeFrame(task, signal, compact) {
     (sample) => {
       if (!checking) return true
       evidence = targets.describeFrame(sample)
-      const change = compareEvidence(task.priorEvidence, evidence, previous, {
+      change = compareEvidence(task.priorEvidence, evidence, previous, {
         allowListUpdate: task.flow
           ? !task.flow.tail && task.flow.index < task.flow.units.length
           : task.history.length < (literal?.length ?? 0),
       })
-      relevant = change.relevant
       task.targetUpdated = change.target
       // The first compositor frame can be a pressed button with the old
       // page still underneath. Use the existing bounded second observation
       // before binding another request to that in-between state.
       if (task.config.fastDecision && (literal || task.flow?.sequence || task.flow?.started) &&
           performance.now() - task.inputAt < 100) return false
-      return relevant
+      return change.relevant
     },
   )
-  if (checking && !relevant) {
+  // A typed desktop task can update a status or details panel away from
+  // the click. Let the semantic checks inspect that fresh frame.
+  task.distantChange = change?.changed && !change.relevant && control && task.config.fastDecision &&
+    !task.voice && !task.flow && !literal
+  if (checking && !change?.relevant && !task.distantChange) {
     const { flow } = task
     const ack = executedActions.get(task.activity)
     const completed = flow?.ended && flow.sequence && !flow.tail && flow.index === flow.units.length
@@ -432,7 +434,8 @@ async function decisionScene(task, frame, signal, tagged = false) {
   const save = requiresSave(task.goal)
   // A spoken sequence already binds every step to a fresh screenshot.
   // Do not rescan the first clause's label before each later step.
-  const shouldRead = control && !tagged && (save || (!task.flow?.sequence && !task.flow?.started && voiceLabel(task.goal)))
+  const shouldRead = control && !tagged &&
+    (save || task.distantChange || (!task.flow?.sequence && !task.flow?.started && voiceLabel(task.goal)))
   const readSignal = shouldRead && AbortSignal.any([signal, AbortSignal.timeout(700)])
   const labels = shouldRead ? await ocr.scan(frame, readSignal, config.ocrLang).catch(() => null) : null
   signal.throwIfAborted()
@@ -444,17 +447,23 @@ async function decisionScene(task, frame, signal, tagged = false) {
     hasAnnotations: controls.hasAnnotations,
     focusedTarget: controls.focusedTarget,
   } : {
-    ...(save && { ocrRows: labels?.length ? screenRows(labels).map((row) => row.map(([, text]) => text)) : [] }),
+    ...((save || labels?.length && task.distantChange) && {
+      ocrRows: screenRows(labels ?? []).map((row) => row.map(([, text]) => text)),
+    }),
   }
   return { frame, state, controls, labels, evidence: task.observedEvidence ?? visualEvidence(electron.nativeImage, frame) }
 }
 
-async function planNativeDual(task, scene, run, signal, retried = false) {
+async function planNativeDual(task, scene, native, signal, retried = false) {
   const previous = executedActions.get(task.activity)
   const effect = previous && expectedEffect(previous.action)
   const observation = effect && stepEvidence({ action: previous.action, effect, before: previous.scene, current: scene })
-  const plan = (requestSignal, stepFeedback) =>
-    run(stepFeedback ? { ...task, stepFeedback } : task, scene.frame, requestSignal)
+  const plan = (requestSignal, stepFeedback = task.stepFeedback) =>
+    task.streamActions(
+      (onStreamAction, generation) => native({ ...task, stepFeedback, onStreamAction }, scene.frame, generation),
+      requestSignal,
+      !!previous,
+    )
   const visibleState = {
     ...scene.state,
     ...(previous && { lastAction: previous.action.name }),
@@ -472,10 +481,13 @@ async function planNativeDual(task, scene, run, signal, retried = false) {
     decisionScenes.set(task.activity, updated)
     next.controls = updated.controls ?? undefined
     bindReview(next, frame)
-    return planNativeDual(next, updated, run, requestSignal, true)
+    return planNativeDual(next, updated, native, requestSignal, true)
   }
   return planWithGoalCheck({
     verifier: fastGoalVerifier, task, visibleState, image: scene.frame, plan, signal,
+    fallback: control && !task.voice && !task.flow
+      ? (requestSignal) => verifyScreenGoal(native, task, scene, requestSignal)
+      : undefined,
     outcome: previous && { observation, effect, retry, retried },
   })
 }
@@ -554,7 +566,7 @@ const host = {
     }
     throw new StalePlan('target')
   },
-  async assessAction(a, task, signal) {
+  async assessAction(a, task, signal, groupKeyboard) {
     const scene = decisionScenes.get(task.activity)
     if (!scene) throw Error('没有当前界面，已取消操作')
     if (a.name === 'click' && scene.labels?.length) {
@@ -566,7 +578,8 @@ const host = {
     const risk = await (task.reviewer?.preparedRisk?.(a, scene) ??
       checkRisk(fastDecider, { action: a, scene, signal, activity: task.activity }))
     signal.throwIfAborted()
-    if (risk !== 'low' && !a.review) a.review = fastProvider.name + (risk === 'needs_review' ? ' · 需确认' : ' · 风险待确认')
+    const reason = riskReview(a, risk, fastProvider.name, groupKeyboard)
+    if (reason) a.review = reason
     return a
   },
   async revalidatePlan(a, task, signal) {
@@ -772,16 +785,13 @@ const host = {
     }
     const inference = performance.now()
     const native = nativePlanner(task.config.modelSlot, provider)
-    const plan = (request, snapshot, requestSignal) =>
-      request.streamActions(
-        (onStreamAction, generation) => native({ ...request, onStreamAction }, snapshot, generation),
-        requestSignal,
-        !!scene && executedActions.has(task.activity),
-      )
     const view = { ...task, controls: control ? undefined : (scene?.controls ?? geometry) }
     const actions = scene
-      ? await planNativeDual(view, scene, plan, signal)
-      : await plan(view, frame, signal)
+      ? await planNativeDual(view, scene, native, signal)
+      : await task.streamActions(
+          (onStreamAction, generation) => native({ ...view, onStreamAction }, frame, generation),
+          signal,
+        )
     timing('inference', inference)
     return actions
   },

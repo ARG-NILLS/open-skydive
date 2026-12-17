@@ -21,10 +21,11 @@ const translations = {
   '边说边执行，点击需确认。': 'Steps can run as you speak. Clicks need approval.',
   合并确认连续键盘输入: 'Group keyboard approvals',
   允许连续输入: 'Allow typing',
+  确认点击并允许输入: 'Confirm click and allow typing',
   '允许本条指令在当前应用连续输入文字和使用导航键。点击、提交和提示复核的动作需另行确认。':
     'Allow consecutive typing and navigation keys in this app for this request. Approve clicks, submissions and flagged actions separately.',
-  '单脑文字任务可合并确认连续键盘输入。点击仍需逐次确认。':
-    'Typed Single requests can group keyboard approvals. Each click still needs approval.',
+  '文字指令可合并确认连续输入。每次点击都需确认。':
+    'Typed requests can group keyboard approvals. Each click needs approval.',
   '核对后确认点击。': 'Review clicks before approving them.',
   返回首页: 'Home',
   更多设置: 'More settings',

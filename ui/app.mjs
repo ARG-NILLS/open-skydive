@@ -172,7 +172,8 @@ function render(state) {
   $('dismiss').hidden = review || ['paused', 'running', 'thinking'].includes(phase)
   if (review) {
     const ms = state.countdownMs > 0 ? state.countdownMs : 0
-    $('allow').textContent = t(state.taskReview ? '允许连续输入' : ms ? '立即执行' : '确认执行')
+    const groupedLabel = state.kind === 'click' ? '确认点击并允许输入' : '允许连续输入'
+    $('allow').textContent = t(state.taskReview ? groupedLabel : ms ? '立即执行' : '确认执行')
     if (state.taskReview) {
       $('why').textContent = t('允许本条指令在当前应用连续输入文字和使用导航键。点击、提交和提示复核的动作需另行确认。')
     } else if (ms) {
@@ -312,7 +313,7 @@ function notice() {
   incrementalOptions(model, desktop)
   $('advancedMode').textContent = $('continuous').checked ? t('语音分步执行') : ''
   const dual = !$('brainBox').hidden && $('brain').value === 'dual'
-  $('taskReviewBox').hidden = !desktop || !model || dual || $('guide').checked
+  $('taskReviewBox').hidden = !desktop || !model || $('guide').checked
   const groupReview = !$('taskReviewBox').hidden && $('taskReview').checked
   $('fastClicks').disabled = dual || $('continuous').checked || groupReview
   if ($('fastClicks').disabled) $('fastClicks').checked = false
@@ -320,7 +321,7 @@ function notice() {
   const parts = []
   if (dual && !$('guide').checked) parts.push(dualDisclosure(mode !== 'valen' && caps.fastDecider))
   if (desktop && $('continuous').checked && !$('guide').checked) parts.push(t('边说边执行，点击需确认。'))
-  if (groupReview) parts.push(t('单脑文字任务可合并确认连续键盘输入。点击仍需逐次确认。'))
+  if (groupReview) parts.push(t('文字指令可合并确认连续输入。每次点击都需确认。'))
   if (desktop && $('guide').checked) parts.push(t('只在屏幕上标注，不点击或输入。1 秒内双按 Esc 退出。'))
   else if (desktop)
     parts.push(
