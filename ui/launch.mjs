@@ -1,4 +1,4 @@
-import { en, t, connectionMessage } from './language.mjs'
+import { en, t, connectionMessage, probeMessage } from './language.mjs'
 
 const $ = (id) => document.getElementById(id)
 
@@ -61,9 +61,13 @@ export function createLaunch({ call, connected, settings, practice }) {
       : `语音在本机识别。${recipient} 接收转写片段、指令、近期操作和主屏截图，可能计费。边说边执行，点击需确认。双按 Esc 退出。`
     if (endpoint?.startsWith('http:')) $('launchDisclosure').textContent += t('当前连接使用明文 HTTP。')
     $('launchPrelocateRow').hidden = !needsKey && !(ready && slot === 'deepseek')
-    $('launchStart').disabled = busy || (!ready && !(needsKey && $('launchKey').value.trim()))
+    const hasKey = !!$('launchKey').value.trim()
+    $('launchStart').disabled = busy || (!ready && !(needsKey && hasKey))
+    $('launchTest').disabled = busy || !hasKey
     for (const id of [
       'launchKey',
+      'launchOpenAI',
+      'launchDeepSeekKeys',
       'launchPersist',
       'launchUnlock',
       'brainSingle',
@@ -87,6 +91,11 @@ export function createLaunch({ call, connected, settings, practice }) {
     $('launchVoiceState').dataset.ready = String(!!caps.voice)
   }
 
+  function resetTest() {
+    $('launchTestResult').hidden = true
+    $('launchTestResult').textContent = ''
+  }
+
   function show(visible) {
     document.body.classList.toggle('starting', visible)
     $('launchSettings').hidden = $('launch').hidden = !visible
@@ -94,6 +103,7 @@ export function createLaunch({ call, connected, settings, practice }) {
     $('launchKey').value = ''
     $('launchPersist').checked = $('launchPrelocate').checked = false
     $('launchError').hidden = true
+    resetTest()
     if (visible) {
       setBrain(preferredBrain())
       update()
@@ -146,7 +156,38 @@ export function createLaunch({ call, connected, settings, practice }) {
   }
   $('launchKey').oninput = () => {
     $('launchError').hidden = true
-    $('launchStart').disabled = busy || !$('launchKey').value.trim()
+    resetTest()
+    update()
+  }
+  $('launchDeepSeekKeys').onclick = async () => {
+    try {
+      await call('openApiKeys', 'deepseek')
+    } catch (e) {
+      $('launchError').textContent = connectionMessage(e.message)
+      $('launchError').hidden = false
+    }
+  }
+  $('launchTest').onclick = async () => {
+    const token = $('launchKey').value.trim()
+    if (busy || !token) return
+    busy = true
+    $('launchError').hidden = true
+    const result = $('launchTestResult')
+    result.dataset.error = 'no'
+    result.textContent = t('正在测试连接…')
+    result.hidden = false
+    update()
+    try {
+      const code = await call('testConnection', { provider: 'deepseek', token })
+      result.dataset.error = code === 'vision' ? 'no' : 'yes'
+      result.textContent = code === 'vision' ? t('图片测试通过。可以开启桌面控制。') : probeMessage(code, 'deepseek')
+    } catch (e) {
+      result.dataset.error = 'yes'
+      result.textContent = connectionMessage(e.message)
+    } finally {
+      busy = false
+      update()
+    }
   }
   $('launchUnlock').onclick = () => begin(true)
   $('launchStart').onclick = () => begin(false)
@@ -154,9 +195,17 @@ export function createLaunch({ call, connected, settings, practice }) {
     show(false)
     practice()
   }
+  $('launchOpenAI').onclick = () => {
+    $('launchKey').value = ''
+    $('launchPrelocate').checked = false
+    resetTest()
+    update()
+    settings(null, brain, 'openai')
+  }
   $('launchSettings').onclick = () => {
     $('launchKey').value = ''
     $('launchPrelocate').checked = false
+    resetTest()
     update()
     settings($('launchReady').hidden ? null : caps.defaultVisionSlot, brain)
   }
