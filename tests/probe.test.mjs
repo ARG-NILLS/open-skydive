@@ -82,6 +82,9 @@ test('invalid drafts never fall back to the active service or send a request', a
   let calls = 0
   for (const fields of [
     { baseUrl: 'http://service.invalid' },
+    { baseUrl: 'http://ai/v1' },
+    { provider: 'ollama', baseUrl: 'http://vllm:11434/v1' },
+    { provider: 'lmstudio', baseUrl: 'http://model.lan:1234/v1' },
     { baseUrl: 'https://user:secret@service.invalid' },
     { token: '' },
     { token: 'line\nbreak' },
