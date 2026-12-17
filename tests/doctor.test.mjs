@@ -65,7 +65,7 @@ test('runDoctor detects Linux Wayland-only sessions and missing Tesseract gracef
   const xwDisplay = xwayland.checks.find((c) => c.id === 'display')
   assert.equal(xwDisplay.status, 'warn')
   assert.match(xwDisplay.detail, /XDG_SESSION_TYPE=wayland/)
-  assert.equal(loadConfig('/missing', { SKYDIVE_MODEL: '   ' }).model, 'gpt-5-mini')
+  assert.equal(loadConfig('/missing', { SKYDIVE_MODEL: '   ' }).model, 'gpt-6.1-terra')
 })
 
 test('runDoctor validates Windows architectures and preserves Windows subprocess env with case-insensitive Path', async () => {

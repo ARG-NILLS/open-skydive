@@ -23,6 +23,30 @@ const translations = {
   更多设置: 'More settings',
   '边说边操作，随时接管桌面。': 'Control your desktop as you speak. Take over anytime.',
   'DeepSeek API 密钥': 'DeepSeek API key',
+  '使用 OpenAI': 'Use OpenAI',
+  推荐: 'Recommended',
+  '自定义模型 ID': 'Custom model ID',
+  '粘贴 OpenAI Platform 上创建的密钥本身（通常以 sk- 开头）。':
+    'Paste the key itself from the OpenAI Platform (usually starts with sk-).',
+  '创建 OpenAI API 密钥': 'Create an OpenAI API key',
+  '测试只发送内置图片和固定短文本，可能产生 API 费用。':
+    'Sends a built-in test image and a fixed text prompt. API charges may apply.',
+  '图片测试通过。点“应用连接”继续。': 'Image test passed. Click Use connection to continue.',
+  '服务商拒绝了这个密钥。请重新粘贴有效的 API 密钥。':
+    'The provider rejected this key. Paste a valid API key.',
+  '这个密钥没有调用权限。请检查项目和密钥权限。':
+    'This key lacks access. Check your project and key permissions.',
+  '粘贴 DeepSeek 开放平台创建的 API 密钥。': 'Paste the API key you created on the DeepSeek Platform.',
+  '默认使用 DeepSeek V4.1 Flash。粘贴 DeepSeek 开放平台创建的 API 密钥。':
+    'Uses DeepSeek V4.1 Flash. Paste the API key you created on the DeepSeek Platform.',
+  '创建 DeepSeek API 密钥': 'Create a DeepSeek API key',
+  '图片测试通过。可以开启桌面控制。': 'Image test passed. You can now start desktop control.',
+  '当前项目无法调用 DeepSeek V4.1 Flash。请在 DeepSeek 开放平台核对模型权限。':
+    'Your project cannot access DeepSeek V4.1 Flash. Check model access on the DeepSeek Platform.',
+  '这个模型不存在或当前项目无权使用。请选择其他模型，或核对模型 ID。':
+    'This model is unavailable to your project or does not exist. Choose another model or check the model ID.',
+  '服务商拒绝了测试请求。请确认模型支持图片输入和 JSON 输出。':
+    'The provider rejected the test. Check that your model supports image input and JSON output.',
   '粘贴 API 密钥': 'Paste your API key',
   使用系统加密存储记住密钥: 'Remember key in encrypted system storage',
   已配置: 'Configured',
@@ -314,6 +338,30 @@ const setupErrors = {
   'Use an HTTPS base URL or local/private-network HTTP.': '请使用 HTTPS 服务地址。HTTP 仅限本机或内网。',
   'Secure storage is unavailable.': '系统加密存储不可用',
   'Could not update the saved connection.': '无法更新已保存的连接',
+}
+
+const probeMessages = {
+  text: '主模型已回复。点“应用连接”继续。',
+  vision: '图片测试通过。点“应用连接”继续。',
+  key: '服务商拒绝了这个密钥。请重新粘贴有效的 API 密钥。',
+  permission: '这个密钥没有调用权限。请检查项目和密钥权限。',
+  unavailableModel: '这个模型不存在或当前项目无权使用。请选择其他模型，或核对模型 ID。',
+  visionRequest: '服务商拒绝了测试请求。请确认模型支持图片输入和 JSON 输出。',
+  access: '请核对密钥和模型访问权限。',
+  quota: '请检查余额、配额和请求频率，稍后重试。',
+  service: '服务暂不可用，请稍后重试。',
+  model: '请求未通过，请核对主模型和接口地址。',
+  invalid: '服务未返回有效回复，请核对接口兼容性和模型。',
+  timeout: '连接超时，请检查网络后重试。',
+  network: '无法连接，请检查网络和服务地址。',
+  busy: '请等待上一次测试完成。',
+}
+
+export function probeMessage(code, provider) {
+  if (provider === 'deepseek' && code === 'unavailableModel') {
+    return t('当前项目无法调用 DeepSeek V4.1 Flash。请在 DeepSeek 开放平台核对模型权限。')
+  }
+  return t(probeMessages[code] ?? probeMessages.network)
 }
 
 export function connectionMessage(message) {

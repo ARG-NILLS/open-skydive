@@ -34,9 +34,59 @@ try {
   assert(await $('launch').isVisible())
   assert.equal(await $('brainSingle').getAttribute('aria-pressed'), 'true')
   assert.equal(await $('launchPrelocate').isChecked(), false)
-  if (!process.env.SKYDIVE_TEST_EXECUTABLE && !(await boot()).defaultVisionSlot) {
+  if (!(await boot()).defaultVisionSlot) {
     assert(await $('launchKey').isVisible())
     assert(await $('launchStart').isDisabled())
+    assert(await $('launchTest').isDisabled())
+    await app.evaluate(({ shell }) => {
+      globalThis.testOriginalFetch = globalThis.fetch
+      globalThis.testOriginalOpenExternal = shell.openExternal
+      shell.openExternal = async (url) => { globalThis.testKeyUrl = url }
+      globalThis.fetch = async (url, init) => {
+        if (url.href !== 'https://api.deepseek.com/chat/completions') throw Error('Unexpected host')
+        const body = JSON.parse(init.body)
+        if (body.model !== 'deepseek-flash' || body.messages[0].content[1]?.type !== 'image_url')
+          throw Error('Expected DeepSeek visual request')
+        if (init.headers.Authorization !== 'Bearer local-setup-only') return new Response(null, { status: 401 })
+        return Response.json({
+          choices: [{ message: { content: '{"color":"blue"}' }, finish_reason: 'stop' }],
+        })
+      }
+    })
+    try {
+      await $('launchDeepSeekKeys').click()
+      assert.equal(await app.evaluate(() => globalThis.testKeyUrl), 'https://platform.deepseek.com/api_keys')
+      await $('launchKey').fill('local-invalid-key')
+      await $('launchTest').click()
+      await p.waitForFunction(() => document.querySelector('#launchTestResult').dataset.error === 'yes')
+      assert.match(await $('launchTestResult').innerText(), /拒绝了这个密钥|provider rejected this key/)
+      assert.equal(await $('launchKey').inputValue(), 'local-invalid-key')
+      await $('launchKey').fill('local-setup-only')
+      assert(await $('launchTestResult').isHidden())
+      await $('launchTest').click()
+      await p.waitForFunction(() => !document.querySelector('#launchTest').disabled)
+      assert.match(await $('launchTestResult').innerText(), /图片测试通过|Image test passed/)
+      assert.equal((await boot()).connection.source, 'default')
+      assert.equal((await boot()).settings.desktop, false)
+    } finally {
+      await app.evaluate(({ shell }) => {
+        globalThis.fetch = globalThis.testOriginalFetch
+        shell.openExternal = globalThis.testOriginalOpenExternal
+        delete globalThis.testOriginalFetch
+        delete globalThis.testOriginalOpenExternal
+        delete globalThis.testKeyUrl
+      })
+    }
+    await $('launchOpenAI').click()
+    assert(await $('launchTestResult').isHidden())
+    assert.equal(await $('launchKey').inputValue(), '')
+    assert.equal(await $('provider').inputValue(), 'openai')
+    assert(await $('openaiModel').isVisible())
+    assert.equal(await $('openaiModel').inputValue(), 'gpt-6.1-terra')
+    assert(await $('createProviderKey').isVisible())
+    assert.equal(await $('apiKey').getAttribute('type'), 'password')
+    assert(await $('modelId').isHidden())
+    await $('closeSettings').click()
   }
   await openPractice(p)
   // Keep the real pointer stationary. A simulated mouse can snap back to
@@ -136,6 +186,58 @@ try {
   assert.equal(afterClear.mode, 'local')
   assert.equal(before.model, afterClear.model)
   assert.equal(before.vision, afterClear.vision)
+  {
+    await $('modelHelp').locator('summary').click()
+    await $('provider').selectOption('openai')
+    await $('openaiModel').selectOption('')
+    assert(await $('modelId').isVisible())
+    await $('modelId').fill('example-vision')
+    await $('apiKey').fill(demo)
+    await app.evaluate(() => {
+      globalThis.testOriginalFetch = globalThis.fetch
+      globalThis.fetch = async (url, init) => {
+        const body = JSON.parse(init.body)
+        if (url.href !== 'https://api.openai.com/v1/responses' || !body.input[0]?.content[1]?.image_url)
+          throw Error('Unexpected test transport')
+        if (body.model === 'example-vision') return new Response(null, { status: 404 })
+        if (body.model !== 'gpt-6-luna') throw Error('Unexpected preset')
+        return Response.json({
+          status: 'completed',
+          output: [{ type: 'message', content: [{ type: 'output_text', text: '{"color":"blue"}' }] }],
+        })
+      }
+    })
+    try {
+      await $('testConnection').click()
+      await p.waitForFunction(() => document.querySelector('#testResult').dataset.error === 'yes')
+      assert.match(await $('testResult').innerText(), /模型不存在|model is unavailable/)
+      await $('openaiModel').selectOption('gpt-6-luna')
+      assert(await $('modelId').isHidden())
+      assert(await $('testResult').isHidden())
+      assert.equal(await $('apiKey').inputValue(), demo)
+      await $('testConnection').click()
+      await p.waitForFunction(() => !document.querySelector('#testConnection').disabled)
+      assert.match(await $('testResult').innerText(), /图片测试通过|Image test passed/)
+      assert.equal((await boot()).connection.source, 'default')
+      await $('saveConnection').click()
+      await p.waitForFunction(() => document.getElementById('mode').value === 'vision')
+      const state = await boot()
+      assert.equal(state.connection.source, 'session')
+      assert.equal(state.mode, 'local')
+      assert.equal(state.model, 'gpt-6-luna')
+      assert(!JSON.stringify(state).includes(demo))
+      assert.equal(await $('apiKey').inputValue(), '')
+      assert.match(await $('notice').innerText(), /api\.openai\.com/)
+    } finally {
+      await app.evaluate(() => {
+        globalThis.fetch = globalThis.testOriginalFetch
+        delete globalThis.testOriginalFetch
+      })
+    }
+    await $('modelHelp').locator('summary').click()
+    await $('clearConnection').click()
+    await p.waitForFunction(() => document.querySelector('#mode').value === 'local')
+  }
   {
     const provider = 'deepseek',
       model = 'deepseek-flash'
