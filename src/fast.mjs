@@ -11,6 +11,22 @@ const quotedLabel = /^(click |circle |mark |点击|圈出|标注)\s*("[^"\n]*"|�
 // whole command so a trailing condition or third action cannot be dropped.
 const findQuery = /^(?:find then type "([^"“”「」]*)"|查找，然后输入“([^"“”「」]*)”)$/i
 
+const chineseAddress = /^(?:请(?:帮我)?\s*)?(?:(在|用)\s*(?:Microsoft\s+)?Edge(?:\s*浏览器)?\s*(?:里|中)?\s*)?打开\s*(\S+)$/i
+const englishAddress = /^(?:please\s+)?open\s+(\S+)(?:\s+in\s+((?:Microsoft\s+)?Edge)(?:\s+browser)?)?$/i
+
+export function browserAddress(text) {
+  const command = text.trim().replace(/[。！]$/, '')
+  const chinese = chineseAddress.exec(command)
+  const english = chinese ? null : englishAddress.exec(command)
+  const address = chinese?.[2] ?? english?.[1]
+  if (!address || address.length > 2048 || /[\x00-\x20\x7f\\<>"'“”]/.test(address)) return null
+  const input = /^www\./i.test(address) ? 'https://' + address : address
+  if (!/^https?:\/\/[^/]/i.test(input)) return null
+  const url = URL.parse(input)
+  if (!url || url.username || url.password) return null
+  return { url: url.href, edge: Boolean(chinese?.[1] ?? english?.[2]) }
+}
+
 export function quickPlan(text, cfg, previous, now = performance.now()) {
   if (!cfg.desktop || !['vision', 'local'].includes(cfg.mode)) return null
   const s = text.trim().replace(/[。.!！]$/, '')
