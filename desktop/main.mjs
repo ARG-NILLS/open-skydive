@@ -961,7 +961,7 @@ const turns = new SpeechTurns({
     })
   },
   incomplete: (turn) => {
-    if (turn.assess) send('transcript', { text: '请再说一遍，或输入完整指令', final: true })
+    if (turn.assess) send('transcript', { text: '请再说一遍，或输入完整指令', final: true, hint: true })
     else session.stop('指令不完整，请补充')
   },
   timing,
@@ -975,7 +975,7 @@ const turns = new SpeechTurns({
     if (route === 'resume') return session.resume()
     if (route === 'unknown') {
       send('voiceStage', '')
-      send('transcript', { text: '请再说一遍，或输入完整指令', final: true })
+      send('transcript', { text: '请再说一遍，或输入完整指令', final: true, hint: true })
       return
     }
     const draft = turns.current?.draft
