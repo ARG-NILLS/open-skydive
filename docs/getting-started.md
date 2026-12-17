@@ -35,6 +35,8 @@ During a task, say “Revise: keep the title but use the evening slot.” A reco
 
 **Upgrading from 0.4.0?** Speech recognition now runs locally. Install the speech pack to use the microphone. Direct audio connections to Gemini Live and OpenAI Realtime have been removed. If you saved a Gemini connection, choose a supported provider in **More settings → Model connection** and test the new connection.
 
+**Using OpenAI?** Click **Use OpenAI** on the launch screen and pick a model. Start with **GPT-6.1 Terra** or choose **Custom model ID** for another model that supports image input and JSON output on the Responses API. Paste the key itself (usually starts with `sk-`) from the [OpenAI API keys page](https://platform.openai.com/api-keys), then click **Test connection → Use connection**. The OpenAI API has its own project permissions and billing.
+
 **Choose what to share**
 
 - **Selected area** — Start with **More settings → Model connection**. Choose a provider, enter your key and click **Test connection → Use connection**. Choose **Select area**, check the selection and click **Allow screenshots & control**.
@@ -44,7 +46,7 @@ With the field guide visible, try `Circle the start time`. Review each proposed 
 
 <img src="media/launch-en.png" width="560" alt="Current launch screen with Single, Dual, speech download and practice canvas">
 
-**Privacy** — The connection test sends a fixed text. Vision tasks share screenshots, commands, partial transcripts and recent actions with your provider. Enabling early location sends DeepSeek a screenshot when the mic opens. API fees may apply. Keys last until you quit by default. Applying a new connection replaces any saved one.
+**Privacy** — Connection tests send a fixed text prompt. For OpenAI, the test includes a built-in image. Vision tasks share screenshots, commands, partial transcripts and recent actions with your provider. Enabling early location sends DeepSeek a screenshot when the mic opens. API fees may apply. Keys last until you quit by default. Applying a new connection replaces any saved one.
 
 <details>
 <summary>Optional goal checks for DeepSeek Flash text mode</summary>

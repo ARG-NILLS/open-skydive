@@ -2,15 +2,25 @@ import { draftConfig } from './setup.mjs'
 import { selectModel } from './config.mjs'
 import { ANTHROPIC_URL } from './anthropic.mjs'
 
+// A blue square on a light background, generated for the probe.
+const testImage =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAAAn0lEQVR42u3cQQ0AIAwEwfOGfyn8CeGBg/6bTrIKRsDm3KeiIAAECBAgQIAAARIgQIAAAQI0HChrtw4QIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAGaCGSwJECAAAECBAgQIAECBAgQIECt+zccnITkRDBVAAAAAElFTkSuQmCC'
+
 // Only constant result codes may cross IPC. Never echo a server body, URL or network error.
-function failure(status) {
+function failure(status, openai) {
+  if (openai) {
+    if (status === 401) return 'openaiKey'
+    if (status === 403) return 'openaiPermission'
+    if (status === 404) return 'openaiModel'
+    if (status === 400 || status === 422) return 'openaiRequest'
+  }
   if (status === 401 || status === 403) return 'access'
   if (status === 402 || status === 429) return 'quota'
   if (status >= 500) return 'service'
   return 'model'
 }
 
-async function checkText(config, signal, send) {
+async function checkConnection(config, signal, send, openai) {
   const deepseek = !!config.deepseekKey
   const anthropic = !!config.anthropicKey
   const chatApi = !!config.chatUrl
@@ -21,7 +31,7 @@ async function checkText(config, signal, send) {
       : chatApi
         ? selectModel(config, 'chat')
         : config
-  const chat = deepseek || chatApi || textOnly
+  const chat = !openai && (deepseek || chatApi || textOnly)
   const endpoint = deepseek
     ? new URL('https://api.deepseek.com/chat/completions')
     : anthropic
@@ -29,20 +39,43 @@ async function checkText(config, signal, send) {
       : chatApi
         ? new URL(config.chatUrl)
         : new URL(config.responses)
-  if (!deepseek && !anthropic && !chatApi && textOnly) {
+  if (chat && !deepseek && !anthropic && !chatApi) {
     endpoint.pathname = endpoint.pathname.replace(/responses$/, 'chat/completions')
   }
   const prompt = 'Reply with OK.'
-  const body = anthropic
-    ? { model, max_tokens: 16, messages: [{ role: 'user', content: prompt }] }
-    : chat
-      ? {
-          model,
-          messages: [{ role: 'user', content: prompt }],
-          ...(deepseek || textOnly ? { thinking: { type: 'disabled' } } : {}),
-          max_tokens: 16,
-        }
-      : { model, input: prompt, max_output_tokens: 128, store: false }
+  let body
+  if (openai) {
+    body = {
+      model,
+      ...(config.effort ? { reasoning: { effort: config.effort } } : {}),
+      store: false,
+      text: { format: { type: 'json_object' } },
+      max_output_tokens: 512,
+      input: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'input_text',
+              text: 'What color is the square? Reply in JSON as {"color":"one lowercase English word"}.',
+            },
+            { type: 'input_image', image_url: testImage },
+          ],
+        },
+      ],
+    }
+  } else if (anthropic) {
+    body = { model, max_tokens: 16, messages: [{ role: 'user', content: prompt }] }
+  } else if (chat) {
+    body = {
+      model,
+      messages: [{ role: 'user', content: prompt }],
+      ...(deepseek || textOnly ? { thinking: { type: 'disabled' } } : {}),
+      max_tokens: 16,
+    }
+  } else {
+    body = { model, input: prompt, max_output_tokens: 128, store: false }
+  }
   const headers = { 'Content-Type': 'application/json' }
   if (anthropic) {
     headers['x-api-key'] = config.anthropicKey
@@ -60,7 +93,7 @@ async function checkText(config, signal, send) {
   })
   if (!res.ok) {
     await res.body?.cancel()
-    return failure(res.status)
+    return failure(res.status, openai)
   }
   // A custom endpoint may serve a login page or an unbounded stream.
   if (!res.body) return 'invalid'
@@ -86,6 +119,18 @@ async function checkText(config, signal, send) {
     return 'invalid'
   }
   const nonempty = (value) => typeof value === 'string' && value.trim().length > 0
+  if (openai) {
+    if (result?.status !== 'completed' || !Array.isArray(result.output)) return 'invalid'
+    const text = result.output
+      .filter((item) => item?.type === 'message' && Array.isArray(item.content))
+      .flatMap((item) => item.content)
+      .findLast((part) => part?.type === 'output_text' && nonempty(part.text))?.text
+    try {
+      return JSON.parse(text)?.color === 'blue' ? 'vision' : 'invalid'
+    } catch {
+      return 'invalid'
+    }
+  }
   const choice = result?.choices?.[0]
   const chatContent = choice?.message?.content
   const chatText = Array.isArray(chatContent)
@@ -113,13 +158,14 @@ async function checkText(config, signal, send) {
 }
 
 // Validate the draft without accessing a saved connection, desktop, history, or microphone.
-export async function probeConnection(input, { send = fetch, timeout = 12000 } = {}) {
+export async function probeConnection(input, { send = fetch, timeout } = {}) {
   const config = draftConfig(input)
+  const openai = input.provider === 'openai'
   const controller = new AbortController()
   const { signal } = controller
-  const timer = setTimeout(() => controller.abort(), timeout)
+  const timer = setTimeout(() => controller.abort(), timeout ?? (openai ? 30000 : 12000))
   try {
-    return await checkText(config, signal, send)
+    return await checkConnection(config, signal, send, openai)
   } catch {
     if (signal.aborted) return 'timeout'
     return 'network'

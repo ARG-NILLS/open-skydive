@@ -65,7 +65,17 @@ const sources = {
     'windows.mjs',
     'x11.mjs',
   ],
-  src: ['actions.mjs', 'activity.mjs', 'canvas-state.mjs', 'fast.mjs', 'local.mjs', 'planning-turn.mjs', 'session.mjs', 'viewport.mjs'],
+  src: [
+    'actions.mjs',
+    'activity.mjs',
+    'canvas-state.mjs',
+    'fast.mjs',
+    'local.mjs',
+    'openai-models.mjs',
+    'planning-turn.mjs',
+    'session.mjs',
+    'viewport.mjs',
+  ],
   ui: [
     'activity.mjs',
     'app.mjs',

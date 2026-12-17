@@ -64,6 +64,7 @@ export function createLaunch({ call, connected, settings, practice }) {
     $('launchStart').disabled = busy || (!ready && !(needsKey && $('launchKey').value.trim()))
     for (const id of [
       'launchKey',
+      'launchOpenAI',
       'launchPersist',
       'launchUnlock',
       'brainSingle',
@@ -153,6 +154,12 @@ export function createLaunch({ call, connected, settings, practice }) {
   $('launchPractice').onclick = () => {
     show(false)
     practice()
+  }
+  $('launchOpenAI').onclick = () => {
+    $('launchKey').value = ''
+    $('launchPrelocate').checked = false
+    update()
+    settings(null, brain, 'openai')
   }
   $('launchSettings').onclick = () => {
     $('launchKey').value = ''

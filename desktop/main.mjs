@@ -1280,6 +1280,9 @@ function register() {
             await shell.openExternal(data)
           }
           break
+        case 'openOpenAIKeys':
+          await shell.openExternal('https://platform.openai.com/api-keys')
+          break
         case 'reloadLanguage':
           if (control || selecting) return
           dispose()

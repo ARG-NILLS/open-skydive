@@ -765,6 +765,18 @@ input[type='checkbox'] {
   border-color: var(--blue);
   outline: 3px solid #205de819;
 }
+.setupLink {
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--blue);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+#openaiKeyHint {
+  margin-bottom: 2px;
+}
 #connectionActions {
   display: flex;
   align-items: center;
@@ -1269,7 +1281,7 @@ body:not(.desktop) #status {
 .launchCheck {
   color: #506580;
 }
-#launchCredentials > label:first-child {
+#launchCredentials label[for='launchKey'] {
   font-weight: 600;
 }
 #launchKey {

@@ -1,4 +1,5 @@
 import { installStudio } from './studio.mjs'
+import { DEFAULT_OPENAI_MODEL, OPENAI_MODELS } from '../src/openai-models.mjs'
 import { downloadPoster } from './poster-file.mjs'
 import { en, t, localize, connectionMessage } from './language.mjs'
 import { defaults, Session } from '../src/session.mjs'
@@ -824,7 +825,7 @@ if (native) {
       caps = next
       refreshModels()
     },
-    settings(slot, brain) {
+    settings(slot, brain, provider) {
       if (settingsOpen) return closeSettings()
       showSettings(true)
       $('brain').value = brain
@@ -834,7 +835,13 @@ if (native) {
         $('brain').focus()
       } else {
         $('modelHelp').open = true
-        $('provider').focus()
+        if (provider) {
+          $('provider').value = provider
+          $('provider').onchange()
+          $('openaiModel').focus()
+        } else {
+          $('provider').focus()
+        }
       }
     },
     practice: () => field.focus({ preventScroll: true }),
@@ -849,15 +856,26 @@ refreshModels()
 if (native) {
   launch.show(!caps.settings.desktop)
   if (caps.settings.mode !== 'local' || caps.settings.desktop) configure(caps.settings)
+  $('openaiModel').prepend(
+    ...OPENAI_MODELS.map((id) => new Option(id === DEFAULT_OPENAI_MODEL ? id + ' · ' + t('推荐') : id, id)),
+  )
+  function showModelInput() {
+    const openai = $('provider').value === 'openai'
+    const preset = openai && !!$('openaiModel').value
+    $('modelIdLabel').hidden = $('modelId').hidden = $('modelId').disabled = preset
+    $('modelIdLabel').textContent = t(openai ? '自定义模型 ID' : '主模型')
+  }
+  $('openaiModel').onchange = showModelInput
+  $('openOpenAIKeys').onclick = () => call('openOpenAIKeys').catch(report)
   $('provider').onchange = () => {
     const provider = $('provider').value
+    const openai = provider === 'openai'
     resetProbe()
     $('connectionError').hidden = true
     const localChat = provider === 'ollama' || provider === 'lmstudio'
     const needsBase = provider === 'proxy' || localChat
     const fixedModel = provider === 'deepseek' ? 'deepseek-flash' : null
     const defaultModels = {
-      openai: 'gpt-5-mini',
       anthropic: 'claude-sonnet-4-5',
       openrouter: 'anthropic/claude-sonnet-4.5',
       ollama: 'qwen2.5vl',
@@ -871,19 +889,27 @@ if (native) {
     $('baseLabel').hidden = $('baseUrl').hidden = $('baseUrl').disabled = !needsBase
     $('baseUrl').required = needsBase
     $('baseUrl').value = defaultUrls[provider] || ''
-    $('modelId').value = fixedModel || defaultModels[provider] || 'gpt-5-mini'
+    $('openaiModelLabel').hidden = $('openaiModel').hidden = $('openaiModel').disabled = !openai
+    $('openaiModel').value = DEFAULT_OPENAI_MODEL
+    $('modelId').value = fixedModel || defaultModels[provider] || ''
     $('modelId').readOnly = !!fixedModel
+    showModelInput()
     $('secondLabel').hidden =
       $('secondModel').hidden =
       $('secondModel').disabled =
         !['openai', 'proxy'].includes(provider)
     $('secondModel').value = $('apiKey').value = ''
     $('apiKey').required = !localChat
-    $('apiKey').placeholder = localChat ? t('可选（本机无需密钥）') : t('输入新密钥')
-    $('testNote').textContent = localChat
-      ? t('仅向本机模型服务发送固定短文本，无需密钥。')
-      : t('测试会给主模型发送固定短文本，不含画面或声音。可能产生费用。') +
-        (provider === 'proxy' ? ' ' + t('请先核对服务地址，测试会将密钥发给该服务。') : '')
+    $('apiKey').placeholder = openai ? 'sk-…' : localChat ? t('可选（本机无需密钥）') : t('输入新密钥')
+    $('openaiKeyHelp').hidden = !openai
+    if (openai) $('apiKey').setAttribute('aria-describedby', 'openaiKeyHint')
+    else $('apiKey').removeAttribute('aria-describedby')
+    $('testNote').textContent = openai
+      ? t('测试只发送内置图片和固定短文本，可能产生 API 费用。')
+      : localChat
+        ? t('仅向本机模型服务发送固定短文本，无需密钥。')
+        : t('测试会给主模型发送固定短文本，不含画面或声音。可能产生费用。') +
+          (provider === 'proxy' ? ' ' + t('请先核对服务地址，测试会将密钥发给该服务。') : '')
     if (fixedModel) $('testNote').textContent += ' ' + t('应用连接后，请先确认画面共享范围。')
   }
   $('provider').onchange()
@@ -906,7 +932,7 @@ if (native) {
       provider: $('provider').value,
       baseUrl: $('baseUrl').value,
       token: $('apiKey').value,
-      model: $('modelId').value,
+      model: $('modelId').disabled ? $('openaiModel').value : $('modelId').value,
       alternate: $('secondModel').value,
     }
   }
@@ -932,6 +958,11 @@ if (native) {
         if (version !== probeVersion) return
         const status = {
           text: '主模型已回复。点“应用连接”继续。',
+          vision: '图片测试通过。点“应用连接”继续。',
+          openaiKey: 'OpenAI 拒绝了这个密钥。请重新粘贴有效的 API 密钥。',
+          openaiPermission: '这个密钥没有调用权限。请检查 OpenAI 项目和密钥权限。',
+          openaiModel: '这个模型不存在或当前项目无权使用。请选择其他模型，或核对模型 ID。',
+          openaiRequest: 'OpenAI 拒绝了测试请求。请确认模型支持图片输入和 JSON 输出。',
           access: '请核对密钥和模型访问权限。',
           quota: '请检查余额、配额和请求频率，稍后重试。',
           service: '服务暂不可用，请稍后重试。',
@@ -941,7 +972,7 @@ if (native) {
           network: '无法连接，请检查网络和服务地址。',
           busy: '请等待上一次测试完成。',
         }
-        result.dataset.error = code === 'text' ? 'no' : 'yes'
+        result.dataset.error = code === 'text' || code === 'vision' ? 'no' : 'yes'
         result.textContent = t(status[code] ?? status.network)
         result.scrollIntoView({ block: 'nearest' })
         return

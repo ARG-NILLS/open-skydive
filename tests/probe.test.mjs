@@ -21,7 +21,6 @@ const chat = { choices: [{ message: { content: 'OK' }, finish_reason: 'stop' }] 
 test('a probe uses only the selected model, fixed text and draft credentials', async () => {
   for (const [provider, model, url, reply] of [
     ['deepseek', 'deepseek-flash', 'https://api.deepseek.com/chat/completions', chat],
-    ['openai', 'example-vision', 'https://api.openai.com/v1/responses', response],
     ['proxy', draft.model, 'https://service.invalid/custom/v1/responses', response],
     ['proxy', 'deepseek-v4.1-flash', 'https://service.invalid/custom/v1/chat/completions', chat],
   ]) {
@@ -43,6 +42,40 @@ test('a probe uses only the selected model, fixed text and draft credentials', a
     const body = JSON.parse(init.body)
     assert.equal(body.model, model)
     assert.equal(body.messages?.[0].content ?? body.input, 'Reply with OK.')
+  }
+})
+
+test('OpenAI tests image and JSON support with a built-in fixture on the official endpoint', async () => {
+  const input = { ...draft, provider: 'openai', model: 'gpt-6.1-terra' }
+  const send = async (url, init) => {
+    assert.equal(url.href, 'https://api.openai.com/v1/responses')
+    assert.equal(init.headers.Authorization, 'Bearer ' + draft.token)
+    assert.equal(init.redirect, 'error')
+    assert.doesNotMatch(init.body, /private|secret|another-model/)
+    const body = JSON.parse(init.body)
+    assert.equal(body.model, input.model)
+    assert.equal(body.store, false)
+    assert.equal(body.text.format.type, 'json_object')
+    assert.equal(body.input[0].content[0].type, 'input_text')
+    const image = body.input[0].content[1]
+    assert.equal(image.type, 'input_image')
+    assert.match(image.image_url, /^data:image\/png;base64,iVBOR/)
+    return Response.json({
+      ...response,
+      output: [{ type: 'message', content: [{ type: 'output_text', text: '{"color":"blue"}' }] }],
+    })
+  }
+  assert.equal(await probeConnection(input, { send }), 'vision')
+  assert.equal(await probeConnection(input, { send: async () => Response.json(response) }), 'invalid')
+  for (const [status, error] of [
+    [401, 'openaiKey'],
+    [403, 'openaiPermission'],
+    [404, 'openaiModel'],
+    [400, 'openaiRequest'],
+    [429, 'quota'],
+  ]) {
+    const send = async () => new Response(draft.token, { status })
+    assert.equal(await probeConnection(input, { send }), error)
   }
 })
 

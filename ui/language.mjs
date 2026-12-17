@@ -23,6 +23,23 @@ const translations = {
   更多设置: 'More settings',
   '边说边操作，随时接管桌面。': 'Control your desktop as you speak. Take over anytime.',
   'DeepSeek API 密钥': 'DeepSeek API key',
+  '使用 OpenAI': 'Use OpenAI',
+  推荐: 'Recommended',
+  '自定义模型 ID': 'Custom model ID',
+  '粘贴 OpenAI Platform 上创建的密钥本身（通常以 sk- 开头）。':
+    'Paste the key itself from the OpenAI Platform (usually starts with sk-).',
+  '创建 OpenAI API 密钥': 'Create an OpenAI API key',
+  '测试只发送内置图片和固定短文本，可能产生 API 费用。':
+    'Sends a built-in test image and a fixed text prompt. API charges may apply.',
+  '图片测试通过。点“应用连接”继续。': 'Image test passed. Click Use connection to continue.',
+  'OpenAI 拒绝了这个密钥。请重新粘贴有效的 API 密钥。':
+    'OpenAI rejected this key. Paste a valid OpenAI API key.',
+  '这个密钥没有调用权限。请检查 OpenAI 项目和密钥权限。':
+    'This key lacks access. Check your OpenAI project and key permissions.',
+  '这个模型不存在或当前项目无权使用。请选择其他模型，或核对模型 ID。':
+    'This model is unavailable to your project or does not exist. Choose another model or check the model ID.',
+  'OpenAI 拒绝了测试请求。请确认模型支持图片输入和 JSON 输出。':
+    'OpenAI rejected the test. Check that your model supports image input and JSON output.',
   '粘贴 API 密钥': 'Paste your API key',
   使用系统加密存储记住密钥: 'Remember key in encrypted system storage',
   已配置: 'Configured',

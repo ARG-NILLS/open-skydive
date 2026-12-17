@@ -4,6 +4,7 @@ import { DEFAULT_VALEN_MODEL, DEFAULT_VALEN_URL } from './valen-decision.mjs'
 import { DEFAULT_ANTHROPIC_MODEL } from './anthropic.mjs'
 import { isLoopbackUrl } from './chat-vision.mjs'
 import { isDeepSeekTextModel } from './text-model.mjs'
+import { DEFAULT_OPENAI_MODEL } from '../src/openai-models.mjs'
 
 function endpoint(base, suffix) {
   const url = new URL(String(base).trim())
@@ -27,7 +28,7 @@ export function loadConfig(file, env = process.env) {
   const proxy = Boolean(opts.BASE_URL)
   const responses = endpoint(opts.BASE_URL || opts.OPENAI_BASE_URL || 'https://api.openai.com', 'responses')
   const token = (proxy ? opts.AUTH_TOKEN : opts.OPENAI_API_KEY)?.trim()
-  const model = opts.SKYDIVE_MODEL?.trim() || (proxy ? 'deepseek-v4.1-flash' : 'gpt-5-mini')
+  const model = opts.SKYDIVE_MODEL?.trim() || (proxy ? 'deepseek-v4.1-flash' : DEFAULT_OPENAI_MODEL)
   const alternate = opts.SKYDIVE_ALTERNATE_MODEL?.trim()
   const profile = (name) => ({
     model: name,
