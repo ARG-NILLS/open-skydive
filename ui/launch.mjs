@@ -8,7 +8,7 @@ export function preferredBrain() {
 }
 
 export function preferredTaskReview() {
-  return localStorage.getItem('groupKeyboardApproval') !== 'off'
+  return localStorage.getItem('groupKeyboardApproval') === 'on'
 }
 
 export function dualDisclosure(fast) {
