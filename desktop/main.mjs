@@ -795,12 +795,12 @@ const host = {
     timing('inference', inference)
     return actions
   },
-  async perform(a, cfg, signal, assertFocus, beforePress) {
+  async perform(a, cfg, signal, assertFocus, beforePress, verifyAx) {
     const started = performance.now()
     if (cfg.desktop) {
       if (!control) throw Error('桌面控制已退出')
       mark({ name: 'clearPreview' })
-      await control.perform(a, cfg, signal, assertFocus, beforePress)
+      await control.perform(a, cfg, signal, assertFocus, beforePress, verifyAx)
       if (stream.active) stream.invalidate()
       timing(a.name, started)
       return
