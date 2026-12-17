@@ -20,12 +20,13 @@
 <a id="product-demo"></a>
 <p align="center">
   <img src="docs/media/open-skydive-demo-en.gif" width="840" alt="Navigate Chrome settings, turn on Rave mode, change two seats to three and move the mouse to take over">
-  <br><a href="docs/media/open-skydive-demo-en.gif?raw=true">Open the 32-second GIF</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/open-skydive-demo-en.mp4"><b>Download the 80-second demo with sound</b></a> (MP4, 12 MB)
+  <br><a href="docs/media/open-skydive-demo-en.gif?raw=true">Open the 32-second GIF</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.0/open-skydive-demo-en.mp4"><b>Download the 80-second demo with sound</b></a> (MP4, 12 MB)
   <br><sub>Edited desktop footage with synthetic speech, automated approvals and a scripted poster edit.</sub>
 </p>
 
 ## News
 
+- **[v0.6.0](https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.0)** · 2026-12-17 — Connect a vision model from the start screen, open a URL directly, and opt into a single approval for consecutive keyboard input.
 - **[v0.5.0](https://github.com/Valen-Team/open-skydive/releases/tag/v0.5.0)** · 2026-12-17 — You can pause or correct a target mid-command in Mandarin. Windows now handles high-DPI screenshots and input focus more reliably.
 - **[v0.4.1 Preview](https://github.com/Valen-Team/open-skydive/releases/tag/v0.4.1)** · 2026-12-16 — Choose Single or Dual at startup, or open the offline practice canvas without an API key.
 - **[v0.4.0](https://github.com/Valen-Team/open-skydive/releases/tag/v0.4.0)** · 2026-12-15 — Added Moon Beat, guided speech pack installation and a model connection test.
@@ -34,21 +35,21 @@
 
 ## Download
 
-Install **Open Skydive 0.5.0** and choose **Open practice canvas**. Offline text exercises need no API key or desktop permissions.
+Install **Open Skydive 0.6.0** and choose **Open practice canvas**. Offline text exercises need no API key or desktop permissions.
 
 | Platform | Installer | First launch |
 | --- | --- | --- |
-| macOS · Apple silicon | [Download DMG](https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/Open-Skydive-0.5.0-mac-arm64.dmg) | Open the disk image and drag **Open Skydive** to **Applications**. This build is not notarized. See the [macOS first-launch steps](docs/packaging.md#macos-first-launch) if Gatekeeper blocks it. |
-| Windows · x64 | [Download EXE](https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/Open-Skydive-0.5.0-windows-x64.exe) | Run the installer and open **Open Skydive** from Start. Windows may show a SmartScreen prompt for the unsigned installer. |
-| Debian / Ubuntu · x64 | [Download DEB](https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/open-skydive_0.5.0_amd64.deb) | Install the package and open **Open Skydive** from the applications menu. Desktop control requires X11. |
+| macOS · Apple silicon | [Download DMG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.0/Open-Skydive-0.6.0-mac-arm64.dmg) | Open the disk image and drag **Open Skydive** to **Applications**. This build is not notarized. See the [macOS first-launch steps](docs/packaging.md#macos-first-launch) if Gatekeeper blocks it. |
+| Windows · x64 | [Download EXE](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.0/Open-Skydive-0.6.0-windows-x64.exe) | Run the installer and open **Open Skydive** from Start. Windows may show a SmartScreen prompt for the unsigned installer. |
+| Debian / Ubuntu · x64 | [Download DEB](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.0/open-skydive_0.6.0_amd64.deb) | Install the package and open **Open Skydive** from the applications menu. Desktop control requires X11. |
 
-[All 0.5.0 downloads](https://github.com/Valen-Team/open-skydive/releases/tag/v0.5.0) · [SHA-256 checksums](https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/SHA256SUMS.txt) · [Installation and troubleshooting](docs/packaging.md) · [Previous versions](https://github.com/Valen-Team/open-skydive/releases)
+[All 0.6.0 downloads](https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.0) · [SHA-256 checksums](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.0/SHA256SUMS.txt) · [Installation and troubleshooting](docs/packaging.md) · [Previous versions](https://github.com/Valen-Team/open-skydive/releases)
 
 <a id="first-run"></a>
 
 ## Try it in a minute
 
-Open **♫ Moon Beat** from the installed practice canvas or [try the online canvas](https://valen-team.github.io/open-skydive/demo/). A [standalone HTML download](https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/open-skydive.html) works offline.
+Open **♫ Moon Beat** from the installed practice canvas or [try the online canvas](https://valen-team.github.io/open-skydive/demo/). A [standalone HTML download](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.0/open-skydive.html) works offline.
 
 1. **Poster.** Paste the following into **♫ Moon Beat → Poster** and press **Enter**.
 
