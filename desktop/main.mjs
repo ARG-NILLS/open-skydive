@@ -840,22 +840,21 @@ const host = {
       if (!control) throw Error('桌面控制已退出')
       mark({ name: 'clearPreview' })
       await dodgePanelFor(a, signal)
-      if (process.platform === 'darwin' && a.messageReview && win.isFocused() && control.target) {
-        await control.restore(signal)
-      }
       await control.perform(a, cfg, signal, assertFocus, beforePress, verifyAx)
       if (cfg.mode === 'vision' && !cfg.guide && !session.task?.voice && !session.task?.flow) {
         const settleMs =
           a.name === 'type' || (a.name === 'key' && (a.key === 'primary+k' || a.key === 'primary+f'))
             ? 260
-            : a.name === 'click' || a.name === 'move' || a.name === 'rightClick'
-              ? 220
-              : 0
-        // Give desktop UI transitions, search popovers and dropdown results a brief window to paint.
+            : a.name === 'scroll'
+              ? 240
+              : a.name === 'click' || a.name === 'move' || a.name === 'rightClick'
+                ? 220
+                : 0
+        // Give desktop UI transitions, smooth scrolling, search popovers and dropdown results a brief window to paint.
         if (settleMs) await delay(settleMs, signal)
       }
       if (stream.active) stream.invalidate()
-      timing(a.name, started)
+      timing(a.name === 'scroll' ? `scroll(dy=${a.dy ?? 0},dx=${a.dx ?? 0})` : a.name, started)
       return
     }
     await request('perform', { action: a, speed: cfg.speed }, signal)
