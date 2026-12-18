@@ -2827,3 +2827,62 @@ test('step checkpoints pause cleanly without replaying stale pending actions and
   assert.equal(actions[2].text, 'fresh-after-resume')
   assert.equal(calls, 3)
 })
+
+test('movePanel runs without approval, acts as a frame boundary before blind clicks, and works in guide mode', async () => {
+  const executed = []
+  const reviewed = []
+  let round = 0
+  const session = new Session(
+    {
+      async plan(task) {
+        round++
+        await task.observeAfterInput(async () => 'panel-frame-' + round, String)
+        if (round === 1) {
+          // Any trailing click in the same batch must be dropped until the uncovered screen is observed.
+          return [
+            { name: 'movePanel', corner: 'bottom-left' },
+            { name: 'click', x: 960, y: 30 },
+          ]
+        }
+        if (round === 2) return [{ name: 'click', x: 960, y: 30 }]
+        return [done]
+      },
+      perform: (a) => executed.push(a),
+    },
+    (s) => {
+      if (s.phase === 'review') {
+        reviewed.push(s.text)
+        queueMicrotask(() => session.review(s.id, true))
+      }
+    },
+  )
+  session.config = { ...session.config, desktop: true, mode: 'vision', askPolicy: 'turbo', countdown: false, quick: false }
+  await session.submit('Click the top-right sync button')
+  assert.equal(session.state.phase, 'done')
+  assert.deepEqual(executed, [
+    { name: 'movePanel', corner: 'bottom-left' },
+    { name: 'click', x: 960, y: 30 },
+  ])
+  assert.equal(reviewed.some((t) => /移动控制条/.test(t)), false)
+  assert.equal(round, 3)
+
+  // Guide-only mode also allows movePanel so annotations can reach controls behind the panel.
+  const guideActions = []
+  let guideRound = 0
+  const guide = harness(
+    {
+      async plan(task) {
+        guideRound++
+        await task.observeAfterInput(async () => 'guide-' + guideRound, String)
+        if (guideRound === 1) return [{ name: 'movePanel', corner: 'bottom-left' }]
+        return [{ name: 'mark', x: 960, y: 30, label: 'Sync' }, done]
+      },
+      perform: (a) => guideActions.push(a),
+    },
+    { desktop: true, mode: 'vision', guide: true, quick: false },
+  )
+  await guide.session.submit('Circle the top-right sync button')
+  assert.equal(guide.session.state.phase, 'done')
+  assert.equal(guideActions[0].name, 'movePanel')
+  assert.equal(guideActions[1].name, 'mark')
+})

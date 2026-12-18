@@ -51,7 +51,7 @@ export const actionRisk = Symbol('Action risk')
 const axRefs = new WeakMap()
 const axContexts = new WeakSet()
 
-export const visibleOnly = new Set(['mark', 'arrow', 'draw', 'clear', 'wait', 'done'])
+export const visibleOnly = new Set(['mark', 'arrow', 'draw', 'clear', 'wait', 'movePanel', 'done'])
 const modelOutputErrors = new Set([
   '模型没有返回有效的 JSON 动作，已停止',
   '每次必须返回 1 到 8 个动作',
@@ -73,6 +73,7 @@ export function isModelOutputError(error) {
 const pointerActions = new Set(['move', 'click', 'doubleClick', 'rightClick', 'drag', 'mark', 'arrow'])
 const axSupportedGestures = new Set(['click', 'mark'])
 const colors = new Set(['blue', 'red', 'green', 'amber', 'white', 'black'])
+const panelCorners = new Set(['top-left', 'top-right', 'bottom-left', 'bottom-right'])
 
 function number(n, min = 0, max = 1000) {
   if (!Number.isFinite(n) || n < min || n > max) throw Error('动作坐标或数值超出范围')
@@ -394,6 +395,12 @@ export function action(input) {
     case 'wait':
       a.ms = number(input.ms ?? 450, 50, 3000)
       break
+    case 'movePanel':
+      if (input.corner != null) {
+        if (typeof input.corner !== 'string' || !panelCorners.has(input.corner)) throw Error('动作格式无效')
+        a.corner = input.corner
+      }
+      break
     case 'done':
       a.text = string(input.text || '已完成', 600)
       break
@@ -514,6 +521,10 @@ export function describe(a) {
     if (a.dx && !a.dy) return a.dx > 0 ? '向右滚动' : '向左滚动'
     if (a.dx && a.dy) return (a.dy > 0 ? '向下' : '向上') + (a.dx > 0 ? '向右' : '向左') + '滚动'
     return a.dy > 0 ? '向下滚动' : '向上滚动'
+  }
+  if (a.name === 'movePanel') {
+    const corners = { 'top-left': '左上角', 'top-right': '右上角', 'bottom-left': '左下角', 'bottom-right': '右下角' }
+    return a.corner ? '移动控制条到' + corners[a.corner] : '移动控制条'
   }
   if (a.name === 'done') return a.text
   return (

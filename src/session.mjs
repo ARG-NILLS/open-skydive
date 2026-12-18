@@ -275,9 +275,10 @@ function focusName(host, focus) {
 // A single screenshot can ground one interaction. Keep the field-edit shortcut
 // and any explicit settling time, but replan other inputs on the new screen.
 function oneInteraction(batch) {
-  if (!batch.some(isInput)) return batch
-  const first = batch.findIndex((a) => isInput(a) || a.name === 'wait')
+  if (!batch.some((a) => isInput(a) || a.name === 'movePanel')) return batch
+  const first = batch.findIndex((a) => isInput(a) || a.name === 'wait' || a.name === 'movePanel')
   let end = first
+  if (batch[end].name === 'movePanel') return batch.slice(0, end + 1)
   if (batch[end].messageReview) return batch.slice(0, end + 1)
   if (batch[end].name === 'click') end++
   if (batch[end]?.key === 'primary+a' && batch[end + 1]?.name === 'type') end++
@@ -295,7 +296,7 @@ function modelBatch(batch, adaptive, before, frame, allowUnchanged = false) {
   const firstAx = batch.findIndex(isAxClick)
   let next
   if (firstAx >= 0) {
-    const earlierBoundary = batch.slice(0, firstAx).findIndex((a) => isInput(a) || a.name === 'wait')
+    const earlierBoundary = batch.slice(0, firstAx).findIndex((a) => isInput(a) || a.name === 'wait' || a.name === 'movePanel')
     if (earlierBoundary >= 0) {
       // An earlier input or wait invalidates later AX targets from the old frame.
       const beforeAx = batch.slice(0, firstAx)
@@ -1331,7 +1332,7 @@ export class Session {
           clicks.has(a.name) &&
           this.host.recheck &&
           (review || decision.policy === 'smart' || decision.policy === 'turbo'))
-      if (task.turn && a.name !== 'wait') {
+      if (task.turn && a.name !== 'wait' && a.name !== 'movePanel') {
         if (!cfg.fastDecision || !isInput(a)) await task.turn.check(a)
         signal.throwIfAborted()
         task.turn.preview = !!(review && a.x != null && this.host.preview)
@@ -1369,9 +1370,14 @@ export class Session {
       } else if (crossCheck) await untilAbort(verifyTarget(), signal)
       signal.throwIfAborted()
       if (review || crossCheck) task.reviewer = null
-      // A wait is also a boundary. Do not take a subsequent click from
+      // A wait or panel move is also a boundary. Do not take a subsequent click from
       // the old frame just because the two actions arrived separately.
-      if (task.turn && (!visibleOnly.has(a.name) || (a.name === 'wait' && task.turn.streaming))) {
+      if (
+        task.turn &&
+        (!visibleOnly.has(a.name) ||
+          a.name === 'movePanel' ||
+          (a.name === 'wait' && task.turn.streaming))
+      ) {
         const suffix = await task.turn.finish()
         signal.throwIfAborted()
         if (suffix) {
@@ -1381,7 +1387,9 @@ export class Session {
           signature = batchSignature(task, cfg)
         }
         if (axClick && !resolveAxBinding(a, task.axContext)) throw new StalePlan('ax')
-        if (a.name !== 'wait') {
+        if (a.name === 'movePanel') {
+          task.turn.stopWatching()
+        } else if (a.name !== 'wait') {
           // The approval badge masks the point. Remove it before looking
           // there again. The native click checks below already do this and
           // wait for the compositor, so avoid a duplicate acquisition.
@@ -1575,9 +1583,10 @@ export class Session {
         task.live.inputStarted = false
         task.live.executedActions = task.history.slice()
       }
-      // An explicit wait already settled the screen for the next observation.
+      // An explicit wait or panel move already settled the screen for the next observation.
       if (
         a.name !== 'wait' &&
+        a.name !== 'movePanel' &&
         ((!task.local && !task.pending.length && !(task.adaptive && isInput(a))) ||
           task.pending[0]?.name === 'locate')
       ) {

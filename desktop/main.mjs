@@ -19,7 +19,7 @@ import { cancelCodexLogin, closeCodexRuntime, readCodexStatus, startCodexLogin }
 import { discoverLocalModels } from './local-discovery.mjs'
 import { SpeechPool } from './speech-pool.mjs'
 import electron from 'electron'
-import { clearPanelPosition, viewport } from '../src/viewport.mjs'
+import { clearPanelPosition, panelCornerPosition, panelPointsFor, viewport } from '../src/viewport.mjs'
 import { canvasGoal, canvasGoalMet, paletteNames } from '../src/canvas-state.mjs'
 import { Session, defaults } from '../src/session.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
@@ -683,6 +683,10 @@ const host = {
         console.info('timing', 'targetCheck', Number(beforeOk) * 10 + Number(afterOk))
       }
     }
+    // If the floating panel sat close enough to clip the target's verification
+    // patch (~4% viewport radius), move it clear before replanning so the retry
+    // gets an unobstructed baseline instead of looping on targetCheck.
+    await dodgePanelFor(a, signal, 44)
     throw new StalePlan('target')
   },
   observeLabel: createLabelObserver(observedFrames, (frame, signal) => ocr.scan(frame, signal, config.ocrLang)),
@@ -954,6 +958,19 @@ const host = {
     if (cfg.desktop) {
       if (!control) throw Error('桌面控制已退出')
       mark({ name: 'clearPreview' })
+      if (a.name === 'movePanel') {
+        control.assertDisplay()
+        if (win && !win.isDestroyed()) {
+          const next = panelCornerPosition(win.getBounds(), control.display.workArea, a.corner)
+          if (next) {
+            win.setPosition(next.x, next.y)
+            await delay(80, signal)
+          }
+        }
+        if (stream.active) stream.invalidate()
+        timing('movePanel', started)
+        return
+      }
       await dodgePanelFor(a, signal)
       await control.perform(a, cfg, signal, assertFocus, beforePress, verifyAx)
       if (cfg.mode === 'vision' && !cfg.guide && !session.task?.voice && !session.task?.flow) {
@@ -972,6 +989,7 @@ const host = {
       timing(a.name === 'scroll' ? `scroll(dy=${a.dy ?? 0},dx=${a.dx ?? 0})` : a.name, started)
       return
     }
+    if (a.name === 'movePanel') return
     await request('perform', { action: a, speed: cfg.speed }, signal)
     timing(a.name, started)
   },
@@ -1645,14 +1663,15 @@ async function chooseRegion(options) {
   }
 }
 
-async function dodgePanelFor(a, signal) {
-  if (!control || !win || win.isDestroyed() || a.x == null || isAxClick(a)) return
-  const points = [toPoint(a, control.area)]
-  if (a.x2 != null) points.push(toPoint({ x: a.x2, y: a.y2 }, control.area))
-  const next = clearPanelPosition(win.getBounds(), points, control.display.workArea)
-  if (!next) return
+async function dodgePanelFor(a, signal, padding = 10) {
+  if (!control || !win || win.isDestroyed() || isAxClick(a)) return false
+  const points = panelPointsFor(a, control.area, control.sample)
+  if (!points.length) return false
+  const next = clearPanelPosition(win.getBounds(), points, control.display.workArea, padding)
+  if (!next) return false
   win.setPosition(next.x, next.y)
   await delay(70, signal)
+  return true
 }
 
 function positionPanel(height, display = control?.display ?? screen.getPrimaryDisplay()) {

@@ -40,7 +40,7 @@ export const instructions = [
   'For toggles and seats, read the selected states and count before acting. Never click a selected target again unless asked to deselect it. Verify each requested change in the newest image. Report uncertainty if a change is missing. Do not repeat a drag or a click to check progress.',
   'Actions: move/click/doubleClick/rightClick {x,y}; drag {x,y,x2,y2}; scroll {dy,dx,x,y} dy positive down/negative up, optional dx positive right/negative left, up to 1200 pixels; type {text} single line, max 500 chars (use key shift+enter for a newline without submitting); key {key} allowed ' +
     [...keys].join(',') +
-    '; wait {ms} 50..3000.',
+    '; wait {ms} 50..3000; movePanel {corner?} ("top-left"|"top-right"|"bottom-left"|"bottom-right") to relocate the masked assistant panel when it hides or crowds the requested target.',
   'For tutorial or location requests mark the answer without acting. mark {x,y,width,height,shape:"circle"|"box"|"label",label,color} uses CENTER and normalized size. A practice canvas target can replace x and y in a mark. arrow {x,y,x2,y2,label,color}; draw {points:[[x,y],...],color}; clear. Colors blue,red,green,amber,white,black. Finish markings with done in the same array.',
   'When stepVerification is enabled, include expectedEffect for a visible input effect that the next observation can verify. When stepFeedback or validationFeedback is present, reevaluate the latest state before proposing a different valid action.',
   'For a sensitive change, stop for user review by including a short "review" reason in that action. If unsure, blocked, finished or answering a question, use {"name":"done","text":"short answer"} with no newline. Never claim success based solely on an attempted action.',

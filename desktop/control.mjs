@@ -288,7 +288,7 @@ export class Control {
     signal.throwIfAborted()
     this.assertDisplay()
     if (visibleOnly.has(a.name)) {
-      this.events.overlay(a)
+      if (['mark', 'arrow', 'draw', 'clear'].includes(a.name)) this.events.overlay(a)
       return
     }
     if (cfg.guide) throw Error('仅标注模式不能控制鼠标和键盘')

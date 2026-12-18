@@ -293,7 +293,7 @@ export function assessSafetyFloor(a, ctx = {}) {
   if (a.name === 'key' && isDangerousKey(a.key)) {
     return { blocked: true, reason: 'dangerous-key', message: FLOOR_MESSAGES['dangerous-key'] }
   }
-  const realNonScrollInput = !['mark', 'arrow', 'draw', 'clear', 'wait', 'done', 'move', 'scroll'].includes(a.name)
+  const realNonScrollInput = !['mark', 'arrow', 'draw', 'clear', 'wait', 'movePanel', 'done', 'move', 'scroll'].includes(a.name)
   if (realNonScrollInput && isTerminalApp(ctx.focusName)) {
     return { blocked: true, reason: 'terminal-input', message: FLOOR_MESSAGES['terminal-input'] }
   }
@@ -372,7 +372,7 @@ export function isVerifiedSearchContext(ctx = {}) {
 }
 
 export function evaluateApproval(a, config, ctx = {}) {
-  const visible = ['mark', 'arrow', 'draw', 'clear', 'wait', 'done'].includes(a.name)
+  const visible = ['mark', 'arrow', 'draw', 'clear', 'wait', 'movePanel', 'done'].includes(a.name)
   const explicitPolicy = isValidAskPolicy(config.askPolicy) ? config.askPolicy : null
   const policy =
     explicitPolicy ??

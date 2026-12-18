@@ -1,3 +1,5 @@
+import { toPoint } from './actions.mjs'
+
 // Display coordinates use Electron DIPs. Screenshots may have a different pixel density.
 export function viewport(bounds, selection) {
   if (selection == null) return { ...bounds }
@@ -111,4 +113,68 @@ export function clearPanelPosition(panel, points, workArea, padding = 10, margin
         !hits({ ...pos, width, height }),
     ) ?? null
   )
+}
+
+// Compute screen points that must stay unobstructed by the floating panel for an action:
+// target coordinates, sampled drag path points (so dragging never crosses the panel),
+// and the current pointer location for coordinate-less scroll commands.
+export function panelPointsFor(action, area, sample) {
+  if (!action) return []
+  if (action.x != null) {
+    const start = toPoint(action, area)
+    if (action.x2 == null) return [start]
+    const end = toPoint({ x: action.x2, y: action.y2 }, area)
+    const dist = Math.hypot(end.x - start.x, end.y - start.y)
+    const steps = Math.min(32, Math.max(1, Math.ceil(dist / 24)))
+    const points = [start]
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps
+      points.push({
+        x: Math.round(start.x + t * (end.x - start.x)),
+        y: Math.round(start.y + t * (end.y - start.y)),
+      })
+    }
+    points.push(end)
+    return points
+  }
+  if (action.name === 'scroll' && sample && Number.isFinite(sample.x) && Number.isFinite(sample.y)) {
+    return [{ x: sample.x, y: sample.y }]
+  }
+  return []
+}
+
+// Relocate the floating panel to a requested corner inside workArea (or the
+// diagonally opposite corner when omitted) so controls behind the mask become visible.
+export function panelCornerPosition(panel, workArea, corner, margin = 16) {
+  const { width, height } = panel
+  if (width > workArea.width || height > workArea.height) return null
+  const left = workArea.x + margin
+  const right = workArea.x + Math.max(0, workArea.width - width - margin)
+  const top = workArea.y + 14
+  const bottom = workArea.y + Math.max(0, workArea.height - height - margin)
+  const corners = {
+    'top-left': { x: left, y: top },
+    'top-right': { x: right, y: top },
+    'bottom-left': { x: left, y: bottom },
+    'bottom-right': { x: right, y: bottom },
+  }
+  let target = corner ? corners[corner] : null
+  if (!target) {
+    const cx = panel.x + width / 2
+    const cy = panel.y + height / 2
+    const midX = workArea.x + workArea.width / 2
+    const midY = workArea.y + workArea.height / 2
+    const nextCorner = (cy < midY ? 'bottom-' : 'top-') + (cx < midX ? 'right' : 'left')
+    target = corners[nextCorner]
+  }
+  if (
+    !target ||
+    target.x < workArea.x ||
+    target.y < workArea.y ||
+    target.x + width > workArea.x + workArea.width ||
+    target.y + height > workArea.y + workArea.height
+  )
+    return null
+  if (Math.abs(target.x - panel.x) <= 2 && Math.abs(target.y - panel.y) <= 2) return null
+  return target
 }
