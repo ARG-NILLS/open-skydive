@@ -25,7 +25,8 @@ import { VisualStream } from './visual-stream.mjs'
 import { watchPlanning } from './planning-watch.mjs'
 import { VoiceFlow, awaitingReplacement, literalClicks } from './voice-flow.mjs'
 import { cancelled, unfinished, voiceLabel } from './voice-intent.mjs'
-import { Control } from './control.mjs'
+import { Control, applyControlCapabilitiesToSettings } from './control.mjs'
+import { hasVerifiedWaylandEmergencyStop, isWaylandPortalDisabled, isWaylandSession, openWaylandPortal } from './wayland.mjs'
 import { defaultVisionSlot, loadConfig, modelMenu, selectModel } from './config.mjs'
 import { createOcrReader, resolveLabel } from './ocr.mjs'
 import { screenRows, textPlan } from './text-model.mjs'
@@ -1167,7 +1168,7 @@ async function dodgePanelFor(a, signal) {
 }
 
 function positionPanel(height) {
-  const { workArea } = screen.getPrimaryDisplay()
+  const { workArea } = control?.display ?? screen.getPrimaryDisplay()
   const width = Math.min(510, workArea.width)
   win.setMinimumSize(300, 60)
   win.setResizable(false)
@@ -1235,44 +1236,60 @@ async function configure(options, notify = true) {
   }
   const wasDesktop = !!control
   dispose()
+  let effectiveSettings = settings
   try {
     if (settings.desktop) {
-      control = new Control(electron, win, {
-        region,
-        overlay: mark,
-        locate: host.locate,
-        focus: (id) => session.observeFocus(id),
-        escape: () => {
-          if (!selecting) {
-            stopMic()
-            session.escape()
-          }
+      let adapter
+      if (process.platform === 'linux' && isWaylandSession(process.env)) {
+        const waylandDriver = await openWaylandPortal(electron, screen.getPrimaryDisplay(), {
+          env: process.env,
+          region,
+          emergencyStopAvailable: hasVerifiedWaylandEmergencyStop(process.env, Boolean(shortcut)),
+        })
+        adapter = () => waylandDriver
+      }
+      control = new Control(
+        electron,
+        win,
+        {
+          region,
+          overlay: mark,
+          locate: host.locate,
+          focus: (id) => session.observeFocus(id),
+          escape: () => {
+            if (!selecting) {
+              stopMic()
+              session.escape()
+            }
+          },
+          user: ({ onPanel, changedFocus, moved }) => {
+            // The OS is opening an explicit URL. There is no pending pointer or
+            // keyboard input for physical mouse movement to take over.
+            if (session.task?.navigation) return
+            // Ignore trackpad micro-jitter and in-panel cursor movement while only
+            // waiting for the model (no cursor or keyboard input is executing yet).
+            if (session.state.phase === 'thinking' && !changedFocus && (onPanel || (moved ?? Infinity) <= 4)) return
+            if (
+              session.state.phase !== 'review' ||
+              changedFocus ||
+              (session.state.countdownMs > 0 && !onPanel)
+            ) {
+              if (!onPanel && (changedFocus || turns.acoustic || (turns.current && !turns.current.committed))) supersedeSpeech()
+              session.takeOver()
+            }
+          },
+          fault: (reason) => {
+            closeSession()
+            send('error', reason)
+          },
         },
-        user: ({ onPanel, changedFocus, moved }) => {
-          // The OS is opening an explicit URL. There is no pending pointer or
-          // keyboard input for physical mouse movement to take over.
-          if (session.task?.navigation) return
-          // Ignore trackpad micro-jitter and in-panel cursor movement while only
-          // waiting for the model (no cursor or keyboard input is executing yet).
-          if (session.state.phase === 'thinking' && !changedFocus && (onPanel || (moved ?? Infinity) <= 4)) return
-          if (
-            session.state.phase !== 'review' ||
-            changedFocus ||
-            (session.state.countdownMs > 0 && !onPanel)
-          ) {
-            if (!onPanel && (changedFocus || turns.acoustic || (turns.current && !turns.current.committed))) supersedeSpeech()
-            session.takeOver()
-          }
-        },
-        fault: (reason) => {
-          closeSession()
-          send('error', reason)
-        },
-      })
+        adapter,
+      )
+      effectiveSettings = applyControlCapabilitiesToSettings(settings, control.capabilities)
       makePanel()
     } else if (wasDesktop) makeStudio()
-    session.config = settings
-    if (settings.axTree) getAxCollector()?.warmup()
+    session.config = effectiveSettings
+    if (effectiveSettings.axTree) getAxCollector()?.warmup()
   } catch (e) {
     dispose()
     makeStudio()
@@ -1280,8 +1297,9 @@ async function configure(options, notify = true) {
     send('configured', session.config)
     throw e
   }
-  if (notify) send('configured', settings)
-  session.update('idle', '')
+  if (notify) send('configured', effectiveSettings)
+  const capabilityNotice = control?.capabilities?.warnings?.length ? control.capabilities.warnings.join('；') : ''
+  session.update('idle', capabilityNotice)
 }
 
 async function startMic(inStudio = false) {
@@ -1354,6 +1372,14 @@ function capabilities() {
     hotkey: shortcut,
     voiceHotkey: voiceShortcut,
     platform: process.platform,
+    linuxSession:
+      process.platform === 'linux'
+        ? {
+            wayland: isWaylandSession(process.env),
+            portalDisabled: isWaylandPortalDisabled(process.env),
+          }
+        : null,
+    controlCapabilities: control?.capabilities ?? null,
     axTree: {
       supported: axSupported,
       disabledByEnv: process.env.SKYDIVE_AX_TREE === '0',
@@ -1487,7 +1513,7 @@ function register() {
           return await chooseRegion(data)
         case 'layout':
           if ((control || standby) && Number.isFinite(data)) {
-            const area = screen.getPrimaryDisplay().workArea
+            const area = (control?.display ?? screen.getPrimaryDisplay()).workArea
             const bounds = win.getBounds()
             const height = Math.min(area.height, Math.max(82, Math.ceil(data)))
             if (height !== bounds.height)
@@ -1519,8 +1545,8 @@ function register() {
           mark({ name: 'clear' })
           break
         case 'escape':
-          // Desktop Escape is handled independently by the hardware poll.
-          if (!control) {
+          // Desktop Escape is handled independently by the hardware poll when available.
+          if (!control || !control.capabilities?.keyState) {
             stopMic()
             session.escape()
           }

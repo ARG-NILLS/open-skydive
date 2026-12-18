@@ -21,6 +21,8 @@ test('the desktop package includes all local imports of the app and workers', as
   })
   for (const path of Object.keys(metafile.inputs))
     assert.ok(files.has(normalize(path)), 'Missing from desktop package: ' + path)
+  for (const extra of ['desktop/wayland.mjs', 'desktop/wayland-portal.py', 'assets/icon.png'])
+    assert.ok(files.has(normalize(extra)), 'Missing runtime asset/helper from desktop package: ' + extra)
 })
 
 test('stageApp resolves lockfile keys and ONNX runtime libraries across Windows and POSIX targets', () => {

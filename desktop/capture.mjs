@@ -294,21 +294,48 @@ function sameBounds(a, b) {
 }
 
 // One-shot capture keeps the pointer out of the OCR input on X11. Only the
-// primary display can be selected, even if an OS changes the source order.
+// primary display (or a proven 1:1 Wayland Portal stream) can be captured.
 export async function snapshotWithMeta(platform, control, panel, region, signal, compact = false) {
   const { desktopCapturer, nativeImage, screen } = platform
   const display = control.display
   const startBounds = { ...panel.getBounds() }
-  const sources = await desktopCapturer.getSources({
-    types: ['screen'],
-    thumbnailSize: captureThumbnailSize(display),
-    fetchWindowIcons: false,
-  })
-  signal.throwIfAborted()
-  control.assertDisplay()
-  const source = selectDisplaySource(sources, display, () => screen.getAllDisplays())
-  if (!source?.thumbnail || source.thumbnail.isEmpty()) throw Error('无法获取主屏画面，请检查录屏权限')
-  const frame = source.thumbnail
+  if (control.capabilities?.captureSource === 'none') {
+    throw Error('无法从 Wayland Portal 授权流获取一致画面，已停止控制')
+  }
+  let frame
+  if (typeof control.driver?.captureFrame === 'function') {
+    const captured = await control.driver.captureFrame(signal)
+    signal.throwIfAborted()
+    control.assertDisplay()
+    if (!captured) throw Error('无法从 Wayland Portal 授权流获取画面')
+    frame =
+      typeof captured.getSize === 'function'
+        ? captured
+        : captured.bitmap
+          ? nativeImage.createFromBitmap(captured.bitmap, { width: captured.width, height: captured.height })
+          : captured.dataUrl
+            ? nativeImage.createFromDataURL(captured.dataUrl)
+            : null
+    if (!frame || frame.isEmpty()) throw Error('无法从 Wayland Portal 授权流获取画面')
+  } else {
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: captureThumbnailSize(display),
+      fetchWindowIcons: false,
+    })
+    signal.throwIfAborted()
+    control.assertDisplay()
+    const allDisplays = screen.getAllDisplays()
+    const source = selectDisplaySource(sources, display, () => allDisplays)
+    if (
+      typeof control.driver?.verifyCaptureSource === 'function' &&
+      (!source || !control.driver.verifyCaptureSource(source, display, allDisplays))
+    ) {
+      throw Error('无法确认捕获画面与 Wayland 授权流来源一致，已停止控制')
+    }
+    if (!source?.thumbnail || source.thumbnail.isEmpty()) throw Error('无法获取主屏画面，请检查录屏权限')
+    frame = source.thumbnail
+  }
   const size = frame.getSize()
   const layout = (bounds) =>
     frameLayout({ display: display.bounds, region, panel: bounds }, size.width, size.height)

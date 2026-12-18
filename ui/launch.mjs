@@ -111,9 +111,14 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     if (!caps?.platform || $('launchDesktop').hidden || compact) return
     const box = $('launchPermissions')
     if (caps.platform !== 'darwin') {
-      box.textContent = caps.platform === 'linux'
-        ? t('桌面控制需要 X11 会话。Wayland 下仍可使用练习画布。')
-        : t('请让 Open Skydive 与目标应用使用相同的权限级别。')
+      box.textContent =
+        caps.platform === 'linux'
+          ? caps.linuxSession?.wayland
+            ? caps.linuxSession.portalDisabled
+              ? t('Wayland Portal 已通过 SKYDIVE_WAYLAND_PORTAL=0 关闭。请取消该环境变量或切换至 X11 会话；练习画布仍可用。')
+              : t('Wayland 下通过系统桌面 Portal 异步申请屏幕与指针授权（不回退至 XWayland）。无全局指针采样时禁用虚拟指针借还归位，无法确认焦点时禁用键盘注入；恢复令牌不保证跳过系统弹窗。')
+            : t('桌面控制需要 X11 会话。Wayland 下仍可使用练习画布。')
+          : t('请让 Open Skydive 与目标应用使用相同的权限级别。')
       return
     }
     const access = await call('permissions')

@@ -33,6 +33,18 @@ const translations = {
   '选一个服务商，填入密钥即可开始。语音包可稍后安装。': 'Choose a provider and enter your key. You can set up speech later.',
   'OpenAI API 密钥': 'OpenAI API key',
   '桌面控制需要 X11 会话。Wayland 下仍可使用练习画布。': 'Desktop control requires X11. The practice canvas works on Wayland.',
+  'Wayland Portal 已通过 SKYDIVE_WAYLAND_PORTAL=0 关闭。请取消该环境变量或切换至 X11 会话；练习画布仍可用。':
+    'Wayland Portal is disabled by SKYDIVE_WAYLAND_PORTAL=0. Unset it or switch to X11; the practice canvas still works.',
+  'Wayland 下通过系统桌面 Portal 异步申请屏幕与指针授权（不回退至 XWayland）。无全局指针采样时禁用虚拟指针借还归位，无法确认焦点时禁用键盘注入；恢复令牌不保证跳过系统弹窗。':
+    'On Wayland, Open Skydive requests screen and pointer access through the system desktop portal (without falling back to XWayland). Pointer borrow-return is disabled without global pointer sampling, keyboard injection is disabled without focus confirmation, and restore tokens do not guarantee skipping system dialogs.',
+  'Wayland 会话无法确认目标窗口焦点归属，已禁用键盘输入与快捷键注入':
+    'Wayland cannot confirm target window focus; keyboard input and shortcuts are disabled.',
+  'Wayland 无法读取全局物理指针位置，已禁用虚拟指针借还归位与移动接管检测':
+    'Wayland cannot read global physical pointer coordinates; pointer borrow-return and movement takeover detection are disabled.',
+  'Wayland 会话无法保证紧急停止，已降级为仅查看与标注（Guide-only）模式':
+    'Emergency stop cannot be guaranteed on this Wayland session; downgraded to view and guide-only mode.',
+  'Wayland Portal 授权已撤销或连接已断开，已停止采集与输入':
+    'Wayland Portal authorization was revoked or disconnected; capture and input have stopped.',
   '请让 Open Skydive 与目标应用使用相同的权限级别。': 'Run Open Skydive and the target app at the same privilege level.',
   辅助功能: 'Accessibility',
   屏幕录制: 'Screen Recording',
