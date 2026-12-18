@@ -12,6 +12,7 @@ const codes = {
   i: 34,
   u: 32,
   l: 37,
+  k: 40,
   n: 45,
   enter: 36,
   tab: 48,
@@ -72,6 +73,7 @@ function macApi({ systemPreferences }) {
   const pidSel = sel('processIdentifier')
   const terminatedSel = sel('isTerminated')
   const lookupSel = sel('runningApplicationWithProcessIdentifier:')
+  const unhideSel = sel('unhide')
   const activateSel = sel('activateWithOptions:')
   function emit(event, configure) {
     if (!event) throw Error('无法生成系统事件')
@@ -94,7 +96,9 @@ function macApi({ systemPreferences }) {
     },
     activate(id) {
       const target = runningApp && lookup(runningApp, lookupSel, id)
-      return Boolean(target && !boolMsg(target, terminatedSel) && activate(target, activateSel, 2))
+      if (!target || boolMsg(target, terminatedSel)) return false
+      boolMsg(target, unhideSel)
+      return Boolean(activate(target, activateSel, 3))
     },
     // Read physical key downs from HID, independently of the private event source above.
     counter: () => counter(1, 10),

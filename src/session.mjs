@@ -1,11 +1,13 @@
 import {
   action,
   axTarget,
+  canAutoRunOrdinary,
   canShareTaskApproval,
   createAxContext,
   delay,
   describe,
   isAxClick,
+  lowRiskClick,
   needsReview,
   ocrTarget,
   resolveAxBinding,
@@ -28,6 +30,7 @@ export function canCountdown(a, config) {
     a.name === 'click' &&
     !a[ocrTarget] &&
     !isAxClick(a) &&
+    !a.messageReview &&
     !a.review
   )
 }
@@ -43,6 +46,7 @@ export const defaults = Object.freeze({
   guide: false,
   fastClicks: false,
   taskReview: false,
+  autoOrdinary: false,
   countdown: true,
   verifyGoal: false,
   reviseGoal: false,
@@ -151,6 +155,7 @@ function oneInteraction(batch) {
   if (!batch.some(isInput)) return batch
   const first = batch.findIndex((a) => isInput(a) || a.name === 'wait')
   let end = first
+  if (batch[end].messageReview) return batch.slice(0, end + 1)
   if (batch[end].name === 'click') end++
   if (batch[end]?.key === 'primary+a' && batch[end + 1]?.name === 'type') end++
   if (batch[end]?.name === 'type') end++
@@ -462,7 +467,7 @@ export class Session {
     resolve()
   }
 
-  ask(a, signal, { grouped, required } = {}) {
+  ask(a, signal, { grouped, required, messageReview } = {}) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq
       const countdownMs = !required && canCountdown(a, this.config) ? this.countdownMs : 0
@@ -491,8 +496,9 @@ export class Session {
       if (countdownMs > 0) {
         timer = setTimeout(() => this.review(id, true), countdownMs)
       }
-      this.update('review', describe(a), {
+      this.update('review', messageReview ? '确认发送消息' : describe(a), {
         id, review: a.review || '', countdownMs, ...(grouped && { taskReview: true, kind: a.name }),
+        ...(messageReview && { messageReview }),
       })
     })
   }
@@ -794,15 +800,42 @@ export class Session {
       // A closed stream object can already be reviewed. The actuator is
       // still gated by final validation and the pre-dispatch scene check.
       const shareApproval = !forceManual && groupKeyboard && canShareTaskApproval(a)
-      // Every click is still shown for review. Its confirmation can also
-      // cover the typing that follows it in the same app unless manual review is forced.
-      const startApproval = !forceManual && groupKeyboard && (shareApproval || (a.name === 'click' && !a.review))
-      if (!shareApproval || task.approvedFocus !== focus) task.approvedFocus = undefined
+      // A confirmed click can also cover the typing that follows it in the same
+      // app unless manual review is forced.
+      const startApproval = !forceManual && groupKeyboard &&
+        (shareApproval || (a.name === 'click' && !a.review && !a.messageReview))
+      const sameApprovedFocus = task.approvedFocus === focus && focus != null
+      const isOrdinaryClick = (act) => !forceManual && !isAxClick(act) && !hitsProtected(act) &&
+        cfg.desktop && cfg.fastClicks && act.name === 'click' &&
+        !act.review && !act.messageReview && !act[ocrTarget] && !task.voice && !task.flow
+      if (task.turn?.streaming && groupKeyboard && !sameApprovedFocus && !cfg.autoOrdinary && cfg.brain === 'single' && !crossCheck && isOrdinaryClick(a)) {
+        const suffix = await task.turn.finish()
+        signal.throwIfAborted()
+        if (suffix) {
+          task.pending = modelBatch(suffix, task.adaptive && !cfg.guide, task.before, task.frame)
+          signature = batchSignature(task)
+          a = task.pending[0]
+        }
+      }
+      const autoRun = !forceManual && !task.local && !task.voice && !task.flow &&
+        cfg.desktop && cfg.autoOrdinary && cfg.brain === 'single' && !crossCheck &&
+        canAutoRunOrdinary(a)
+      const ordinaryClick = isOrdinaryClick(a)
+      // In Single mode with fastClicks + taskReview, ordinary clicks run without
+      // a prompt once typing isn't waiting on initial approval, keeping in-app
+      // search popovers and hover menus open. Always prompt on a batch's leading
+      // click before unapproved typing so consent happens before a modal opens.
+      const needsBatchKeyboardConsent =
+        groupKeyboard && !sameApprovedFocus && task.pending.some((p) => p !== a && canShareTaskApproval(p))
+      const autoClick = ordinaryClick && (
+        (cfg.fastDecision && crossCheck && a[lowRiskClick]) ||
+        (cfg.brain === 'single' && !crossCheck && !needsBatchKeyboardConsent)
+      )
+      if (forceManual || (!shareApproval && !autoClick && !autoRun) || !sameApprovedFocus) task.approvedFocus = undefined
       const review = forceManual
         ? true
-        : shareApproval
-          ? task.approvedFocus !== focus
-          : startApproval || needsReview(a, cfg) || (crossCheck && cfg.desktop)
+        : !autoRun && !autoClick && (shareApproval ? !sameApprovedFocus :
+          startApproval || needsReview(a, cfg) || (crossCheck && cfg.desktop))
       const recheckTarget = axClick || (review && task.evidence && clicks.has(a.name) && this.host.recheck)
       if (task.turn && a.name !== 'wait') {
         if (!cfg.fastDecision || !isInput(a)) await task.turn.check(a)
@@ -817,7 +850,11 @@ export class Session {
         this.host.preview?.(a)
         signal.throwIfAborted()
         const start = performance.now()
-        const approval = this.ask(a, signal, { grouped: startApproval, required: groupReview || forceManual }).then(() => {
+        const approval = this.ask(a, signal, {
+          grouped: startApproval,
+          required: groupReview || cfg.autoOrdinary || forceManual || !!a.messageReview,
+          messageReview: a.messageReview,
+        }).then(() => {
           signal.throwIfAborted()
           this.host.timing?.('approval', start)
           if (crossCheck) this.update('thinking', '正在核对点击位置…', { checkingTarget: true })
