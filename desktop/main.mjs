@@ -1259,6 +1259,7 @@ async function configure(options, notify = true) {
       makePanel()
     } else if (wasDesktop) makeStudio()
     session.config = settings
+    if (settings.axTree) getAxCollector()?.warmup()
   } catch (e) {
     dispose()
     makeStudio()
