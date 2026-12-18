@@ -4,7 +4,7 @@ import { paint } from './art.mjs'
 import { openMic, endMic } from './media.mjs'
 
 const $ = (id) => document.getElementById(id)
-const providerButtons = { launchOpenAI: 'openai', launchDeepSeek: 'deepseek', launchCustom: 'proxy' }
+const providerButtons = { launchOpenAI: 'openai', launchDeepSeek: 'deepseek', launchLocal: 'ollama', launchCustom: 'proxy' }
 
 export function preferredBrain() {
   return localStorage.getItem('brain') === 'dual' ? 'dual' : 'single'
@@ -197,6 +197,43 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     $('launchReady').hidden = !ready
     $('launchUnlock').hidden = !locked
     const model = slot === 'primary' ? caps : caps[slot]
+    const summary = $('launchSummary')
+    if (summary) {
+      const chips = []
+      if (!compact) {
+        chips.push({
+          text: caps.voice ? t('离线语音已就绪') : t('未安装离线语音'),
+          tone: caps.voice ? 'ok' : 'muted',
+        })
+        const pttMode = (() => {
+          try {
+            return localStorage.getItem('voiceInputMode') === 'ptt'
+          } catch {
+            return false
+          }
+        })()
+        chips.push({
+          text: t(pttMode ? '按住说话模式' : '切换收音模式'),
+          tone: 'muted',
+        })
+        if (caps.tray?.trayEnabled) {
+          chips.push({ text: t('托盘常驻已开启'), tone: 'ok' })
+        }
+        if (caps.shortcutConflicts?.toggle || caps.shortcutConflicts?.voice) {
+          chips.push({ text: t('全局快捷键存在冲突，请使用面板或托盘操作。'), tone: 'warn' })
+        }
+      }
+      summary.replaceChildren(
+        ...chips.map(({ text, tone }) => {
+          const span = document.createElement('span')
+          span.className = 'summaryChip'
+          span.dataset.tone = tone
+          span.textContent = text
+          return span
+        }),
+      )
+      summary.hidden = chips.length === 0
+    }
     $('launchModel').textContent = locked
       ? t('连接已锁定')
       : ready
@@ -467,7 +504,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
   }
   for (const [id, name] of Object.entries(providerButtons)) {
     $(id).onclick = () => {
-      if (name === 'proxy' || $('launchCredentials').hidden) return openSettings(null, name)
+      if (name === 'proxy' || name === 'ollama' || $('launchCredentials').hidden) return openSettings(null, name)
       if (provider !== name) {
         provider = name
         $('launchKey').value = ''

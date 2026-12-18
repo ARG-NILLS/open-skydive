@@ -418,6 +418,40 @@ const translations = {
   '指针已偏移，已取消点击': 'Pointer drifted before click. Cancelled.',
   '缺少无障碍命中复检能力，已取消点击': 'Missing accessibility hit-test verification. Click cancelled.',
   '无障碍目标绑定已失效': 'Accessibility target binding expired.',
+  本机模型: 'Local models',
+  语音触发方式: 'Voice trigger',
+  '按键切换（默认）': 'Toggle mic (default)',
+  '面板内按住说话（PTT）': 'In-panel push-to-talk (PTT)',
+  '按住说话（松开提交，Esc 取消）': 'Hold to talk (release to submit, Esc to cancel)',
+  '按住麦克风按钮，或聚焦麦克风按钮后按住空格键说话，松开后提交；失焦、按 Esc 或断开麦克风会立即取消且不发送残缺语句。全局快捷键仍保持切换模式。':
+    'Hold the mic button, or focus it and hold Space to speak, then release to submit. Blur, Esc or mic disconnect cancels immediately without sending fragments. Global shortcuts remain toggle mode.',
+  托盘与启动选项: 'Tray & startup',
+  关闭窗口时常驻系统托盘: 'Keep in system tray when closed',
+  开机静默自启: 'Start silently at login',
+  唤出时自动开始听: 'Start listening when revealed',
+  托盘常驻: 'Tray on',
+  关窗即退出: 'Quit on close',
+  '默认关闭。开启常驻后，隐藏到托盘前会立即停止麦克风、屏幕采集、活动任务与 MCP 桌面访问；再次唤出需重新授权桌面共享，不会恢复未完成操作。关闭此项即恢复关窗退出。':
+    'Off by default. Hiding to tray immediately stops the mic, screen capture, active tasks and MCP desktop access. Re-opening requires fresh screen consent and never resumes unfinished tasks. Turn this off to quit on close.',
+  '语音指令不完整，未执行，请按住重新说完整指令': 'Incomplete voice command discarded. Hold and say the full request.',
+  已取消语音输入: 'Voice input cancelled.',
+  '按住说话中…': 'Holding PTT…',
+  '处理语音…': 'Processing…',
+  '准备语音…': 'Preparing…',
+  录音中: 'Listening',
+  播报中: 'Speaking',
+  逐次确认: 'Ask always',
+  智能审批: 'Smart',
+  '全局快捷键存在冲突，请使用面板或托盘操作。': 'Global shortcut conflict detected. Use the panel or tray menu.',
+  '切换快捷键冲突': 'Toggle shortcut conflict',
+  '语音快捷键冲突': 'Voice shortcut conflict',
+  '托盘常驻已开启': 'Tray residency on',
+  '离线语音已就绪': 'Offline speech ready',
+  '未安装离线语音': 'Speech pack not installed',
+  '按住说话模式': 'Push-to-talk',
+  '切换收音模式': 'Toggle mic',
+  '应用已隐藏到托盘，桌面访问已暂停，请重新唤出并授权桌面共享':
+    'Hidden to tray. Desktop access is suspended until you reopen and grant screen sharing again.',
 }
 const setupErrors = {
   'Choose a provider.': '请选择服务商',
@@ -526,8 +560,10 @@ export function localize() {
   const language = document.getElementById('language')
   language.textContent = en ? '中文' : 'EN'
   language.onclick = () => {
-    localStorage.setItem('language', en ? 'zh' : 'en')
+    const nextLang = en ? 'zh' : 'en'
+    localStorage.setItem('language', nextLang)
     if (window.sky) {
+      window.sky.call('setTrayLanguage', nextLang).catch(() => {})
       window.sky.call('reloadLanguage')
       return
     }

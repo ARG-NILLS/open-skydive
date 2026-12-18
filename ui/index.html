@@ -68,8 +68,10 @@
         <div class="launchProviders" role="group" aria-label="模型连接">
           <button id="launchOpenAI" type="button" class="outline" aria-controls="launchCredentials">OpenAI</button>
           <button id="launchDeepSeek" type="button" class="outline" aria-controls="launchCredentials">DeepSeek</button>
+          <button id="launchLocal" type="button" class="outline" aria-controls="modelHelp">本机模型</button>
           <button id="launchCustom" type="button" class="outline" aria-controls="modelHelp">自定义服务</button>
         </div>
+        <div id="launchSummary" class="launchSummary" role="status" hidden></div>
         <div id="launchCredentials">
           <label id="launchKeyLabel" for="launchKey">OpenAI API 密钥</label>
           <input id="launchKey" type="password" maxlength="4096" autocomplete="off" spellcheck="false" placeholder="粘贴 API 密钥" aria-describedby="launchKeyHint">
@@ -228,6 +230,12 @@
         <summary>语音与操作选项<span id="advancedMode"></span></summary>
         <div class="setting" id="micDeviceBox" hidden><label for="micDevice">麦克风</label>
           <select id="micDevice"><option value="">系统默认</option></select></div>
+        <div class="setting" id="voiceTriggerBox" hidden><label for="voiceTriggerMode">语音触发方式</label>
+          <select id="voiceTriggerMode">
+            <option value="toggle">按键切换（默认）</option>
+            <option value="ptt">面板内按住说话（PTT）</option>
+          </select></div>
+        <p id="pttNote" hidden></p>
         <div class="setting"><label id="speedLabel" for="speed">鼠标速度</label>
           <button id="fastVoice" type="button" hidden aria-describedby="incrementalNote">启用快速 + 边说边规划</button>
           <select id="speed"><option value="slow">慢速</option><option value="normal">适中</option><option value="fast">快速</option></select></div>
@@ -253,6 +261,14 @@
         <label class="setting" id="verifyGoalBox" hidden for="verifyGoal">用决策模型核对任务结果<input type="checkbox" id="verifyGoal"></label>
         <label id="preferences" for="instructions">自定义模型指令
           <textarea placeholder="例如：每次只执行一步，用中文回答" id="instructions" maxlength="1200" rows="2"></textarea></label>
+      </details>
+      <details id="residentBox" hidden>
+        <summary>托盘与启动选项<span id="traySummary"></span></summary>
+        <label class="setting" id="trayEnabledRow" for="trayEnabled">关闭窗口时常驻系统托盘<input type="checkbox" id="trayEnabled" autocomplete="off"></label>
+        <label class="setting" id="openAtLoginRow" for="openAtLogin" hidden>开机静默自启<input type="checkbox" id="openAtLogin" autocomplete="off"></label>
+        <label class="setting" id="listenOnRevealRow" for="listenOnReveal">唤出时自动开始听<input type="checkbox" id="listenOnReveal" autocomplete="off"></label>
+        <p id="trayNote"></p>
+        <p id="hotkeyStatus" role="status" hidden></p>
       </details>
       <details id="doctorBox" hidden>
         <summary>环境与权限自检</summary>
@@ -291,6 +307,8 @@
       <div class="deskbar">
         <span id="grip"><i data-icon="drag"></i></span>
         <i class="dot"></i><span id="scope">主屏幕</span>
+        <span id="panelPolicyBadge" class="statusPill" data-policy="always" hidden></span>
+        <span id="panelAudioState" class="statusPill audioPill" role="status" aria-live="polite" hidden></span>
         <button id="panelBrain" title="切换执行模式" hidden></button>
         <button id="panelTurbo" title="切换 Turbo 全自动（含发送与 Enter，仅本次生效）" aria-pressed="false" hidden>Turbo</button>
         <button id="erase" title="清除标注"><i data-icon="eraser"></i></button>

@@ -39,7 +39,9 @@ import { modelFiles } from './speech.mjs'
 import { startBridge } from './bridge.mjs'
 import { createUpdater } from './updater.mjs'
 import { claimSingleInstance, revealWindow } from './single-instance.mjs'
-import { sameWindowUrl, shortcutCandidates, shouldMinimizeOnClose } from './window-policy.mjs'
+import { registerShortcuts, sameWindowUrl, shouldMinimizeOnClose } from './window-policy.mjs'
+import { createTrayController } from './tray.mjs'
+import { PttSession } from './ptt.mjs'
 
 const { app, BrowserWindow, Menu, globalShortcut, ipcMain, screen, shell, systemPreferences } = electron
 const screenshotSize = (frame) => electron.nativeImage.createFromDataURL(frame).getSize()
@@ -83,10 +85,14 @@ let win,
   control,
   axCollector,
   bridge,
+  trayController,
   geometry,
   shortcut = '',
-  voiceShortcut = ''
-const primaryInstance = claimSingleInstance(app, () => revealWindow(win))
+  voiceShortcut = '',
+  shortcutConflicts = { toggle: false, voice: false }
+const primaryInstance = claimSingleInstance(app, () =>
+  trayController ? trayController.handleSecondInstance() : revealWindow(win),
+)
 const speech = new SpeechPool()
 const ocr = createOcrReader()
 let mic = false,
@@ -1043,8 +1049,32 @@ const turns = new SpeechTurns({
   stop: () => session.stop(),
 })
 
-function stopMic() {
+const ptt = new PttSession({
+  onPartial: (text) => send('transcript', { text, final: false, ptt: true }),
+  onCommit: (text) => {
+    send('voiceStage', '')
+    send('transcript', { text: '', final: true, ptt: true })
+    session.submit(text, { voice: true })
+  },
+  onDiscard: (reason) => {
+    send('voiceStage', '')
+    const hint =
+      reason === 'incomplete'
+        ? '语音指令不完整，未执行，请按住重新说完整指令'
+        : reason === 'cancelled'
+          ? '已取消语音输入'
+          : ''
+    send('transcript', { text: hint, final: true, hint: Boolean(hint), ptt: true })
+  },
+  onCancel: () => {
+    send('voiceStage', '')
+    send('transcript', { text: '', final: true, ptt: true })
+  },
+})
+
+function stopMic(reason = 'mic-stop') {
   testingMic = false
+  ptt.cancel(reason)
   targets.clear()
   stream.stop()
   if (session.task?.flow && session.controller) session.stop()
@@ -1055,18 +1085,20 @@ function stopMic() {
   ++voiceRun
   speech.stop()
   send('endMic')
+  trayController?.refreshMenu()
 }
 
 // A local decoder can still have queued PCM before the first partial.
 function supersedeSpeech() {
-  if (mic) return stopMic()
+  if (mic) return stopMic('superseded')
+  ptt.cancel('superseded')
   targets.clear()
   stream.stop()
   turns.reset()
 }
 
 function dispose() {
-  stopMic()
+  stopMic('dispose')
   speech.close()
   session.forget()
   if (axCollector) {
@@ -1079,14 +1111,33 @@ function dispose() {
   overlay = null
 }
 
+// Zero-background-capture teardown: stops mic, screen capture, active tasks,
+// overlay, future TTS/Live hooks, and suspends MCP bridge desktop access.
+function suspendCaptureAndBridge(reason = 'tray-hide') {
+  const wasDesktop = !!control
+  if (selecting && !selecting.isDestroyed?.()) selecting.destroy()
+  if (trayController?.isHidden() || reason === 'quit') {
+    bridge?.suspendDesktop?.('应用已隐藏到托盘，桌面访问已暂停，请重新唤出并授权桌面共享')
+  } else {
+    bridge?.abortDesktop?.('系统休眠或锁屏，桌面访问已暂停，请重新授权桌面共享')
+  }
+  dispose()
+  if (wasDesktop && reason !== 'quit' && win && !win.isDestroyed()) makeStudio()
+  session.config = { ...defaults }
+  send('configured', session.config)
+  if (reason === 'power-suspend') send('powerSuspend')
+}
+
 function closeSession() {
   if (control) {
     configure({ ...defaults }).catch((e) => send('error', e.message))
+  } else if (trayController?.status().trayEnabled) {
+    trayController.hideToTray('close-session')
   } else {
     dispose()
     session.config = { ...defaults }
     send('configured', session.config)
-    if (shouldMinimizeOnClose(process.platform, shortcut, voiceShortcut)) win.minimize()
+    if (shouldMinimizeOnClose(process.platform, shortcut, voiceShortcut, false)) win.minimize()
     else win.hide()
   }
 }
@@ -1270,6 +1321,7 @@ async function configure(options, notify = true) {
         },
       })
       makePanel()
+      if (!trayController?.isHidden()) bridge?.resumeDesktop?.()
     } else if (wasDesktop) makeStudio()
     session.config = settings
     if (settings.axTree) getAxCollector()?.warmup()
@@ -1284,10 +1336,13 @@ async function configure(options, notify = true) {
   session.update('idle', '')
 }
 
-async function startMic(inStudio = false) {
+async function startMic(options = false) {
+  const inStudio = typeof options === 'object' && options !== null ? options.inStudio === true : options === true
+  const isPtt = typeof options === 'object' && options !== null && options.ptt === true
+  const pttId = isPtt ? options.pttId : null
   if (inStudio && (session.config.mode !== 'local' || control || session.config.guide || session.controller))
     throw Error('请先回到本地练习画布')
-  if (mic) stopMic()
+  if (mic) stopMic('mic-restart')
   const run = ++voiceRun
   if (process.platform === 'darwin' && !(await systemPreferences.askForMediaAccess('microphone'))) {
     throw Error('麦克风权限未开启')
@@ -1295,13 +1350,19 @@ async function startMic(inStudio = false) {
   if (run !== voiceRun) return
   if (!modelFiles(config.voicePath)) throw Error('运行 npm run voice:install 安装中英语音包')
   const started = performance.now()
-  if (!inStudio && (session.config.incremental || session.config.fastDecision)) onset = new VoiceOnset(timing)
+  if (isPtt) {
+    ptt.begin(pttId)
+  } else if (!inStudio && (session.config.incremental || session.config.fastDecision)) {
+    onset = new VoiceOnset(timing)
+  }
   speech.start({
     path: config.voicePath,
     speed: session.config.speed,
-    lookahead: session.config.continuous
-      ? 'continuous'
-      : session.config.incremental && !session.config.localOcr,
+    lookahead: isPtt
+      ? false
+      : session.config.continuous
+        ? 'continuous'
+        : session.config.incremental && !session.config.localOcr,
     onError() {
       if (run === voiceRun) fault('语音模型启动失败，请检查模型文件')
     },
@@ -1311,20 +1372,43 @@ async function startMic(inStudio = false) {
       send('voiceReady')
     },
     onText(text, final) {
-      if (run !== voiceRun || !mic) return
+      if (run !== voiceRun || (!mic && !ptt.isActive())) return
       if (inStudio) {
         send('studioTranscript', { text, final })
+        return
+      }
+      if (isPtt) {
+        ptt.onTranscript(text, final)
         return
       }
       onset?.transcript(final)
       turns.local(text, final)
     },
   })
-  if (run !== voiceRun) return
+  if (run !== voiceRun) {
+    if (isPtt) ptt.cancel('aborted-start')
+    return
+  }
   mic = true
   openedMicAt = performance.now()
-  if (session.config.prelocate && !inStudio && !session.controller) void targets.warm()
+  if (!isPtt && session.config.prelocate && !inStudio && !session.controller) void targets.warm()
+  trayController?.refreshMenu()
   return 16000
+}
+
+async function commitPttMic(pttId) {
+  testingMic = false
+  targets.clear()
+  stream.stop()
+  mic = false
+  openedMicAt = -Infinity
+  onset = null
+  send('endMic')
+  trayController?.refreshMenu()
+  const result = await ptt.commit(pttId, { drain: () => speech.drain() })
+  ++voiceRun
+  speech.stop()
+  return result
 }
 
 function permissionHandlers() {
@@ -1353,6 +1437,9 @@ function capabilities() {
     voice: !!modelFiles(config.voicePath),
     hotkey: shortcut,
     voiceHotkey: voiceShortcut,
+    shortcutConflicts,
+    tray: trayController ? trayController.status() : null,
+    globalPtt: { supported: false, reason: 'in-panel-only' },
     platform: process.platform,
     axTree: {
       supported: axSupported,
@@ -1529,9 +1616,28 @@ function register() {
           closeSession()
           break
         case 'mic':
+          if (data && typeof data === 'object') {
+            if (data.action === 'commit') return await commitPttMic(data.pttId)
+            if (data.action === 'cancel') {
+              stopMic(data.reason || 'ptt-cancel')
+              return { cancelled: true }
+            }
+            if (data.ptt === true) {
+              return await startMic({ inStudio: data.studio === true, ptt: true, pttId: data.pttId })
+            }
+          }
           if (data === true || data === 'studio') return await startMic(data === 'studio')
-          stopMic()
+          stopMic('ipc-stop')
           break
+        case 'setTrayPreferences':
+          return trayController ? trayController.setPreferences(data) : null
+        case 'setTrayLanguage':
+          trayController?.setLanguage(data === 'en')
+          return trayController ? trayController.status() : null
+        case 'hideToTray':
+          return trayController ? trayController.hideToTray('renderer-hide') : false
+        case 'trayStatus':
+          return trayController ? trayController.status() : null
         case 'review':
           session.review(data.id, data.accept === true)
           break
@@ -1551,7 +1657,13 @@ function register() {
           session.forget()
           break
         case 'quit':
-          app.quit()
+          if (trayController?.status().trayEnabled) win.close()
+          else if (trayController) trayController.quit()
+          else app.quit()
+          break
+        case 'quitApp':
+          if (trayController) trayController.quit()
+          else app.quit()
           break
         case 'minimize':
           if (!control) win.minimize()
@@ -1604,45 +1716,74 @@ else app.whenReady().then(async () => {
   else makeStudio()
   permissionHandlers()
   register()
-  const shortcuts = shortcutCandidates(process.platform)
-  for (const key of shortcuts.toggle) {
-    if (
-      globalShortcut.register(key, () => {
-        if (!win || win.isDestroyed() || selecting) return
-        if (win.isVisible()) {
+  trayController = createTrayController({
+    electron,
+    app,
+    directory: app.getPath('userData'),
+    iconPath: join(root, 'assets/icon.png'),
+    platform: process.platform,
+    argv: process.argv,
+    en: !String(app.getLocale?.() || '').toLowerCase().startsWith('zh'),
+    hooks: {
+      getWindow: () => win,
+      isMicOn: () => mic,
+      isDesktopActive: () => !!control,
+      isSelecting: () => !!selecting,
+      hasGlobalShortcut: () => Boolean(shortcut || voiceShortcut),
+      canRevealListen: () => Boolean(modelFiles(config.voicePath) && !selecting),
+      onStopAll: (reason) => suspendCaptureAndBridge(reason),
+      onResumeDesktopGate: () => bridge?.resumeDesktop?.(),
+      onRevealWindow: () => revealWindow(win),
+      onToggleVoice: (wantOn) => {
+        if (wantOn === false) stopMic('tray-stop-voice')
+        else send('voiceToggle')
+      },
+      onEmergencyStop: () => {
+        stopMic('tray-emergency-stop')
+        session.stop()
+        mark({ name: 'clear' })
+      },
+      onStatusChange: (status) => send('trayStatus', status),
+      onQuit: () => app.quit(),
+    },
+  })
+  const registered = registerShortcuts(globalShortcut, process.platform, {
+    toggle: () => {
+      if (!win || win.isDestroyed() || selecting) return
+      if (win.isVisible() && !trayController.isHidden()) {
+        if (trayController.status().trayEnabled) {
+          trayController.hideToTray('shortcut-toggle')
+        } else {
           closeSession()
           if (win.isVisible()) win.hide()
-        } else {
-          revealWindow(win)
         }
-      })
-    ) {
-      shortcut = key
-      break
-    }
-  }
-  for (const key of shortcuts.voice) {
-    if (
-      globalShortcut.register(key, () => {
-        if (!win || win.isDestroyed() || selecting) return
-        revealWindow(win)
-        send('voiceToggle')
-      })
-    ) {
-      voiceShortcut = key
-      break
-    }
-  }
-  win.webContents.on('before-input-event', (_event, input) => {
-    if (input.type === 'keyDown' && (input.meta || input.control) && input.key.toLowerCase() === 'q')
-      app.quit()
+      } else {
+        trayController.reveal()
+      }
+    },
+    voice: () => {
+      if (!win || win.isDestroyed() || selecting) return
+      trayController.reveal({ triggerVoice: true })
+    },
   })
-  win.webContents.on('render-process-gone', () => app.quit())
-  win.on('close', () => {
+  shortcut = registered.toggle
+  voiceShortcut = registered.voice
+  shortcutConflicts = registered.conflicts
+  win.webContents.on('before-input-event', (_event, input) => {
+    if (input.type === 'keyDown' && (input.meta || input.control) && input.key.toLowerCase() === 'q') {
+      trayController.quit()
+    }
+  })
+  win.webContents.on('render-process-gone', () => {
+    trayController.markQuitting()
+    app.quit()
+  })
+  win.on('close', (event) => {
+    if (trayController.handleWindowClose(event)) return
     selecting?.destroy()
     dispose()
   })
-  app.on('activate', () => revealWindow(win))
+  app.on('activate', () => trayController.reveal())
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) {
     screen.on(event, (_event, _display, metrics) => {
       // The menu bar and Dock can change the work area without changing capture coordinates.
@@ -1652,52 +1793,78 @@ else app.whenReady().then(async () => {
     })
   }
   electron.powerMonitor.on('suspend', () => {
-    if (control) closeSession()
-    else {
-      session.stop()
-      stopMic()
-    }
+    trayController.handlePowerSuspend()
+  })
+  electron.powerMonitor.on('lock-screen', () => {
+    trayController.handlePowerSuspend()
+  })
+  electron.powerMonitor.on('resume', () => {
+    trayController.handlePowerResume()
+  })
+  electron.powerMonitor.on('unlock-screen', () => {
+    trayController.handlePowerResume()
   })
   await win.loadFile(index)
-  win.show()
+  trayController.handleStartupShow()
   updater.startSchedule()
   if (process.env.SKYDIVE_MCP_PORT && process.env.SKYDIVE_MCP_TOKEN?.trim()) {
     try {
+      const hiddenBridgeError = () =>
+        Object.assign(Error('应用已隐藏到托盘，桌面访问已暂停，请重新唤出并授权桌面共享'), { status: 403 })
       bridge = await startBridge({
         port: Number(process.env.SKYDIVE_MCP_PORT),
         token: process.env.SKYDIVE_MCP_TOKEN,
-        status: () => ({ desktop: !!control, guide: session.config.guide, phase: session.state.phase }),
+        status: () => ({
+          desktop: !!control && !trayController.isHidden(),
+          guide: session.config.guide,
+          phase: session.state.phase,
+          hidden: trayController.isHidden(),
+        }),
         observe: (signal) => {
+          if (trayController.isHidden()) throw hiddenBridgeError()
           if (!control) throw Error('请先开启桌面控制或桌面标注')
           return snapshot(electron, control, win, session.config.region, signal)
         },
         annotate: (a) => {
+          if (trayController.isHidden()) throw hiddenBridgeError()
           if (!control || !overlay || overlay.isDestroyed()) throw Error('请先开启桌面控制或桌面标注')
           mark(a)
         },
         act: (actions, goal) => {
+          if (trayController.isHidden()) throw hiddenBridgeError()
           if (!control) throw Error('请先开启桌面控制或桌面标注')
           session.submitActions(actions, goal, { onAccepted: supersedeSpeech })
           return session.state
         },
         submit: (command) => {
+          if (trayController.isHidden()) throw hiddenBridgeError()
           if (!control) throw Error('请先开启桌面控制或桌面标注')
           session.submitLocalCommand(command, { onAccepted: supersedeSpeech })
           return session.state
         },
         stop: ({ clear }) => {
-          stopMic()
+          stopMic('bridge-stop')
           session.stop()
           if (clear) mark({ name: 'clear' })
         },
       })
+      if (trayController.isHidden()) {
+        bridge.suspendDesktop('应用静默启动在托盘中，请先唤出并授权桌面共享')
+      }
     } catch (e) {
       console.error('[open-skydive] MCP bridge failed to start:', e?.message || e)
     }
   }
 })
-app.on('window-all-closed', () => app.quit())
+app.on('before-quit', () => {
+  trayController?.markQuitting()
+})
+app.on('window-all-closed', () => {
+  if (!trayController || trayController.isQuitting() || !trayController.status().trayEnabled) app.quit()
+})
 app.on('will-quit', () => {
+  trayController?.destroy()
+  dispose()
   updater?.dispose()
   bridge?.close()
   globalShortcut.unregisterAll()

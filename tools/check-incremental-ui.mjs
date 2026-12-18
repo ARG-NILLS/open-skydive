@@ -151,7 +151,40 @@ export async function checkIncrementalUI(browser, origin, lang) {
             goalVerifier: { name: 'Valen', endpoint: 'https://verifier.invalid' },
             standby: location.search.includes('standby'),
             axTree: { supported: true, disabledByEnv: false, trusted: false },
+            shortcutConflicts: location.search.includes('shortcut-conflict')
+              ? { toggle: true, voice: false }
+              : { toggle: false, voice: false },
+            tray: {
+              trayEnabled: false,
+              openAtLogin: false,
+              listenOnReveal: false,
+              openAtLoginSupported: !location.search.includes('no-login-item'),
+              hidden: false,
+              startedHidden: false,
+              trayActive: false,
+            },
           }
+        if (op === 'setTrayPreferences') {
+          window.trayPrefs ??= []
+          window.trayPrefs.push(data)
+          const supported = !location.search.includes('no-login-item')
+          const current = (window.lastTrayState = {
+            trayEnabled: false,
+            openAtLogin: false,
+            listenOnReveal: false,
+            openAtLoginSupported: supported,
+            hidden: false,
+            startedHidden: false,
+            trayActive: false,
+            ...(window.lastTrayState || {}),
+            ...data,
+          })
+          if (!supported) current.openAtLogin = false
+          if (current.openAtLogin) current.trayEnabled = true
+          if (!current.trayEnabled) current.openAtLogin = false
+          current.trayActive = current.trayEnabled
+          return current
+        }
         if (op === 'saveConnection') {
           window.saved = { provider: data.provider, persist: data.persist }
           return {
@@ -174,6 +207,28 @@ export async function checkIncrementalUI(browser, origin, lang) {
         if (op === 'review') {
           window.reviewed ??= []
           window.reviewed.push(data)
+        }
+        if (op === 'mic' && data && typeof data === 'object') {
+          window.pttCalls ??= []
+          window.pttCalls.push(data)
+          if (data.ptt === true) return 16000
+          if (data.action === 'commit') {
+            window.receive('endMic')
+            if (window.mockPttDiscardHint) {
+              window.receive('transcript', {
+                text: '语音指令不完整，未执行，请按住重新说完整指令',
+                final: true,
+                hint: true,
+                ptt: true,
+              })
+              return { committed: false, reason: 'incomplete' }
+            }
+            return { committed: true, text: 'use sunset' }
+          }
+          if (data.action === 'cancel') {
+            window.receive('endMic')
+            return { cancelled: true }
+          }
         }
         if (op === 'mic' && data) return 16000
         if (op === 'mic') window.receive('endMic')
@@ -945,6 +1000,159 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await page.waitForSelector('#mic[aria-pressed="true"]')
   assert.deepEqual(await page.evaluate(() => window.micOpens.at(-1)), { rate: 16000, deviceId: '' })
   await emit('endMic')
+
+  // Task 09: Launch local model entry, tray preferences, shortcut conflict notice,
+  // live control-bar policy & audio indicators, and reliable in-panel PTT.
+  await page.goto(url + '&shortcut-conflict&no-login-item')
+  await page.waitForSelector('body[data-ready=yes]')
+  await $('welcomeDesktop').click()
+  assert(await $('launchLocal').isVisible())
+  assert.equal((await $('launchLocal').innerText()).trim(), lang === 'en' ? 'Local models' : '本机模型')
+  assert(await $('launchSummary').isVisible())
+  assert.match(await $('launchSummary').innerText(), lang === 'en' ? /shortcut conflict/i : /快捷键.*冲突/)
+  await $('launchLocal').click()
+  assert.equal(await $('provider').inputValue(), 'ollama')
+  assert(await $('residentBox').isVisible())
+  await $('residentBox').locator('summary').click()
+  assert.equal(await $('trayEnabled').isChecked(), false)
+  assert.equal(await $('listenOnReveal').isChecked(), false)
+  assert(await $('openAtLoginRow').isHidden())
+  assert(await $('hotkeyStatus').isVisible())
+  await $('trayEnabled').check()
+  await page.waitForFunction(() => (window.trayPrefs?.length || 0) >= 1)
+  assert.equal(await $('trayEnabled').isChecked(), true)
+  assert.equal(await $('traySummary').innerText(), lang === 'en' ? 'Tray on' : '托盘常驻')
+  await $('trayEnabled').uncheck()
+  await page.waitForFunction(() => (window.trayPrefs?.length || 0) >= 2)
+  assert.equal(await $('trayEnabled').isChecked(), false)
+  assert.equal(await $('traySummary').innerText(), lang === 'en' ? 'Quit on close' : '关窗即退出')
+  await $('closeSettings').click()
+
+  // Switch to in-panel PTT mode, verify control bar policy & audio pills + single commit + blur/Esc cancel.
+  await page.goto(url)
+  await openPractice(page)
+  await $('config').click()
+  await $('voiceTriggerMode').selectOption('ptt')
+  assert(await $('pttNote').isVisible())
+  await $('closeSettings').click()
+  assert.equal(await $('mic').getAttribute('data-voice-mode'), 'ptt')
+
+  await emit('configured', {
+    ...config,
+    desktop: true,
+    modelSlot: 'deepseek',
+    guide: false,
+    autoOrdinary: true,
+    turbo: false,
+    region: { width: 640, height: 480 },
+  })
+  assert(await $('panelPolicyBadge').isVisible())
+  assert.equal(await $('panelPolicyBadge').getAttribute('data-policy'), 'smart')
+  assert.equal(await $('panelPolicyBadge').innerText(), lang === 'en' ? 'Smart' : '智能审批')
+  assert(await $('panelAudioState').isHidden())
+
+  // TTS speaking indicator updates live.
+  await emit('ttsState', { speaking: true })
+  assert(await $('panelAudioState').isVisible())
+  assert.equal(await $('panelAudioState').innerText(), lang === 'en' ? 'Speaking' : '播报中')
+  await emit('ttsState', { speaking: false })
+  assert(await $('panelAudioState').isHidden())
+
+  // Paired pointerdown -> pointerup commits PTT exactly once.
+  await page.evaluate(() => {
+    window.pttCalls = []
+  })
+  await $('mic').dispatchEvent('pointerdown', { button: 0, buttons: 1, pointerId: 1 })
+  await page.waitForSelector('#mic[data-ptt="holding"]')
+  assert(await $('panelAudioState').isVisible())
+  assert.equal(await $('panelAudioState').innerText(), lang === 'en' ? 'Holding PTT…' : '按住说话中…')
+  await $('mic').dispatchEvent('pointerup', { button: 0, buttons: 0, pointerId: 1 })
+  await page.waitForSelector('#mic[data-ptt="idle"]')
+  assert.equal(await $('mic').getAttribute('aria-pressed'), 'false')
+  assert.deepEqual(
+    await page.evaluate(() => window.pttCalls.map((c) => (c.ptt ? 'start' : c.action))),
+    ['start', 'commit'],
+  )
+
+  // Fix #4: PTT incomplete-utterance discard preserves retryHint in #prompt placeholder after commit finishes.
+  await page.evaluate(() => {
+    window.pttCalls = []
+    window.mockPttDiscardHint = true
+  })
+  await $('mic').dispatchEvent('pointerdown', { button: 0, buttons: 1, pointerId: 11 })
+  await page.waitForSelector('#mic[data-ptt="holding"]')
+  await $('mic').dispatchEvent('pointerup', { button: 0, buttons: 0, pointerId: 11 })
+  await page.waitForSelector('#mic[data-ptt="idle"]')
+  assert.equal(
+    await $('prompt').getAttribute('placeholder'),
+    lang === 'en'
+      ? 'Incomplete voice command discarded. Hold and say the full request.'
+      : '语音指令不完整，未执行，请按住重新说完整指令',
+  )
+  await page.evaluate(() => {
+    window.mockPttDiscardHint = false
+  })
+
+  // Fix #5: While in PTT mode, a Toggle recording started via voiceToggle can be stopped by clicking/pressing #mic.
+  await page.evaluate(() => {
+    window.pttCalls = []
+  })
+  await emit('voiceToggle')
+  await page.waitForSelector('#mic[aria-pressed="true"]')
+  assert.equal(await $('mic').getAttribute('title'), lang === 'en' ? 'Stop listening' : '断开语音')
+  await $('mic').dispatchEvent('pointerdown', { button: 0, buttons: 1, pointerId: 12 })
+  await page.waitForSelector('#mic[aria-pressed="false"]')
+  assert.deepEqual(await page.evaluate(() => window.pttCalls), [])
+
+  // Also test keyboard Space stopping toggle recording while in PTT mode.
+  await emit('voiceToggle')
+  await page.waitForSelector('#mic[aria-pressed="true"]')
+  await $('mic').focus()
+  await page.keyboard.press('Space')
+  await page.waitForSelector('#mic[aria-pressed="false"]')
+  assert.deepEqual(await page.evaluate(() => window.pttCalls), [])
+
+  // Fix #3 (UI avoidance with 01): when #panelPolicy is visible, #panelPolicyBadge hides to avoid duplication.
+  await page.evaluate(() => {
+    const mockPolicy = document.createElement('select')
+    mockPolicy.id = 'panelPolicy'
+    document.querySelector('.deskbar').append(mockPolicy)
+  })
+  await emit('state', { phase: 'idle' })
+  assert(await $('panelPolicyBadge').isHidden())
+  await page.evaluate(() => document.getElementById('panelPolicy')?.remove())
+  await emit('state', { phase: 'idle' })
+  assert(await $('panelPolicyBadge').isVisible())
+
+  // Window blur while holding PTT immediately cancels without committing.
+  await page.evaluate(() => {
+    window.pttCalls = []
+  })
+  await $('mic').dispatchEvent('pointerdown', { button: 0, buttons: 1, pointerId: 2 })
+  await page.waitForSelector('#mic[data-ptt="holding"]')
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await page.waitForSelector('#mic[data-ptt="idle"]')
+  assert.equal(await $('mic').getAttribute('aria-pressed'), 'false')
+  assert.deepEqual(
+    await page.evaluate(() => window.pttCalls.map((c) => (c.ptt ? 'start' : c.action))),
+    ['start', 'cancel'],
+  )
+
+  // Keyboard hold Space on #mic + Escape cancels cleanly without committing.
+  await page.evaluate(() => {
+    window.pttCalls = []
+  })
+  await $('mic').focus()
+  await page.keyboard.down('Space')
+  await page.waitForSelector('#mic[data-ptt="holding"]')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#mic[data-ptt="idle"]')
+  await page.keyboard.up('Space')
+  assert.deepEqual(
+    await page.evaluate(() => window.pttCalls.map((c) => (c.ptt ? 'start' : c.action))),
+    ['start', 'cancel'],
+  )
+  await page.evaluate(() => localStorage.removeItem('voiceInputMode'))
 
   assert.deepEqual(errors, [])
   await page.close()

@@ -115,24 +115,42 @@ export function startBridge({
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Bridge port must be 0..65535')
   if (typeof token !== 'string' || !token.trim()) throw Error('Bridge token is required')
   const expected = digest(token.trim())
+  const activeRequests = new Set()
+  let desktopSuspended = false
+  let suspendedReason = ''
+  const defaultSuspendedMessage = '应用已隐藏到托盘，桌面访问已暂停，请重新唤出并授权桌面共享'
 
   const server = createServer(async (req, res) => {
     if (!authorized(req, expected)) return send(res, 401, { error: 'Unauthorized' })
     const ac = new AbortController()
+    activeRequests.add(ac)
+    const releaseRequest = () => activeRequests.delete(ac)
+    res.on('finish', releaseRequest)
     res.on('close', () => {
+      releaseRequest()
       if (!res.writableEnded) ac.abort(Error('Client disconnected'))
     })
     try {
       const path = new URL(req.url || '/', 'http://127.0.0.1').pathname
       if (req.method === 'GET' && path === '/v1/status') {
-        return send(res, 200, { ok: true, ...(await status?.()) })
+        const extra = (await status?.()) || {}
+        return send(res, 200, { ok: true, ...extra, ...(desktopSuspended ? { desktop: false, suspended: true } : {}) })
+      }
+      if (desktopSuspended && ['/v1/observe', '/v1/annotate', '/v1/act'].includes(path)) {
+        return send(res, 403, { error: suspendedReason || defaultSuspendedMessage, suspended: true })
       }
       if (req.method === 'GET' && path === '/v1/observe') {
         const image = await observe(ac.signal)
+        if (desktopSuspended || ac.signal.aborted) {
+          return send(res, 403, { error: suspendedReason || defaultSuspendedMessage, suspended: true })
+        }
         return send(res, 200, { ok: true, image })
       }
       if (req.method === 'POST' && path === '/v1/annotate') {
         const body = await readJson(req)
+        if (desktopSuspended || ac.signal.aborted) {
+          return send(res, 403, { error: suspendedReason || defaultSuspendedMessage, suspended: true })
+        }
         if (body.actions !== undefined && !Array.isArray(body.actions)) {
           return send(res, 400, { error: 'Expected actions to be an array' })
         }
@@ -147,6 +165,9 @@ export function startBridge({
       }
       if (req.method === 'POST' && path === '/v1/act') {
         const body = await readJson(req)
+        if (desktopSuspended || ac.signal.aborted) {
+          return send(res, 403, { error: suspendedReason || defaultSuspendedMessage, suspended: true })
+        }
         if (body.actions !== undefined && body.command !== undefined)
           return send(res, 400, { error: 'Provide either actions or command, not both' })
         if (typeof body.command === 'string' && body.command.trim()) {
@@ -185,8 +206,19 @@ export function startBridge({
       }
       if (req.aborted || (req.destroyed && !req.complete)) return
       return send(res, status, { error: e?.message || 'Bridge request failed' })
+    } finally {
+      releaseRequest()
     }
   })
+
+  function abortActive(reason) {
+    const err = Object.assign(Error(reason || defaultSuspendedMessage), { status: 403 })
+    for (const ac of Array.from(activeRequests)) {
+      try {
+        ac.abort(err)
+      } catch {}
+    }
+  }
 
   return new Promise((resolve, reject) => {
     server.once('error', reject)
@@ -195,7 +227,28 @@ export function startBridge({
       resolve({
         server,
         port: typeof addr === 'object' && addr ? addr.port : port,
-        close: () => new Promise((done) => server.close(() => done())),
+        abortDesktop(reason = defaultSuspendedMessage) {
+          abortActive(reason)
+        },
+        suspendDesktop(reason = defaultSuspendedMessage) {
+          desktopSuspended = true
+          suspendedReason = reason
+          abortActive(reason)
+        },
+        resumeDesktop() {
+          desktopSuspended = false
+          suspendedReason = ''
+        },
+        isDesktopSuspended: () => desktopSuspended,
+        close: () => {
+          desktopSuspended = true
+          suspendedReason = 'Bridge closed'
+          abortActive('Bridge closed')
+          return new Promise((done) => {
+            server.close(() => done())
+            server.closeAllConnections?.()
+          })
+        },
       })
     })
   })

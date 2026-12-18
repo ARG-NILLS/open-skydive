@@ -24,6 +24,12 @@ export class SpeechPool {
         worker.on('error', (error) => this.fail(worker, error))
         worker.on('exit', (code) => this.fail(worker, Error('Speech worker exited: ' + code)))
         worker.on('message', (data) => {
+          if (data.drained && this.pendingDrain?.generation === data.generation) {
+            const done = this.pendingDrain.resolve
+            this.pendingDrain = null
+            done()
+            return
+          }
           const run = this.run
           if (worker !== this.worker || !run || data.generation !== run.generation) return
           if (data.ready) run.onReady?.()
@@ -46,7 +52,37 @@ export class SpeechPool {
     }
   }
 
+  drain(timeoutMs = 350) {
+    if (!this.run || !this.worker) return Promise.resolve()
+    const { generation } = this.run
+    return new Promise((resolve) => {
+      let settled = false
+      const finish = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        if (this.pendingDrain?.generation === generation) this.pendingDrain = null
+        this.stop()
+        resolve()
+      }
+      const timer = setTimeout(finish, timeoutMs)
+      timer.unref?.()
+      this.pendingDrain = { generation, resolve: finish }
+      try {
+        this.worker.postMessage({ type: 'drain', generation })
+      } catch {
+        this.close()
+        finish()
+      }
+    })
+  }
+
   stop() {
+    if (this.pendingDrain) {
+      const done = this.pendingDrain.resolve
+      this.pendingDrain = null
+      done()
+    }
     if (!this.run) return
     const { generation } = this.run
     this.run = null

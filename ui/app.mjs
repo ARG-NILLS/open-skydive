@@ -9,6 +9,7 @@ import { ink } from './ink.mjs'
 import { anchors, bounds, canvasControls, perform, setupLab, cancelLab } from './lab.mjs'
 import { createLaunch, preferredAutoOrdinary, preferredBrain, preferredTaskReview, dualDisclosure, axDisclosure, axSlotSupported } from './launch.mjs'
 import { openMic, endMic, listMicrophones } from './media.mjs'
+import { createPttController } from './ptt.mjs'
 
 const $ = (id) => document.getElementById(id)
 const field = $('prompt')
@@ -21,6 +22,25 @@ let caps = {},
   region = null,
   settingsOpen = false
 const MIC_DEVICE_KEY = 'micDeviceId'
+const VOICE_TRIGGER_KEY = 'voiceInputMode'
+function readSavedVoiceTriggerMode() {
+  try {
+    return localStorage.getItem(VOICE_TRIGGER_KEY) === 'ptt' ? 'ptt' : 'toggle'
+  } catch {
+    return 'toggle'
+  }
+}
+function saveVoiceTriggerMode(mode) {
+  try {
+    localStorage.setItem(VOICE_TRIGGER_KEY, mode === 'ptt' ? 'ptt' : 'toggle')
+  } catch {}
+}
+function resolveApprovalTier(settings) {
+  if (['always', 'smart', 'turbo'].includes(settings?.askPolicy)) return settings.askPolicy
+  if (settings?.turbo === true) return 'turbo'
+  if (settings?.autoOrdinary === true) return 'smart'
+  return 'always'
+}
 function readSavedMicDeviceId() {
   try {
     const value = localStorage.getItem(MIC_DEVICE_KEY)
@@ -38,6 +58,10 @@ function saveMicDeviceId(id) {
 let acting,
   micOn = false,
   micDeviceId = native ? readSavedMicDeviceId() : '',
+  voiceTriggerMode = native ? readSavedVoiceTriggerMode() : 'toggle',
+  pttState = 'idle',
+  ttsSpeaking = false,
+  settingsReturnFocus = null,
   micListRun = 0,
   voiceReady = false,
   retryHint = '',
@@ -124,30 +148,81 @@ function refresh() {
   $('stop').hidden = !active
   $('submit').hidden = active && !field.value.trim()
   $('submit').disabled = !field.value.trim()
-  $('mic').setAttribute('aria-pressed', String(micOn))
+  const isPtt = native && voiceTriggerMode === 'ptt'
+  const pttActive = pttState !== 'idle'
+  const toggleActiveInPtt = isPtt && micOn && !pttActive
+  const listeningNow = micOn || pttActive
+  $('mic').dataset.voiceMode = isPtt ? 'ptt' : 'toggle'
+  $('mic').dataset.ptt = pttState
+  $('mic').setAttribute('aria-pressed', String(listeningNow))
   // The recognizer can take seconds to load. Audio queues meanwhile, so say so.
-  $('mic').setAttribute('aria-busy', String(micOn && !voiceReady))
-  $('mic').title = t(micOn ? '断开语音' : '开始说话')
-  $('mic').querySelector('i').hidden = micOn
-  $('mic').querySelector('.wave').hidden = !micOn
+  $('mic').setAttribute('aria-busy', String((micOn && !voiceReady) || pttState === 'arming' || pttState === 'committing'))
+  $('mic').title = isPtt
+    ? toggleActiveInPtt
+      ? t('断开语音')
+      : t('按住说话（松开提交，Esc 取消）')
+    : t(micOn ? '断开语音' : '开始说话')
+  $('mic').setAttribute('aria-label', $('mic').title)
+  $('mic').querySelector('i').hidden = listeningNow
+  $('mic').querySelector('.wave').hidden = !listeningNow
+  const policyBadge = $('panelPolicyBadge')
+  if (policyBadge) {
+    const showPolicy = cfg.desktop && !cfg.guide && (!$('panelPolicy') || $('panelPolicy').hidden)
+    const tier = resolveApprovalTier(cfg)
+    policyBadge.hidden = !showPolicy
+    policyBadge.dataset.policy = tier
+    policyBadge.textContent = showPolicy
+      ? tier === 'turbo'
+        ? 'Turbo'
+        : t(tier === 'smart' ? '智能审批' : '逐次确认')
+      : ''
+  }
+  const audioPill = $('panelAudioState')
+  if (audioPill) {
+    let audioText = ''
+    let audioKind = ''
+    if (ttsSpeaking) {
+      audioText = t('播报中')
+      audioKind = 'speaking'
+    } else if (pttState === 'holding') {
+      audioText = t('按住说话中…')
+      audioKind = 'ptt'
+    } else if (pttState === 'committing') {
+      audioText = t('处理语音…')
+      audioKind = 'ptt'
+    } else if (pttState === 'arming' || (micOn && !voiceReady)) {
+      audioText = t('准备语音…')
+      audioKind = 'preparing'
+    } else if (micOn) {
+      audioText = t('录音中')
+      audioKind = 'listening'
+    }
+    audioPill.hidden = !cfg.desktop || !audioText
+    audioPill.dataset.audio = audioKind
+    audioPill.textContent = audioText
+  }
   if (compactVoice) {
     $('voiceStage').textContent = t('正在规划…')
     $('voiceStage').hidden = !!field.value
   } else if (field.value) $('voiceStage').hidden = true
   field.placeholder = retryHint || t(
-    micOn
-      ? voiceReady
-        ? '正在聆听…'
-        : '正在准备语音…'
-      : active
-        ? '输入新的指令以调整…'
-        : cfg.desktop && cfg.mode === 'local' && cfg.guide
-          ? '试试“圈出 500,500 中心”'
-          : native
-            ? '说出或输入你想做的事…'
-            : en
-              ? 'Type a command…'
-              : '输入你想做的事…',
+    pttState === 'holding'
+      ? '按住说话中…'
+      : pttState === 'committing'
+        ? '处理语音…'
+        : micOn
+          ? voiceReady
+            ? '正在聆听…'
+            : '正在准备语音…'
+          : active
+            ? '输入新的指令以调整…'
+            : cfg.desktop && cfg.mode === 'local' && cfg.guide
+              ? '试试“圈出 500,500 中心”'
+              : native
+                ? '说出或输入你想做的事…'
+                : en
+                  ? 'Type a command…'
+                  : '输入你想做的事…',
   )
 }
 
@@ -377,12 +452,16 @@ function configure(settings) {
   $('panelTurbo').setAttribute('aria-pressed', String(canPanelTurbo && cfg.turbo === true))
   if (native && model && !model.textOnly) localStorage.setItem('brain', cfg.brain || 'single')
   $('model').title = $('model').textContent
+  const displayScope = cfg.region
+    ? (cfg.displayName ? cfg.displayName + ' · ' : '') + t('工作区') + ' ' + cfg.region.width + '×' + cfg.region.height
+    : cfg.displayName || t('主屏幕')
   $('scope').textContent =
-    (cfg.region ? t('工作区') + ' ' + cfg.region.width + '×' + cfg.region.height : t('主屏幕')) +
+    displayScope +
     '  ·  ' +
     $('model').textContent +
     (cfg.axTree ? '  ·  AX' : '') +
     (cfg.guide ? (en ? '  ·  Guide only' : '  ·  仅标注') : '')
+  $('scope').title = $('scope').textContent
   $('prompt').value = ''
   $('ink').replaceChildren()
   closeSettings()
@@ -400,6 +479,14 @@ function notice() {
   $('quickBox').hidden = !desktop
   $('voiceBox').hidden = !native
   $('micDeviceBox').hidden = !native
+  $('voiceTriggerBox').hidden = !native
+  $('voiceTriggerMode').value = voiceTriggerMode
+  $('pttNote').hidden = !native || voiceTriggerMode !== 'ptt'
+  if (!$('pttNote').hidden) {
+    $('pttNote').textContent = t(
+      '按住麦克风按钮，或聚焦麦克风按钮后按住空格键说话，松开后提交；失焦、按 Esc 或断开麦克风会立即取消且不发送残缺语句。全局快捷键仍保持切换模式。',
+    )
+  }
   $('voiceNote').hidden = $('voiceBox').hidden || (caps.voice && voiceState !== 'ready')
   $('ocrBox').hidden = !desktop || mode !== 'local'
   $('regionBox').hidden = !desktop
@@ -586,6 +673,8 @@ function notice() {
 function showSettings(desktop = cfg.desktop) {
   launch?.stopCheck()
   if (settingsOpen) return closeSettings()
+  if (pttController.isActive()) void pttController.cancel('open-settings')
+  settingsReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
   call('pause')
   if (micOn || $('mic').disabled) call('mic', false)
   clearVoiceHints()
@@ -619,7 +708,7 @@ function showSettings(desktop = cfg.desktop) {
   notice()
   refreshMicDevices()
 }
-function closeSettings() {
+function closeSettings(restoreFocus = false) {
   settingsOpen = false
   $('launch').inert = false
   resetProbe()
@@ -628,6 +717,10 @@ function closeSettings() {
   $('connectionError').hidden = true
   $('settings').hidden = true
   if (cfg.desktop && cfg.axTree) reserveAxDock()
+  if (restoreFocus && settingsReturnFocus && !settingsReturnFocus.hidden && document.contains(settingsReturnFocus)) {
+    settingsReturnFocus.focus({ preventScroll: true })
+  }
+  settingsReturnFocus = null
 }
 function submit(value) {
   if (!value.trim()) return
@@ -652,11 +745,11 @@ function acceptsVoiceHints() {
   return micOn && cfg.incremental === true && !settingsOpen && phase !== 'review' && !studio.active
 }
 
-function endListening() {
+function endListening({ keepRetryHint = false } = {}) {
   endMic()
   micOn = false
   voiceReady = false
-  retryHint = ''
+  if (!keepRetryHint) retryHint = ''
   clearVoiceHints()
   $('mic').disabled = false
   refresh()
@@ -681,6 +774,76 @@ function openSpeechSetup() {
   $('voiceBox').scrollIntoView({ block: 'center' })
   if (!$('downloadVoice').hidden) $('downloadVoice').focus()
 }
+
+const pttController = createPttController({
+  async onStart(pttId) {
+    if (settingsOpen || !$('launch').hidden || !native) return false
+    if (!caps.voice) {
+      if (studio.active) studio.close()
+      openSpeechSetup()
+      return false
+    }
+    const inStudio = studio.active
+    voiceReady = false
+    retryHint = ''
+    try {
+      const rate = await call('mic', { ptt: true, pttId, studio: inStudio })
+      if (!rate || settingsOpen || studio.active !== inStudio) {
+        await call('mic', { action: 'cancel', pttId, reason: 'start-aborted' }).catch(() => {})
+        return false
+      }
+      const opened = await openMic(rate, {
+        deviceId: micDeviceId,
+        onFallback() {
+          micDeviceId = ''
+          saveMicDeviceId('')
+          $('micDevice').value = ''
+        },
+        onEnded() {
+          void pttController.cancel('device-ended')
+        },
+      })
+      if (!opened || settingsOpen || studio.active !== inStudio) {
+        endMic()
+        await call('mic', { action: 'cancel', pttId, reason: 'open-aborted' }).catch(() => {})
+        return false
+      }
+      micOn = true
+      refreshMicDevices()
+      if (inStudio) studio.status(t('按住说话中…'))
+      refresh()
+      return true
+    } catch (e) {
+      endMic()
+      await call('mic', { action: 'cancel', pttId, reason: 'start-error' }).catch(() => {})
+      const message = e.name === 'NotAllowedError' ? '请允许使用麦克风并重试' : e.message
+      if (studio.active) studio.status(t(message))
+      else report(message)
+      return false
+    }
+  },
+  async onCommit(pttId) {
+    endMic()
+    try {
+      await call('mic', { action: 'commit', pttId })
+    } catch (e) {
+      report(e)
+    } finally {
+      endListening({ keepRetryHint: true })
+    }
+  },
+  async onCancel(reason, pttId) {
+    endMic()
+    endListening()
+    if (native) {
+      await call('mic', { action: 'cancel', pttId, reason }).catch(() => {})
+    }
+  },
+  onStateChange({ state }) {
+    pttState = state
+    refresh()
+  },
+})
 
 async function listen() {
   if (settingsOpen || !$('launch').hidden || $('mic').disabled) return
@@ -765,7 +928,21 @@ function event(op, data) {
       break
     case 'endMic':
       launch?.stopCheck()
+      endListening({ keepRetryHint: pttState === 'committing' })
+      break
+    case 'powerSuspend':
+      launch?.stopCheck()
+      if (pttController.isActive()) void pttController.cancel('power-suspend')
       endListening()
+      break
+    case 'ttsState':
+      ttsSpeaking = Boolean(data?.speaking)
+      refresh()
+      break
+    case 'trayStatus':
+      caps.tray = data
+      refreshTray()
+      launch?.refresh(caps, voiceState)
       break
     case 'voiceProgress':
       if (voiceState === 'loading') $('launchVoiceState').textContent = $('voiceNote').textContent = t('已下载') + ' ' + data
@@ -783,7 +960,7 @@ function event(op, data) {
       break
     case 'transcript':
       if (data.final) clearVoiceHints()
-      if (micOn) {
+      if (micOn || data.ptt) {
         retryHint = data.final && data.hint && data.text ? t(data.text) : ''
         if (data.final) refresh()
         else field.placeholder = data.text
@@ -876,6 +1053,22 @@ if (native) {
   $('target').disabled = true
 }
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && pttController.isActive()) {
+    e.preventDefault()
+    void pttController.cancel('escape')
+    return
+  }
+  if (
+    e.key === 'Escape' &&
+    !settingsOpen &&
+    !$('launch').hidden &&
+    !document.body.classList.contains('standby') &&
+    !$('launchBack').hidden
+  ) {
+    e.preventDefault()
+    $('launchBack').click()
+    return
+  }
   // Let the Moon Beat dialog handle its own Escape, Return and mic controls.
   if (
     (!$('launch').hidden && !settingsOpen) ||
@@ -898,7 +1091,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (settingsOpen) {
       e.preventDefault()
-      closeSettings()
+      closeSettings(true)
       return
     }
     // The desktop driver owns the emergency stop, even while the panel has focus.
@@ -1029,6 +1222,40 @@ function refreshModels() {
       : '保存或解锁时，系统可能会请求访问钥匙串。'
   refreshVoice()
   refreshUpdate()
+  refreshTray()
+}
+
+function refreshTray() {
+  const box = $('residentBox')
+  if (!box) return
+  const tray = caps.tray
+  if (!native || !tray) {
+    box.hidden = true
+    return
+  }
+  box.hidden = false
+  $('trayEnabled').checked = tray.trayEnabled === true
+  $('openAtLoginRow').hidden = !tray.openAtLoginSupported
+  $('openAtLogin').checked = tray.openAtLoginSupported && tray.openAtLogin === true
+  $('listenOnReveal').checked = tray.listenOnReveal === true
+  $('traySummary').textContent = t(tray.trayEnabled ? '托盘常驻' : '关窗即退出')
+  $('trayNote').textContent = t(
+    '默认关闭。开启常驻后，隐藏到托盘前会立即停止麦克风、屏幕采集、活动任务与 MCP 桌面访问；再次唤出需重新授权桌面共享，不会恢复未完成操作。关闭此项即恢复关窗退出。',
+  )
+  const hotkeyStatus = $('hotkeyStatus')
+  const conflicts = caps.shortcutConflicts
+  const conflictParts = []
+  if (conflicts?.toggle) conflictParts.push(t('切换快捷键冲突'))
+  if (conflicts?.voice) conflictParts.push(t('语音快捷键冲突'))
+  if (conflictParts.length) {
+    hotkeyStatus.hidden = false
+    hotkeyStatus.dataset.error = 'yes'
+    hotkeyStatus.textContent = conflictParts.join(' · ') + ' — ' + t('全局快捷键存在冲突，请使用面板或托盘操作。')
+  } else {
+    hotkeyStatus.hidden = true
+    hotkeyStatus.dataset.error = 'no'
+    hotkeyStatus.textContent = ''
+  }
 }
 
 function refreshUpdate(next = updateState) {
@@ -1101,7 +1328,7 @@ if (native) {
         if (provider) {
           $('provider').value = provider
           $('provider').onchange()
-          $({ deepseek: 'apiKey', openai: 'openaiModel', proxy: 'baseUrl' }[provider]).focus()
+          $({ deepseek: 'apiKey', openai: 'openaiModel', proxy: 'baseUrl', ollama: 'modelId' }[provider] || 'provider').focus()
         } else {
           $('provider').focus()
         }
@@ -1352,6 +1579,40 @@ if (native) {
     micDeviceId = $('micDevice').value
     saveMicDeviceId(micDeviceId)
   }
+  $('voiceTriggerMode').onchange = () => {
+    if (pttController.isActive()) void pttController.cancel('mode-change')
+    voiceTriggerMode = $('voiceTriggerMode').value === 'ptt' ? 'ptt' : 'toggle'
+    saveVoiceTriggerMode(voiceTriggerMode)
+    notice()
+    refresh()
+    launch?.refresh(caps, voiceState)
+  }
+  const updateTrayPref = (patch) => {
+    call('setTrayPreferences', patch)
+      .then((next) => {
+        if (next) {
+          caps.tray = next
+          refreshTray()
+          launch?.refresh(caps, voiceState)
+        }
+      })
+      .catch(report)
+  }
+  $('trayEnabled').onchange = () => updateTrayPref({ trayEnabled: $('trayEnabled').checked })
+  $('openAtLogin').onchange = () => updateTrayPref({ openAtLogin: $('openAtLogin').checked })
+  $('listenOnReveal').onchange = () => updateTrayPref({ listenOnReveal: $('listenOnReveal').checked })
+  window.addEventListener('blur', () => {
+    if (pttController.isActive()) void pttController.cancel('blur')
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && pttController.isActive()) void pttController.cancel('hidden')
+  })
+  window.addEventListener('pagehide', () => {
+    if (pttController.isActive()) void pttController.cancel('pagehide')
+  })
+  window.addEventListener('keyup', (e) => {
+    if (pttController.triggerKind() === 'key') void pttController.release('key', e.code)
+  })
   $('advanced').ontoggle = () => {
     if ($('advanced').open) refreshMicDevices()
   }
@@ -1546,7 +1807,7 @@ $('fullScreen').onclick = () => {
   region = null
   changeScope()
 }
-$('closeSettings').onclick = closeSettings
+$('closeSettings').onclick = () => closeSettings(true)
 $('forget').onclick = () => {
   closeSettings()
   call('reset')
@@ -1573,7 +1834,52 @@ $('panelTurbo').onclick = () => {
 $('stop').onclick = () => call('stop')
 $('erase').onclick = () => call('erase')
 $('resume').onclick = () => call('resume')
-$('mic').onclick = listen
+$('mic').onclick = () => {
+  if (native && voiceTriggerMode === 'ptt') {
+    if (micOn && !pttController.isActive()) call('mic', false)
+    return
+  }
+  listen()
+}
+$('mic').addEventListener('pointerdown', (e) => {
+  if (!native || voiceTriggerMode !== 'ptt' || e.button !== 0 || $('mic').disabled) return
+  if (micOn && !pttController.isActive()) {
+    e.preventDefault()
+    call('mic', false)
+    return
+  }
+  e.preventDefault()
+  try {
+    $('mic').setPointerCapture?.(e.pointerId)
+  } catch {}
+  void pttController.start('pointer', e.pointerId)
+})
+$('mic').addEventListener('pointerup', (e) => {
+  if (pttController.triggerKind() === 'pointer') {
+    e.preventDefault()
+    void pttController.release('pointer', e.pointerId)
+  }
+})
+$('mic').addEventListener('pointercancel', () => {
+  if (pttController.triggerKind() === 'pointer') void pttController.cancel('pointer-cancel')
+})
+$('mic').addEventListener('lostpointercapture', () => {
+  if (pttController.triggerKind() === 'pointer') void pttController.cancel('pointer-capture-lost')
+})
+$('mic').addEventListener('pointermove', (e) => {
+  if (pttController.triggerKind() === 'pointer') pttController.handlePointerMove(e.buttons)
+})
+$('mic').addEventListener('keydown', (e) => {
+  if (!native || voiceTriggerMode !== 'ptt' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('mic').disabled) return
+  if (e.code === 'Space' || e.code === 'Enter') {
+    e.preventDefault()
+    if (micOn && !pttController.isActive()) {
+      call('mic', false)
+      return
+    }
+    void pttController.start('key', e.code)
+  }
+})
 $('leave').onclick = () => call('exit')
 for (const id of ['quit', 'minimize', 'maximize']) $(id).onclick = () => call(id)
 for (const b of $('ideas').children) b.onclick = () => submit(b.dataset.prompt)
