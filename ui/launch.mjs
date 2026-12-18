@@ -141,7 +141,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     $('launchPractice').hidden = name === 'voice'
     $('launchKey').value = $('quickCommand').value = ''
     $('launchError').hidden = true
-    $('launchOptions').open = !compact && (brain === 'dual' || preferredAutoOrdinary())
+    $('launchOptions').open = !compact && brain === 'dual'
     resetTest()
     if (!compact && name && !$('launchLandscape').dataset.drawn) {
       paint($('launchLandscape'), 'sea')
@@ -223,6 +223,9 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     $('launchAutoOrdinaryRow').hidden = !canAutoOrdinary
     if (!canAutoOrdinary) $('launchAutoOrdinary').checked = false
     const autoOrdinaryEnabled = canAutoOrdinary && $('launchAutoOrdinary').checked
+    $('launchTurboRow').hidden = !canAutoOrdinary
+    if (!canAutoOrdinary) $('launchTurbo').checked = false
+    const turboEnabled = canAutoOrdinary && $('launchTurbo').checked
     $('launchDisclosure').hidden = !ready && !needsKey
     const modelLabel = ready ? model?.model || recipient : recipient
     if (guideEnabled) {
@@ -252,16 +255,23 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
       $('launchDisclosure').textContent = en
         ? `Audio stays local. ${recipient} receives partial transcripts, commands, recent actions and main screen images. API fees may apply. Steps can run as you speak. Press Esc twice to exit.`
         : `语音在本机识别。${recipient} 接收转写片段、指令、近期操作和主屏截图，可能计费。边说边执行。双按 Esc 退出。`
-      const reviewNote = autoOrdinaryEnabled
-        ? '文字指令的点击、输入和常规快捷键将自动执行；发送、Enter、拖拽、无障碍控件和高风险操作仍需确认。'
-        : preferredTaskReview()
-          ? '文字指令可合并确认连续输入。每次点击都需确认。'
-          : '核对后确认点击。'
+      const reviewNote = turboEnabled
+        ? 'Turbo 全自动已开启（仅本次生效）：文字指令的点击、输入、拖拽、Enter 与发送消息将直接执行；仅高风险与受保护控件仍需确认。'
+        : autoOrdinaryEnabled
+          ? '文字指令的点击、输入和常规快捷键将自动执行；发送、Enter、拖拽、无障碍控件和高风险操作仍需确认。'
+          : preferredTaskReview()
+            ? '文字指令可合并确认连续输入。每次点击都需确认。'
+            : '核对后确认点击。'
       $('launchDisclosure').textContent += ' ' + t(reviewNote)
     }
-    if (!guideEnabled && axEnabled && autoOrdinaryEnabled) {
+    if (!guideEnabled && axEnabled && (turboEnabled || autoOrdinaryEnabled)) {
       $('launchDisclosure').textContent +=
-        ' ' + t('文字指令的点击、输入和常规快捷键将自动执行；发送、Enter、拖拽、无障碍控件和高风险操作仍需确认。')
+        ' ' +
+        t(
+          turboEnabled
+            ? 'Turbo 全自动已开启（仅本次生效）：文字指令的点击、输入、拖拽、Enter 与发送消息将直接执行；仅高风险与受保护控件仍需确认。'
+            : '文字指令的点击、输入和常规快捷键将自动执行；发送、Enter、拖拽、无障碍控件和高风险操作仍需确认。',
+        )
     }
     if (endpoint?.startsWith('http:')) $('launchDisclosure').textContent += ' ' + t('当前连接使用明文 HTTP。')
     $('launchStartLabel').textContent = t(
@@ -285,6 +295,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
       'launchPrelocate',
       'launchAx',
       'launchAutoOrdinary',
+      'launchTurbo',
       'launchSettings',
       'launchPractice',
       'launchBack',
@@ -319,6 +330,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
       $('launchGuide').checked =
       $('launchPrelocate').checked =
       $('launchAx').checked =
+      $('launchTurbo').checked =
         false
     $('launchAutoOrdinary').checked = preferredAutoOrdinary()
     $('launchError').hidden = true
@@ -333,8 +345,9 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     const guide = !$('launchGuideRow').hidden && $('launchGuide').checked
     const prelocate = !guide && !$('launchPrelocateRow').hidden && $('launchPrelocate').checked
     const axTree = !$('launchAxRow').hidden && $('launchAx').checked
-    const saveAutoOrdinary = !guide && !$('launchAutoOrdinaryRow').hidden
-    const autoOrdinary = saveAutoOrdinary && $('launchAutoOrdinary').checked
+    const saveAutoOrdinary = !guide && !$('launchAutoOrdinaryRow').hidden && !$('launchTurbo').checked
+    const turbo = !$('launchTurboRow').hidden && $('launchTurbo').checked
+    const autoOrdinary = !turbo && !$('launchAutoOrdinaryRow').hidden && $('launchAutoOrdinary').checked
     const command = compact && !unlock && $('quickCommand').value.trim()
     $('launchError').hidden = true
     update()
@@ -350,6 +363,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
         $('launchGuide').checked = false
         $('launchAx').checked = false
         $('launchAutoOrdinary').checked = false
+        $('launchTurbo').checked = false
         connected(next)
         // Unlocking can reveal a different endpoint. Get fresh consent.
         if (unlock || next.defaultVisionSlot !== (provider === 'deepseek' ? 'deepseek' : 'primary')) return
@@ -372,6 +386,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
         fastClicks: false,
         taskReview: !guide && preferredTaskReview(),
         autoOrdinary,
+        turbo,
         countdown: false,
       })
       if (saveAutoOrdinary) localStorage.setItem('autoOrdinary', autoOrdinary ? 'on' : 'off')
@@ -388,7 +403,14 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
   $('launchGuide').onchange = () => update()
   $('launchOptions').ontoggle = () => update()
   $('launchAx').onchange = () => update()
-  $('launchAutoOrdinary').onchange = () => update()
+  $('launchAutoOrdinary').onchange = () => {
+    if ($('launchAutoOrdinary').checked) $('launchTurbo').checked = false
+    update()
+  }
+  $('launchTurbo').onchange = () => {
+    if ($('launchTurbo').checked) $('launchAutoOrdinary').checked = false
+    update()
+  }
   $('launchKey').oninput = () => {
     $('launchError').hidden = true
     resetTest()
@@ -434,7 +456,11 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     stopCheck()
     if (compact) step('desktop')
     $('launchKey').value = ''
-    $('launchGuide').checked = $('launchPrelocate').checked = $('launchAx').checked = false
+    $('launchGuide').checked =
+      $('launchPrelocate').checked =
+      $('launchAx').checked =
+      $('launchTurbo').checked =
+        false
     resetTest()
     update()
     settings(slot, brain, provider)
@@ -457,7 +483,12 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     show,
     stopCheck,
     refresh(next, voiceState) {
-      if (caps !== next) $('launchGuide').checked = $('launchPrelocate').checked = $('launchAx').checked = false
+      if (caps !== next)
+        $('launchGuide').checked =
+          $('launchPrelocate').checked =
+          $('launchAx').checked =
+          $('launchTurbo').checked =
+            false
       caps = next
       update(voiceState)
     },

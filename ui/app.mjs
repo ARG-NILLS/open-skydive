@@ -372,6 +372,9 @@ function configure(settings) {
   $('model').textContent = model?.model || t('本地模式')
   $('panelBrain').hidden = !model || model.textOnly
   $('panelBrain').textContent = t(cfg.brain === 'dual' ? '双脑' : '单脑')
+  const canPanelTurbo = cfg.desktop && !!model && !model.textOnly && cfg.brain !== 'dual' && !cfg.guide
+  $('panelTurbo').hidden = !canPanelTurbo
+  $('panelTurbo').setAttribute('aria-pressed', String(canPanelTurbo && cfg.turbo === true))
   if (native && model && !model.textOnly) localStorage.setItem('brain', cfg.brain || 'single')
   $('model').title = $('model').textContent
   $('scope').textContent =
@@ -428,6 +431,9 @@ function notice() {
     : ''
   $('autoOrdinaryBox').hidden = !desktop || !model || dual || $('guide').checked
   const autoOrdinary = !$('autoOrdinaryBox').hidden && $('autoOrdinary').checked
+  $('turboBox').hidden = $('autoOrdinaryBox').hidden
+  if ($('turboBox').hidden) $('turbo').checked = false
+  const turbo = !$('turboBox').hidden && $('turbo').checked
   $('taskReviewBox').hidden = !desktop || !model || $('guide').checked
   const groupReview = !$('taskReviewBox').hidden && $('taskReview').checked
   const fastDual = dual && mode !== 'valen' && !!caps.fastDecider
@@ -437,7 +443,11 @@ function notice() {
   const parts = []
   if (dual && !$('guide').checked) parts.push(dualDisclosure(mode !== 'valen' && caps.fastDecider))
   if (desktop && $('continuous').checked && !$('guide').checked) parts.push(t('边说边执行，点击需确认。'))
-  if (autoOrdinary) {
+  if (turbo) {
+    parts.push(
+      t('Turbo 全自动已开启（仅本次生效）：文字指令的点击、输入、拖拽、Enter 与发送消息将直接执行；仅高风险与受保护控件仍需确认。'),
+    )
+  } else if (autoOrdinary) {
     parts.push(t('文字指令的点击、输入和常规快捷键将自动执行；发送、Enter、拖拽、无障碍控件和高风险操作仍需确认。'))
   } else if (groupReview && !($('fastClicks').checked && fastDual))
     parts.push(
@@ -599,7 +609,9 @@ function showSettings(desktop = cfg.desktop) {
   $('settings').scrollTop = 0
   $('fastClicks').checked = cfg.fastClicks
   $('taskReview').checked = preferredTaskReview()
-  $('autoOrdinary').checked = preferredAutoOrdinary()
+  const turbo = cfg.turbo === true && desktop === cfg.desktop
+  $('turbo').checked = turbo
+  $('autoOrdinary').checked = !turbo && (desktop === cfg.desktop ? cfg.autoOrdinary === true : preferredAutoOrdinary())
   $('verifyGoal').checked = cfg.verifyGoal === true
   $('incremental').checked = cfg.incremental === true && (vision || desktop === cfg.desktop)
   $('continuous').checked = cfg.continuous === true && vision
@@ -1397,7 +1409,8 @@ $('apply').onclick = async () => {
       guide: $('guide').checked,
       fastClicks: !$('fastBox').hidden && $('fastClicks').checked,
       taskReview: !$('taskReviewBox').hidden && $('taskReview').checked,
-      autoOrdinary: !$('autoOrdinaryBox').hidden && $('autoOrdinary').checked,
+      autoOrdinary: !$('autoOrdinaryBox').hidden && !$('turbo').checked && $('autoOrdinary').checked,
+      turbo: !$('turboBox').hidden && $('turbo').checked,
       axTree,
       continuous,
       prelocate: !axTree && continuous && canPrelocate() && $('prelocate').checked,
@@ -1407,7 +1420,7 @@ $('apply').onclick = async () => {
     })
     if (!$('taskReviewBox').hidden)
       localStorage.setItem('groupKeyboardApproval', $('taskReview').checked ? 'on' : 'off')
-    if (!$('autoOrdinaryBox').hidden)
+    if (!$('autoOrdinaryBox').hidden && !$('turbo').checked)
       localStorage.setItem('autoOrdinary', $('autoOrdinary').checked ? 'on' : 'off')
     if (!$('launch').hidden && !cfg.desktop) launch.show(false)
   } catch (e) {
@@ -1467,7 +1480,15 @@ $('brain').onchange = () => {
   $('axTree').checked = false
   notice()
 }
-for (const id of ['fastClicks', 'taskReview', 'autoOrdinary', 'verifyGoal', 'quick']) $(id).onchange = notice
+for (const id of ['fastClicks', 'taskReview', 'verifyGoal', 'quick']) $(id).onchange = notice
+$('autoOrdinary').onchange = () => {
+  if ($('autoOrdinary').checked) $('turbo').checked = false
+  notice()
+}
+$('turbo').onchange = () => {
+  if ($('turbo').checked) $('autoOrdinary').checked = false
+  notice()
+}
 $('instructions').oninput = notice
 $('guide').onchange = () => {
   $('continuous').checked = false
@@ -1539,6 +1560,15 @@ $('pause').onclick = () => call('pause')
 $('panelBrain').onclick = () => {
   if (!settingsOpen) showSettings()
   $('brain').focus()
+}
+$('panelTurbo').onclick = () => {
+  if (!cfg.desktop || cfg.brain === 'dual' || cfg.guide) return
+  const nextTurbo = !cfg.turbo
+  call('configure', {
+    ...cfg,
+    turbo: nextTurbo,
+    autoOrdinary: nextTurbo ? false : preferredAutoOrdinary(),
+  }).catch(report)
 }
 $('stop').onclick = () => call('stop')
 $('erase').onclick = () => call('erase')

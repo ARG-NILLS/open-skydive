@@ -524,6 +524,13 @@ export function canAutoRunOrdinary(a) {
   return a.name === 'key' && safeAutoKeys.has(a.key)
 }
 
+export function canAutoRunTurbo(a) {
+  if (!a || a.review || a[ocrTarget] || isAxClick(a)) return false
+  if (canAutoRunOrdinary(a)) return true
+  if (a.name === 'drag' || a.name === 'key') return true
+  return a.name === 'click' && !!a.messageReview
+}
+
 export function delay(ms, signal) {
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {

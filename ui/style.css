@@ -1622,6 +1622,29 @@ body:not(.desktop) #status {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+#panelTurbo {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  background: transparent;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+#panelTurbo:hover {
+  border-color: #d97706;
+  color: #b45309;
+}
+#panelTurbo[aria-pressed='true'] {
+  background: #f59e0b;
+  border-color: #d97706;
+  color: #fff;
+}
+.launchTurbo,
+.turboSetting {
+  color: #b45309;
+}
 #launchDisclosure,
 #launchError {
   font-size: 12px;

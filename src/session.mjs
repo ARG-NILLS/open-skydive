@@ -2,6 +2,7 @@ import {
   action,
   axTarget,
   canAutoRunOrdinary,
+  canAutoRunTurbo,
   canShareTaskApproval,
   createAxContext,
   delay,
@@ -52,6 +53,7 @@ export const defaults = Object.freeze({
   fastClicks: false,
   taskReview: false,
   autoOrdinary: false,
+  turbo: false,
   countdown: true,
   verifyGoal: false,
   reviseGoal: false,
@@ -1055,7 +1057,7 @@ export class Session {
       const isOrdinaryClick = (act) => !forceManual && !isAxClick(act) && !hitsProtected(act) &&
         cfg.desktop && cfg.fastClicks && act.name === 'click' &&
         !act.review && !act.messageReview && !act[ocrTarget] && !task.voice && !task.flow
-      if (task.turn?.streaming && groupKeyboard && !sameApprovedFocus && !cfg.autoOrdinary && cfg.brain === 'single' && !crossCheck && isOrdinaryClick(a)) {
+      if (task.turn?.streaming && groupKeyboard && !sameApprovedFocus && !cfg.autoOrdinary && !cfg.turbo && cfg.brain === 'single' && !crossCheck && isOrdinaryClick(a)) {
         const suffix = await task.turn.finish()
         signal.throwIfAborted()
         if (suffix) {
@@ -1065,8 +1067,8 @@ export class Session {
         }
       }
       const autoRun = !forceManual && !task.local && !task.voice && !task.flow &&
-        cfg.desktop && cfg.autoOrdinary && cfg.brain === 'single' && !crossCheck &&
-        canAutoRunOrdinary(a)
+        cfg.desktop && cfg.brain === 'single' && !crossCheck &&
+        ((cfg.turbo && canAutoRunTurbo(a)) || (cfg.autoOrdinary && canAutoRunOrdinary(a)))
       const ordinaryClick = isOrdinaryClick(a)
       // In Single mode with fastClicks + taskReview, ordinary clicks run without
       // a prompt once typing isn't waiting on initial approval, keeping in-app
@@ -1100,7 +1102,7 @@ export class Session {
         const start = performance.now()
         const approval = this.ask(a, signal, {
           grouped: startApproval,
-          required: groupReview || cfg.autoOrdinary || forceManual || !!a.messageReview,
+          required: groupReview || cfg.autoOrdinary || cfg.turbo || forceManual || !!a.messageReview,
           messageReview: a.messageReview,
         }).then(() => {
           signal.throwIfAborted()
