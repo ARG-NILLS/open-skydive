@@ -89,6 +89,27 @@ test('only a send click or Enter can carry a message review', () => {
   }
   assert.throws(() => action({ name: 'type', text: 'test', messageReview }), /无效的消息发送动作/)
   assert.throws(() => action({ name: 'key', key: 'enter', messageReview: { text: 'Draft' } }), /文字为空/)
+  // Multi-line message drafts (typed via shift+enter) are preserved with LF normalization,
+  // while recipient and other control characters remain strictly rejected.
+  const multi = action({
+    name: 'click',
+    x: 960,
+    y: 950,
+    messageReview: { recipient: 'Design team', text: 'Line 1\r\nLine 2\nLine 3' },
+  })
+  assert.deepEqual(multi.messageReview, { recipient: 'Design team', text: 'Line 1\nLine 2\nLine 3' })
+  assert.throws(
+    () => action({ name: 'click', x: 960, y: 950, messageReview: { recipient: 'Team', text: '   \n  ' } }),
+    /文字为空/,
+  )
+  assert.throws(
+    () => action({ name: 'click', x: 960, y: 950, messageReview: { recipient: 'Team', text: 'a\x00b' } }),
+    /控制字符/,
+  )
+  assert.throws(
+    () => action({ name: 'click', x: 960, y: 950, messageReview: { recipient: 'Team\n2', text: 'Hi' } }),
+    /控制字符/,
+  )
 })
 
 test('scroll, mark, needsReview, describe and toPoint handle boundary values', () => {

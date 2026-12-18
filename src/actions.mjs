@@ -84,6 +84,14 @@ function string(s, max) {
   }
   return s
 }
+function multilineString(s, max) {
+  if (typeof s !== 'string') throw Error('文字为空、过长或含有控制字符')
+  const normalized = s.replace(/\r\n?/g, '\n')
+  if (!normalized.trim().length || normalized.length > max || /[\u0000-\u0009\u000b-\u001f\u007f]/.test(normalized)) {
+    throw Error('文字为空、过长或含有控制字符')
+  }
+  return normalized
+}
 
 function validRawRect(r) {
   return (
@@ -410,7 +418,7 @@ export function action(input) {
   if (input.messageReview !== undefined) {
     if (a.name !== 'click' && !(a.name === 'key' && a.key === 'enter')) throw Error('无效的消息发送动作')
     const { recipient, text } = input.messageReview ?? {}
-    a.messageReview = { recipient: string(recipient, 160), text: string(text, 2500) }
+    a.messageReview = { recipient: string(recipient, 160), text: multilineString(text, 2500) }
   }
   if (input[ocrTarget]) a[ocrTarget] = input[ocrTarget]
   if (input[observedLabel]) a[observedLabel] = input[observedLabel]

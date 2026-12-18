@@ -152,6 +152,28 @@ function canRepeatReviewedClick(task, a, config) {
   return sameRecent.length < 3
 }
 
+function canRepeatSendClick(task, a, config) {
+  if (
+    !config.desktop ||
+    config.guide ||
+    task.voice ||
+    task.flow ||
+    a.name !== 'click' ||
+    !a.messageReview ||
+    a[ocrTarget] ||
+    isAxClick(a)
+  )
+    return false
+  // In multi-message reply tasks, clicking the same Send button again is valid once
+  // a new draft has been typed after the previous click there and the screen updated.
+  if (task.before == null || task.frame == null || task.frame === task.before) return false
+  const lastSame = task.history.findLastIndex(
+    (b) => clicks.has(b.name) && Math.abs(a.x - b.x) <= 8 && Math.abs(a.y - b.y) <= 8,
+  )
+  if (lastSame < 0) return false
+  return task.history.slice(lastSame + 1).some((b) => b.name === 'type')
+}
+
 function goalCorrection(text) {
   const marked =
     /^(?:改口\s*[:：,，。]?\s*|revise\s*[:：]\s*|revise the current task\b\s*[:：,]?\s*)([\s\S]*)$/i.exec(text)
@@ -232,15 +254,17 @@ function checkModelStep(task, a, config) {
       last.length === 2 &&
       last.every((old) => describe(old) === describe(a)) &&
       !canRepeatNavigation(task, a, config))
-  const repeatedClickOrType = repeatedInput(task.history, a) && !canRepeatReviewedClick(task, a, config)
+  const repeatedClickOrType =
+    repeatedInput(task.history, a) && !canRepeatReviewedClick(task, a, config) && !canRepeatSendClick(task, a, config)
   if (repeatedNonClick || repeatedClickOrType) {
     const fallbackError = Error('检测到连续重复的动作，请接管或换个说法')
     if (canRecoverValidation(task, config) && !a[ocrTarget] && !isAxClick(a)) {
-      const screenChanged = task.before != null && task.frame != null && task.frame !== task.before
+      const allowReviewedRepeat =
+        clicks.has(a.name) && !a.review && canRepeatReviewedClick(task, { ...a, review: 'repeat' }, config)
       const reason = clicks.has(a.name)
-        ? screenChanged
+        ? allowReviewedRepeat
           ? 'This click repeats a recent click at the same spot. If you already clicked a text field and it is focused, emit primary+a (if replacing) and type directly without clicking again. If you intentionally need to click the same pagination/stepper button again on this updated screen, include a short "review" reason explaining why; otherwise choose a different control or use keyboard keys.'
-          : 'This click repeats a recent click at the same spot. If you already clicked a text field and it is focused, emit primary+a (if replacing) and type directly without clicking again; otherwise choose a different control, adjusted coordinates, or keyboard navigation.'
+          : 'This click repeats a recent click at the same spot. If you already clicked a text field and it is focused, emit primary+a (if replacing) and type directly without clicking again; otherwise choose a different control, adjusted coordinates, or keyboard navigation (such as arrow keys or Enter).'
         : a.name === 'type'
           ? 'This text was already typed in the previous step. Check the current screen and move to the next unsatisfied step, or return done if finished.'
           : scrollLoop
@@ -316,7 +340,9 @@ function batchSignature(task, config) {
   const signature = JSON.stringify(task.pending.map((a) => [describe(a), a[ocrTarget]]))
   const allowSingle =
     task.pending.length === 1 &&
-    (canRepeatReviewedClick(task, task.pending[0], config) || canRepeatNavigation(task, task.pending[0], config))
+    (canRepeatReviewedClick(task, task.pending[0], config) ||
+      canRepeatSendClick(task, task.pending[0], config) ||
+      canRepeatNavigation(task, task.pending[0], config))
   if (
     !allowSingle &&
     task.previousBatch === signature &&

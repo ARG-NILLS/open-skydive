@@ -2827,3 +2827,91 @@ test('step checkpoints pause cleanly without replaying stale pending actions and
   assert.equal(actions[2].text, 'fresh-after-resume')
   assert.equal(calls, 3)
 })
+
+test('repeated messageReview Send clicks succeed after new typing while consecutive Send without typing stays blocked', async () => {
+  const send = (text) => ({ name: 'click', x: 967, y: 967, messageReview: { recipient: 'Team', text } })
+  const script = [
+    { name: 'click', x: 380, y: 200 },
+    { name: 'type', text: 'Reply 1' },
+    send('Reply 1'),
+    { name: 'click', x: 380, y: 310 },
+    { name: 'type', text: 'Reply 2' },
+    send('Reply 2'),
+    { name: 'click', x: 380, y: 420 },
+    { name: 'type', text: 'Reply 3' },
+    send('Reply 3'),
+    done,
+  ]
+  const actions = []
+  const session = new Session(
+    {
+      perform: (a) => actions.push(a),
+      async plan(task) {
+        await task.observeAfterInput(async () => 'msg-' + task.history.length, String)
+        assert.equal(task.validationFeedback, undefined)
+        return [script[task.history.length]]
+      },
+    },
+    (s) => {
+      if (s.phase === 'review') queueMicrotask(() => session.review(s.id, true))
+    },
+  )
+  session.config = { ...session.config, desktop: true, mode: 'vision', askPolicy: 'turbo', countdown: false, quick: false }
+  await session.submit('Reply to three messages')
+  assert.equal(session.state.phase, 'done')
+  assert.equal(actions.filter((a) => a.messageReview).length, 3)
+
+  // Consecutive Send click at the same spot without typing a new draft is still rejected.
+  const stuckFeedbacks = []
+  const stuckActions = []
+  const stuckSession = new Session(
+    {
+      perform: (a) => stuckActions.push(a),
+      async plan(task) {
+        await task.observeAfterInput(async () => 'dup-' + task.history.length, String)
+        if (task.validationFeedback) stuckFeedbacks.push(task.validationFeedback)
+        return [send('Same draft')]
+      },
+    },
+    (s) => {
+      if (s.phase === 'review') queueMicrotask(() => stuckSession.review(s.id, true))
+    },
+  )
+  stuckSession.config = { ...stuckSession.config, desktop: true, mode: 'vision', askPolicy: 'turbo', countdown: false, quick: false }
+  await stuckSession.submit('Send once')
+  assert.equal(stuckSession.state.phase, 'error')
+  assert.match(stuckSession.state.text, /重复/)
+  assert.equal(stuckFeedbacks.length, 1)
+  assert.equal(stuckActions.length, 1)
+})
+
+test('validationFeedback omits pagination review advice when an A-B-A or rightClick cannot pass canRepeatReviewedClick', async () => {
+  const feedbacks = []
+  const seq = [
+    { name: 'click', x: 627, y: 466 },
+    { name: 'click', x: 505, y: 466 },
+    { name: 'click', x: 627, y: 466 },
+  ]
+  const session = new Session(
+    {
+      perform: () => {},
+      async plan(task) {
+        await task.observeAfterInput(async () => 'aba-' + task.history.length, String)
+        if (task.validationFeedback) {
+          feedbacks.push(task.validationFeedback)
+          return [{ name: 'key', key: 'down' }]
+        }
+        return task.history.length < seq.length ? [seq[task.history.length]] : [done]
+      },
+    },
+    (s) => {
+      if (s.phase === 'review') queueMicrotask(() => session.review(s.id, true))
+    },
+  )
+  session.config = { ...session.config, desktop: true, mode: 'vision', askPolicy: 'turbo', countdown: false, quick: false }
+  await session.submit('Select High priority')
+  assert.equal(session.state.phase, 'done')
+  assert.equal(feedbacks.length, 1)
+  assert.doesNotMatch(feedbacks[0].reason, /include a short "review" reason/)
+  assert.match(feedbacks[0].reason, /arrow keys or Enter/)
+})
