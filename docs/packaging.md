@@ -17,6 +17,16 @@ Download the installer and its matching checksum from [the 0.6.0 release](https:
 - In Windows PowerShell, compare the hash from `Get-FileHash .\Open-Skydive-0.6.0-windows-x64.exe -Algorithm SHA256` with the first field from `Get-Content .\Open-Skydive-0.6.0-windows-x64.exe.sha256`.
 - On Linux, run `sha256sum -c open-skydive_0.6.0_amd64.deb.sha256` or use the portable command below.
 
+<a id="code-signing-policy"></a>
+
+### Code signing policy
+
+Free code signing on Windows provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Release installers are built from the public [GitHub Actions workflow](../.github/workflows/installers.yml).
+
+- **Committers and reviewers:** [Valen Team maintainers](https://github.com/orgs/Valen-Team/people) ([`Liuziyu77`](https://github.com/Liuziyu77), [`SYuan03`](https://github.com/SYuan03), [`yuhangzang`](https://github.com/yuhangzang))
+- **Approvers:** [`yuhangzang`](https://github.com/yuhangzang)
+- **Privacy policy:** This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. See the [Privacy policy](https://valen-team.github.io/open-skydive/start/models-and-privacy/#privacy-policy) for mode-by-mode network transfers and user-selected model providers.
+
 <a id="macos-first-launch"></a>
 
 ### macOS first launch · macOS 首次打开
