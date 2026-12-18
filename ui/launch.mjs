@@ -1,7 +1,10 @@
 import { en, t, connectionMessage, probeMessage } from './language.mjs'
+import { DEFAULT_OPENAI_MODEL } from '../src/openai-models.mjs'
+import { paint } from './art.mjs'
+import { openMic, endMic } from './media.mjs'
 
 const $ = (id) => document.getElementById(id)
-const providerButtons = { launchDeepSeek: 'deepseek', launchOpenAI: 'openai', launchCustom: 'proxy' }
+const providerButtons = { launchOpenAI: 'openai', launchDeepSeek: 'deepseek', launchCustom: 'proxy' }
 
 export function preferredBrain() {
   return localStorage.getItem('brain') === 'dual' ? 'dual' : 'single'
@@ -51,10 +54,113 @@ export function axDisclosure(caps, { modelName, endpoint, area }) {
 
 // Keep setup separate from the active desktop. Editing the draft, unlocking
 // a key and installing speech must never open a mic or start screen sharing.
-export function createLaunch({ call, connected, settings, practice }) {
+export function createLaunch({ call, connected, settings, practice, micDevice }) {
   let caps,
     brain,
+    provider,
+    compact = false,
+    micCheck,
     busy = false
+
+  function stopCheck(message = '') {
+    if (!micCheck) return
+    clearTimeout(micCheck.timer)
+    micCheck = null
+    endMic()
+    call('testMic', false)
+    $('micLevel').value = 0
+    $('checkMicLabel').textContent = t('开始检测')
+    $('micResult').textContent = message || t('点击检测后，请允许麦克风访问并说几句话。只检测音量，6 秒后自动停止。')
+  }
+  $('checkMic').onclick = async () => {
+    if (micCheck) return stopCheck()
+    const check = (micCheck = {})
+    $('checkMicLabel').textContent = t('停止检测')
+    $('micPermission').hidden = true
+    $('micResult').textContent = t('请允许使用麦克风…')
+    try {
+      const allowed = await call('testMic', true)
+      if (check !== micCheck) return
+      if (!allowed) throw Error()
+      await openMic(16000, {
+        deviceId: micDevice(),
+        onSamples(samples) {
+          let peak = 0
+          for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
+          if (peak > 0.015) check.heard = true
+          $('micLevel').value = Math.max($('micLevel').value * 0.93, Math.sqrt(peak))
+        },
+        onEnded: () => stopCheck(t('麦克风已断开，请重新检测。')),
+      })
+      if (check !== micCheck) return
+      $('micResult').textContent = t('请说几句话，看看音量条是否移动。')
+      check.timer = setTimeout(() => stopCheck(t(check.heard ? '已检测到声音，麦克风可用。' : '未检测到声音，请检查静音开关或更换输入设备。')), 6000)
+    } catch (error) {
+      if (check !== micCheck) return
+      const denied = error.name === 'NotAllowedError'
+      stopCheck(t(denied ? '请在系统隐私设置中允许麦克风访问，然后重试。' : '无法使用麦克风，请检查设备连接后重试。'))
+      $('micPermission').hidden = !denied || !['darwin', 'win32'].includes(caps.platform)
+    }
+  }
+  $('micPermission').onclick = () => call('openSettings', 'microphone')
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopCheck() })
+  window.addEventListener('pagehide', () => stopCheck())
+  window.addEventListener('blur', () => { if (micCheck?.timer) stopCheck() })
+
+  async function permissions() {
+    if (!caps?.platform || $('launchDesktop').hidden || compact) return
+    const box = $('launchPermissions')
+    if (caps.platform !== 'darwin') {
+      box.textContent = caps.platform === 'linux'
+        ? t('桌面控制需要 X11 会话。Wayland 下仍可使用练习画布。')
+        : t('请让 Open Skydive 与目标应用使用相同的权限级别。')
+      return
+    }
+    const access = await call('permissions')
+    box.replaceChildren()
+    for (const [name, label] of [['accessibility', '辅助功能'], ['screen', '屏幕录制']]) {
+      const item = document.createElement(access?.[name] ? 'span' : 'button')
+      item.textContent = access?.[name] ? '✓ ' + t(label) : t(label) + ' ↗'
+      if (!access?.[name]) item.onclick = () => call('openSettings', name)
+      box.append(item)
+    }
+    if (!access?.screen || !access?.accessibility) box.prepend(t('请在系统设置中授权，按提示重启应用。'))
+  }
+  window.addEventListener('focus', permissions)
+
+  function step(name) {
+    stopCheck()
+    if (compact && name !== 'compact') call('expand')
+    compact = name === 'compact'
+    document.body.classList.toggle('standby', compact)
+    $('welcome').hidden = name !== 'welcome'
+    $('launchAudio').hidden = name !== 'voice'
+    $('launchDesktop').hidden = !compact && name !== 'desktop'
+    $('launchBack').hidden = name === 'welcome'
+    $('launchBack').title = t('返回首页')
+    $('launchPractice').hidden = name === 'voice'
+    $('launchKey').value = $('quickCommand').value = ''
+    $('launchError').hidden = true
+    $('launchOptions').open = !compact && (brain === 'dual' || preferredAutoOrdinary())
+    resetTest()
+    if (!compact && name && !$('launchLandscape').dataset.drawn) {
+      paint($('launchLandscape'), 'sea')
+      $('launchLandscape').dataset.drawn = 'yes'
+    }
+    $('launch').scrollTop = document.querySelector('.launchPane').scrollTop = 0
+    if (name) {
+      update()
+      permissions()
+    }
+  }
+  $('launchBack').onclick = () => show(true)
+  $('welcomeVoice').onclick = () => step('voice')
+  $('welcomeDesktop').onclick = $('voiceDesktop').onclick = () => step('desktop')
+
+  const draft = () => ({
+    provider, token: $('launchKey').value.trim(),
+    ...(provider === 'openai' && { model: DEFAULT_OPENAI_MODEL }),
+  })
 
   function setBrain(value) {
     brain = value
@@ -73,6 +179,16 @@ export function createLaunch({ call, connected, settings, practice }) {
     const locked = source === 'locked'
     const needsKey = !slot && source === 'default' && !unreadable
     const ready = !!slot && !locked && !unreadable
+    $('modelIntro').hidden = !needsKey
+    $('launchStart').hidden = $('launchOptions').hidden = !ready && !needsKey
+    $('quickCommand').hidden = !compact || !ready
+    $('launchKeyLabel').textContent = t(provider === 'deepseek' ? 'DeepSeek API 密钥' : 'OpenAI API 密钥')
+    $('launchCreateKey').textContent = t(provider === 'deepseek' ? '创建 DeepSeek API 密钥' : '创建 OpenAI API 密钥')
+    $('launchKeyHint').textContent = provider === 'deepseek'
+      ? t('默认使用 DeepSeek V4.1 Flash。粘贴 DeepSeek 开放平台创建的 API 密钥。')
+      : 'OpenAI · ' + DEFAULT_OPENAI_MODEL
+    for (const [id, name] of Object.entries(providerButtons))
+      $(id).setAttribute('aria-pressed', String(needsKey && provider === name))
     $('launchCredentials').hidden = !needsKey
     $('rememberRow').hidden = !canPersist
     if (caps.platform === 'darwin')
@@ -89,7 +205,9 @@ export function createLaunch({ call, connected, settings, practice }) {
           : model.model
         : t('请选择视觉模型')
     const endpoint = ['primary', 'alternate'].includes(slot) ? caps.endpoint : model?.endpoint
-    const recipient = slot && slot !== 'deepseek' ? endpoint : 'DeepSeek'
+    const recipient = needsKey
+      ? provider === 'openai' ? 'OpenAI' : 'DeepSeek'
+      : slot === 'deepseek' ? 'DeepSeek (' + endpoint + ')' : endpoint
     const canGuide = needsKey || ready
     $('launchGuideRow').hidden = !canGuide
     if (!canGuide) $('launchGuide').checked = false
@@ -106,7 +224,7 @@ export function createLaunch({ call, connected, settings, practice }) {
     if (!canAutoOrdinary) $('launchAutoOrdinary').checked = false
     const autoOrdinaryEnabled = canAutoOrdinary && $('launchAutoOrdinary').checked
     $('launchDisclosure').hidden = !ready && !needsKey
-    const modelLabel = ready ? (slot === 'deepseek' ? 'DeepSeek' : model?.model || recipient) : 'DeepSeek'
+    const modelLabel = ready ? model?.model || recipient : recipient
     if (guideEnabled) {
       $('launchDisclosure').textContent = en
         ? `Audio stays local. ${recipient} receives ${axEnabled ? 'commands, recent actions and main screen images' : 'partial transcripts, commands, recent actions and main screen images'}. API fees may apply. Open Skydive will only draw annotations on screen without clicking or typing. Press Esc twice to exit.`
@@ -149,15 +267,16 @@ export function createLaunch({ call, connected, settings, practice }) {
     $('launchStartLabel').textContent = t(
       guideEnabled ? '允许截图并仅绘制标注（不点击或输入）' : '允许截图并开启桌面控制',
     )
-    $('launchPrelocateRow').hidden = guideEnabled || axEnabled || (!needsKey && !(ready && slot === 'deepseek'))
-    if (guideEnabled || axEnabled) $('launchPrelocate').checked = false
+    if (brain === 'dual' && !$('launchOptions').open) $('launchDisclosure').textContent += ' ' + dualDisclosure(caps.fastDecider)
+    $('launchPrelocateRow').hidden = guideEnabled || axEnabled || (needsKey ? provider !== 'deepseek' : slot !== 'deepseek')
+    if ($('launchPrelocateRow').hidden) $('launchPrelocate').checked = false
     const hasKey = !!$('launchKey').value.trim()
     $('launchStart').disabled = busy || (!ready && !(needsKey && hasKey))
     $('launchTest').disabled = busy || !hasKey
     for (const id of [
       'launchKey',
       ...Object.keys(providerButtons),
-      'launchDeepSeekKeys',
+      'launchCreateKey',
       'launchPersist',
       'launchUnlock',
       'brainSingle',
@@ -168,6 +287,8 @@ export function createLaunch({ call, connected, settings, practice }) {
       'launchAutoOrdinary',
       'launchSettings',
       'launchPractice',
+      'launchBack',
+      'quickCommand',
       'language',
     ])
       $(id).disabled = busy
@@ -189,11 +310,11 @@ export function createLaunch({ call, connected, settings, practice }) {
     $('launchTestResult').textContent = ''
   }
 
-  function show(visible) {
+  function show(visible, page = 'welcome') {
     document.body.classList.toggle('starting', visible)
     $('launchSettings').hidden = $('launch').hidden = !visible
     $('home').hidden = visible
-    $('launchKey').value = ''
+    provider = 'openai'
     $('launchPersist').checked =
       $('launchGuide').checked =
       $('launchPrelocate').checked =
@@ -203,6 +324,7 @@ export function createLaunch({ call, connected, settings, practice }) {
     $('launchError').hidden = true
     resetTest()
     if (visible) setBrain(preferredBrain())
+    step(visible && page)
   }
 
   async function begin(unlock) {
@@ -213,6 +335,7 @@ export function createLaunch({ call, connected, settings, practice }) {
     const axTree = !$('launchAxRow').hidden && $('launchAx').checked
     const saveAutoOrdinary = !guide && !$('launchAutoOrdinaryRow').hidden
     const autoOrdinary = saveAutoOrdinary && $('launchAutoOrdinary').checked
+    const command = compact && !unlock && $('quickCommand').value.trim()
     $('launchError').hidden = true
     update()
     try {
@@ -220,8 +343,7 @@ export function createLaunch({ call, connected, settings, practice }) {
         const next = unlock
           ? await call('unlockConnection')
           : await call('saveConnection', {
-              provider: 'deepseek',
-              token: $('launchKey').value.trim(),
+              ...draft(),
               persist: $('launchPersist').checked,
             })
         $('launchKey').value = ''
@@ -230,7 +352,7 @@ export function createLaunch({ call, connected, settings, practice }) {
         $('launchAutoOrdinary').checked = false
         connected(next)
         // Unlocking can reveal a different endpoint. Get fresh consent.
-        if (unlock || next.defaultVisionSlot !== 'deepseek') return
+        if (unlock || next.defaultVisionSlot !== (provider === 'deepseek' ? 'deepseek' : 'primary')) return
       }
       const modelSlot = caps.defaultVisionSlot
       if (!modelSlot) return
@@ -253,7 +375,9 @@ export function createLaunch({ call, connected, settings, practice }) {
         countdown: false,
       })
       if (saveAutoOrdinary) localStorage.setItem('autoOrdinary', autoOrdinary ? 'on' : 'off')
+      if (command) await call('submit', command)
     } catch (e) {
+      if (compact) step('desktop')
       $('launchError').textContent = connectionMessage(e.message)
       $('launchError').hidden = false
     } finally {
@@ -262,6 +386,7 @@ export function createLaunch({ call, connected, settings, practice }) {
     }
   }
   $('launchGuide').onchange = () => update()
+  $('launchOptions').ontoggle = () => update()
   $('launchAx').onchange = () => update()
   $('launchAutoOrdinary').onchange = () => update()
   $('launchKey').oninput = () => {
@@ -269,9 +394,9 @@ export function createLaunch({ call, connected, settings, practice }) {
     resetTest()
     update()
   }
-  $('launchDeepSeekKeys').onclick = async () => {
+  $('launchCreateKey').onclick = async () => {
     try {
-      await call('openApiKeys', 'deepseek')
+      await call('openApiKeys', provider)
     } catch (e) {
       $('launchError').textContent = connectionMessage(e.message)
       $('launchError').hidden = false
@@ -288,9 +413,9 @@ export function createLaunch({ call, connected, settings, practice }) {
     result.hidden = false
     update()
     try {
-      const code = await call('testConnection', { provider: 'deepseek', token })
+      const code = await call('testConnection', draft())
       result.dataset.error = code === 'vision' ? 'no' : 'yes'
-      result.textContent = code === 'vision' ? t('图片测试通过。可以开启桌面控制。') : probeMessage(code, 'deepseek')
+      result.textContent = code === 'vision' ? t('图片测试通过。可以开启桌面控制。') : probeMessage(code, provider)
     } catch (e) {
       result.dataset.error = 'yes'
       result.textContent = connectionMessage(e.message)
@@ -301,23 +426,36 @@ export function createLaunch({ call, connected, settings, practice }) {
   }
   $('launchUnlock').onclick = () => begin(true)
   $('launchStart').onclick = () => begin(false)
-  $('launchPractice').onclick = () => {
+  $('launchDemo').onclick = $('voiceTry').onclick = $('launchPractice').onclick = (event) => {
     show(false)
-    practice()
+    practice(event.currentTarget === $('launchDemo'))
   }
   function openSettings(slot, provider) {
+    stopCheck()
+    if (compact) step('desktop')
     $('launchKey').value = ''
     $('launchGuide').checked = $('launchPrelocate').checked = $('launchAx').checked = false
     resetTest()
     update()
     settings(slot, brain, provider)
   }
-  for (const [id, provider] of Object.entries(providerButtons)) {
-    $(id).onclick = () => openSettings(null, provider)
+  for (const [id, name] of Object.entries(providerButtons)) {
+    $(id).onclick = () => {
+      if (name === 'proxy' || $('launchCredentials').hidden) return openSettings(null, name)
+      if (provider !== name) {
+        provider = name
+        $('launchKey').value = ''
+        $('launchError').hidden = true
+        resetTest()
+        update()
+      }
+      $('launchKey').focus()
+    }
   }
-  $('launchSettings').onclick = () => openSettings($('launchReady').hidden ? null : caps.defaultVisionSlot)
+  $('launchSettings').onclick = () => openSettings($('launchReady').hidden ? null : caps.defaultVisionSlot, $('launchCredentials').hidden ? null : provider)
   return {
     show,
+    stopCheck,
     refresh(next, voiceState) {
       if (caps !== next) $('launchGuide').checked = $('launchPrelocate').checked = $('launchAx').checked = false
       caps = next

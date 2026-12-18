@@ -385,7 +385,7 @@ function configure(settings) {
   closeSettings()
   render({ phase: 'idle' })
   if (cfg.desktop && cfg.axTree) reserveAxDock()
-  if (cfg.desktop || leaving) launch?.show(leaving && desktopFromLaunch && cfg.mode === 'local')
+  if (cfg.desktop || leaving) launch?.show(leaving && desktopFromLaunch && cfg.mode === 'local', 'desktop')
   if ($('launch').hidden) field.focus({ preventScroll: true })
 }
 
@@ -574,6 +574,7 @@ function notice() {
 }
 
 function showSettings(desktop = cfg.desktop) {
+  launch?.stopCheck()
   if (settingsOpen) return closeSettings()
   call('pause')
   if (micOn || $('mic').disabled) call('mic', false)
@@ -751,7 +752,11 @@ function event(op, data) {
       cancelLab()
       break
     case 'endMic':
+      launch?.stopCheck()
       endListening()
+      break
+    case 'voiceProgress':
+      if (voiceState === 'loading') $('launchVoiceState').textContent = $('voiceNote').textContent = t('已下载') + ' ' + data
       break
     case 'voiceReady':
       voiceReady = true
@@ -849,6 +854,10 @@ if (native) {
       call('layout', h)
     }
   }).observe($('dock'))
+  new ResizeObserver(() => {
+    if (document.body.classList.contains('standby'))
+      call('layout', document.querySelector('.launchPane').offsetHeight + document.querySelector('header').offsetHeight + 2)
+  }).observe(document.querySelector('.launchContent'))
 } else {
   $('computer').hidden = true
   $('mic').hidden = true
@@ -1062,6 +1071,7 @@ function refreshUpdate(next = updateState) {
 if (native) {
   launch = createLaunch({
     call,
+    micDevice: () => micDeviceId,
     connected(next) {
       caps = next
       refreshModels()
@@ -1085,11 +1095,12 @@ if (native) {
         }
       }
     },
-    practice() {
+    practice(demo) {
       // The first local command can arrive before ResizeObserver delivers the new layout.
       const points = anchors()
       if (points) call('anchors', points).catch(report)
       field.focus({ preventScroll: true })
+      if (demo) $('runDemo').click()
     },
   })
   $('home').onclick = async () => {
@@ -1100,7 +1111,7 @@ if (native) {
 }
 refreshModels()
 if (native) {
-  launch.show(!caps.settings.desktop)
+  launch.show(!caps.settings.desktop, caps.standby ? 'compact' : 'welcome')
   if (caps.settings.mode !== 'local' || caps.settings.desktop) configure(caps.settings)
   $('openaiModel').prepend(
     ...OPENAI_MODELS.map((id) => new Option(id === DEFAULT_OPENAI_MODEL ? id + ' · ' + t('推荐') : id, id)),
@@ -1405,6 +1416,7 @@ $('apply').onclick = async () => {
     else {
       $('launchError').textContent = t(e.message)
       $('launchError').hidden = false
+      $('launchError').scrollIntoView({ block: 'nearest' })
     }
   } finally {
     $('apply').disabled = false
