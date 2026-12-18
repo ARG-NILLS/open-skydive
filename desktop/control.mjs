@@ -262,6 +262,7 @@ export class Control {
           assertCursorStill()
         }
 
+        if (axClick) verifyAx?.assertBinding?.()
         if (a[ocrTarget]) {
           emitPointer({ state: 'clear' })
           await verifyOcrClick(a, this.events.locate, signal)
@@ -270,37 +271,6 @@ export class Control {
           this.assertDisplay()
           guard(end)
           assertCursorStill()
-        }
-
-        if (axClick) {
-          this.observe()
-          signal.throwIfAborted()
-          this.assertDisplay()
-          guard(end)
-          verifyAx?.assertBinding?.()
-          const hitTestFn =
-            verifyAx?.hitTest ??
-            (typeof this.events.hitTest === 'function' && verifyAx?.binding
-              ? (req, sig) => this.events.hitTest({ binding: verifyAx.binding, ...req }, sig)
-              : null)
-          if (!hitTestFn) throw Error('缺少无障碍命中复检能力，已取消点击')
-          const preHitSample = { x: this.sample.x, y: this.sample.y }
-          const hit = await untilAbort(
-            hitTestFn({ point: { ...end }, area: { ...this.area }, panels: [this.panel.getBounds()] }, signal),
-            signal,
-          )
-          signal.throwIfAborted()
-          this.observe()
-          signal.throwIfAborted()
-          this.assertDisplay()
-          guard(end)
-          verifyAx?.assertBinding?.()
-          if (!hit || hit.ok !== true || hit.matched !== true) {
-            throw Error('目标实时复检未通过 (' + (hit?.reason || 'rejected') + ')')
-          }
-          if (this.sample.x !== preHitSample.x || this.sample.y !== preHitSample.y) {
-            throw Error('指针已偏移，已取消点击')
-          }
         }
 
         // Pre-borrow readiness check: yield immediately if the user is pressing a button, dragging, or actively moving.
@@ -374,8 +344,7 @@ export class Control {
             }
           }
 
-          for (let count = 1; count <= clicks; count++) {
-            if (count > 1) await delay(55, signal)
+          const checkPointer = (count) => {
             this.observe()
             signal.throwIfAborted()
             this.assertDisplay()
@@ -396,6 +365,32 @@ export class Control {
               if (this.driver.foreground() !== activatedOwner) throw Error('无法确认目标窗口，已取消输入')
             } else {
               assertFocus?.()
+            }
+          }
+
+          // Hover can replace the approved control without moving the pointer.
+          // Check the settled point, then sample input again immediately before pressing.
+          for (let count = 1; count <= clicks; count++) {
+            if (count > 1) await delay(55, signal)
+            else if (borrow.moved && (axClick || a[ocrTarget])) await delay(18, signal)
+            checkPointer(count)
+            if (axClick) {
+              const hitTest = verifyAx?.hitTest ??
+                (this.events.hitTest && verifyAx?.binding
+                  ? (req, sig) => this.events.hitTest({ binding: verifyAx.binding, ...req }, sig)
+                  : null)
+              if (!hitTest) throw Error('缺少无障碍命中复检能力，已取消点击')
+              const point = { x: this.sample.x, y: this.sample.y }
+              const hit = await untilAbort(
+                hitTest({ point, area: { ...this.area }, panels: [this.panel.getBounds()] }, signal),
+                signal,
+              )
+              checkPointer(count)
+              if (hit?.ok !== true || hit.matched !== true)
+                throw Error('目标实时复检未通过 (' + (hit?.reason || 'rejected') + ')')
+            } else if (a[ocrTarget] && (borrow.moved || activatedOwner || count > 1)) {
+              await verifyOcrClick(a, this.events.locate, signal)
+              checkPointer(count)
             }
 
             this.held = { button, count }
@@ -457,7 +452,10 @@ export class Control {
       const emit = (p) => {
         this.observe()
         signal.throwIfAborted()
-        if (dragging) guard(p)
+        if (dragging) {
+          guard(p)
+          if (verifyAx?.checkProtected?.(p)) throw Error('落点位于受保护区域，已取消点击')
+        }
         this.moveSynthetic(p, dragging)
       }
       const direct = cfg.speed === 'fast' && a.name !== 'drag'
@@ -485,6 +483,9 @@ export class Control {
       this.assertDisplay()
       guard(this.sample)
       if (verifyAx?.checkProtected?.(this.sample)) throw Error('落点位于受保护区域，已取消点击')
+      if (a.name === 'drag' && verifyAx?.checkProtectedDrag?.(this.sample, toPoint({ x: a.x2, y: a.y2 }, this.area))) {
+        throw Error('落点位于受保护区域，已取消点击')
+      }
       if (this.sample.buttons) throw Error('请先松开鼠标按键')
       assertFocus?.()
       this.held = { button: 'left', count: 1 }

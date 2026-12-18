@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, toPoint } from '../src/actions.mjs'
-import { checkReplan, checkRisk, confirmListSelection, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, riskReview, routeSpeech } from './dual-brain.mjs'
+import { actionRisk, delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, toPoint } from '../src/actions.mjs'
+import { assessSafetyFloor } from '../src/safety-floor.mjs'
+import { checkReplan, checkRisk, confirmListSelection, createLabelObserver, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, matchObservedLabel, riskReview, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
 import { DuplexPreview } from './duplex-preview.mjs'
 import { speechEvidence, SpeechTurns } from './duplex.mjs'
@@ -108,6 +109,7 @@ let mic = false,
 const requests = new Map()
 const canvasStarts = new WeakMap()
 const decisionScenes = new WeakMap()
+const observedFrames = new WeakMap()
 const executedActions = new WeakMap()
 const send = (op, value) => {
   if (win && !win.isDestroyed()) win.webContents.send('event', op, value)
@@ -173,7 +175,7 @@ async function observeFrame(task, signal, compact) {
     !task.config.localOcr &&
     (task.flow || task.config.brain === 'dual' || isAxClick(previous))
   const literal = checking && !task.flow && !requiresSave(task.goal) && literalClicks(task)
-  return observeDesktopFrame({
+  const frame = await observeDesktopFrame({
     task,
     signal,
     compact,
@@ -241,6 +243,8 @@ async function observeFrame(task, signal, compact) {
       return true
     },
   })
+  if (control && frame) observedFrames.set(task.activity, frame)
+  return frame
 }
 
 const focusToken = () => control && (win.isFocused() ? control.target : control.driver.foreground())
@@ -278,7 +282,7 @@ function recentImage(signal, compact = false, after = -Infinity) {
     : image(signal, compact)
 }
 function startStream(turn) {
-  if (control && session.config.continuous) stream.start(turn, !session.config.localOcr)
+  if (control && session.config.continuous && !session.config.axTree) stream.start(turn, !session.config.localOcr)
 }
 const fingerprint = (value) => digest(JSON.stringify(value))
 
@@ -319,6 +323,15 @@ function prepareSpeech(turn) {
     stage: (stage) => send('voiceStage', stage),
     preview: (a) => (control ? mark(a) : send('voicePreview', a)),
     async read(signal, intent) {
+      // Partial speech only gets local feedback. The committed clause captures
+      // its own frame and AX bindings, even if the spoken label is unchanged.
+      if (settings.axTree) {
+        const result = await getAxCollector()?.snapshot(
+          { pid: focusToken(), area: control.area, panels: [win.getBounds()], display: control.display, budgetMs: 65 },
+          signal,
+        )
+        return result?.observation
+      }
       if (settings.prelocate && intent && !intent.desired) {
         const goal = (intent.gesture === 'mark' ? 'Mark ' : 'Click ') + intent.label
         if (targets.hasCandidate(goal)) {
@@ -450,7 +463,7 @@ async function unitPlan(task, frame, signal) {
   }
   if (unit.gesture === 'click') {
     const raw = frame
-    if (!indexed || task.config.brain === 'dual') frame = tagStep(step, unit, frame)
+    if (!task.config.axTree && (!indexed || task.config.brain === 'dual')) frame = tagStep(step, unit, frame)
     bindReview(step, task.config.fastDecision ? raw : frame, signal, frame)
   }
   if (indexed) return flow.issueWhenReady(unit, [indexed], signal)
@@ -472,6 +485,15 @@ async function decisionScene(task, frame, signal, tagged = false) {
   const readSignal = shouldRead && AbortSignal.any([signal, AbortSignal.timeout(700)])
   const labels = shouldRead ? await ocr.scan(frame, readSignal, config.ocrLang).catch(() => null) : null
   signal.throwIfAborted()
+  const focusedApp = control ? (() => {
+    try {
+      const token = focusToken()
+      const name = token == null ? null : control.driver.focusName?.(token)
+      return typeof name === 'string' && name.trim() && name.trim() !== String(token).trim() ? name.trim() : null
+    } catch {
+      return null
+    }
+  })() : null
   const state = controls ? {
     theme: controls.themeLabel,
     themeNames: paletteNames[controls.selected],
@@ -480,6 +502,7 @@ async function decisionScene(task, frame, signal, tagged = false) {
     hasAnnotations: controls.hasAnnotations,
     focusedTarget: controls.focusedTarget,
   } : {
+    ...(focusedApp && { focusedApp }),
     ...((save || labels?.length && task.distantChange) && {
       ocrRows: screenRows(labels ?? []).map((row) => row.map(([, text]) => text)),
     }),
@@ -564,6 +587,7 @@ const host = {
     currentDraft(task)?.cancel()
     task.flow?.discardProposal()
     decisionScenes.delete(task.activity)
+    observedFrames.delete(task.activity)
     if (stream.active) stream.invalidate()
     mark({ name: 'clearPreview' })
   },
@@ -613,21 +637,51 @@ const host = {
     }
     throw new StalePlan('target')
   },
+  observeLabel: createLabelObserver(observedFrames, (frame, signal) => ocr.scan(frame, signal, config.ocrLang)),
   async assessAction(a, task, signal, groupKeyboard) {
-    const scene = decisionScenes.get(task.activity)
+    let scene = decisionScenes.get(task.activity)
     if (!scene) throw Error('没有当前界面，已取消操作')
-    if (a.name === 'click' && !a[ocrTarget] && scene.labels?.length) {
-      const matching = scene.labels.filter((b) =>
-        Math.abs(a.x - b.x) <= b.width / 2 && Math.abs(a.y - b.y) <= b.height / 2,
-      )
-      if (matching.length === 1) a[observedLabel] = matching[0].text
+    if (control && task.inputAt != null && scene.capturedAfter !== task.inputAt) {
+      const freshFrame = await recentImage(signal, true, task.inputAt)
+      signal.throwIfAborted()
+      scene = await decisionScene(task, freshFrame, signal)
+      signal.throwIfAborted()
+      scene.capturedAfter = task.inputAt
+      decisionScenes.set(task.activity, scene)
     }
-    const risk = await (task.reviewer?.preparedRisk?.(a, scene) ??
-      checkRisk(fastDecider, { action: a, scene, signal, activity: task.activity }))
+    if (a.name === 'click' && !a[ocrTarget] && scene.labels?.length) {
+      const matched = matchObservedLabel(a, scene.labels)
+      if (matched) a[observedLabel] = matched
+    }
+    const appName = scene.state?.focusedApp ?? (task.focus != null ? host.focusName(task.focus) : null) ?? null
+    const controlLabel =
+      a[ocrTarget] ??
+      a[observedLabel] ??
+      scene.state?.focusedTarget ??
+      (task.verifiedTarget?.focus != null && task.verifiedTarget.focus === task.focus ? task.verifiedTarget.label : null) ??
+      null
+    const localFloor = assessSafetyFloor(a, {
+      focusName: appName,
+      observedLabel: a[observedLabel],
+      ocrTarget: a[ocrTarget],
+      controlLabel,
+    })
+    const risk = localFloor.blocked
+      ? 'needs_review'
+      : await (task.reviewer?.preparedRisk?.(a, scene) ??
+          checkRisk(fastDecider, {
+            action: a,
+            scene,
+            signal,
+            activity: task.activity,
+            focusName: appName,
+            control: controlLabel,
+          }))
     signal.throwIfAborted()
+    Object.defineProperty(a, actionRisk, { value: risk, enumerable: false, configurable: true })
     const reason = riskReview(a, risk, fastProvider.name, groupKeyboard)
     if (reason) a.review = reason
-    if (a.name === 'click' && risk === 'low') a[lowRiskClick] = true
+    if (a.name === 'click' && risk === 'low' && !localFloor.blocked) a[lowRiskClick] = true
     return a
   },
   async revalidatePlan(a, task, signal) {
@@ -678,12 +732,10 @@ const host = {
       } else await flow.wait(signal)
       if (flow.finalText) task.useGoal(flow.finalText)
       if (flow.tail) {
-        task = {
-          ...task,
-          goal: flow.tail.goal,
-          history: task.history.slice(flow.tail.offset),
-          rounds: task.rounds - flow.tail.offset,
-        }
+        // Keep the live axContext getter until observeFrame registers this frame.
+        task.goal = flow.tail.goal
+        task.history = task.history.slice(flow.tail.offset)
+        task.rounds -= flow.tail.offset
       }
     }
     const started = performance.now()
@@ -825,7 +877,7 @@ const host = {
         return indexed.name === 'mark' ? [indexed, { name: 'done', text: '已标注' }] : [indexed]
       }
     }
-    if (draft?.route === 'vision') {
+    if (draft?.route === 'vision' && !(control && task.config.axTree)) {
       const controls = control ? undefined : await request('controls', null, signal)
       const prepared = await draft.match(task.goal, { id: digest(frame), controls }, signal)
       signal.throwIfAborted()

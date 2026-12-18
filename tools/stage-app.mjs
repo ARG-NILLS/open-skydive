@@ -79,6 +79,7 @@ const sources = {
     'local.mjs',
     'openai-models.mjs',
     'planning-turn.mjs',
+    'safety-floor.mjs',
     'session.mjs',
     'viewport.mjs',
   ],

@@ -8,16 +8,19 @@ import { icons } from './icons.mjs'
 import { ink } from './ink.mjs'
 import { anchors, bounds, canvasControls, perform, setupLab, cancelLab } from './lab.mjs'
 import {
-  createLaunch,
-  preferredAutoOrdinary,
-  preferredBrain,
-  preferredMoveTakeover,
-  preferredTaskReview,
-  dualDisclosure,
+  askPolicyNote,
+  askPolicyPreference,
   axDisclosure,
   axSlotSupported,
-  formatDisplayOption,
+  createLaunch,
   displayShortName,
+  dualDisclosure,
+  preferredAskPolicy,
+  preferredBrain,
+  preferredMoveTakeover,
+  revokeScopeConsent,
+  saveAskPolicy,
+  syncDisplayOptions,
 } from './launch.mjs'
 import { openMic, endMic, listMicrophones } from './media.mjs'
 
@@ -284,6 +287,7 @@ function canPrelocate() {
     $('continuous').checked &&
     $('target').value === 'desktop' &&
     !$('guide').checked &&
+    !$('axTree').checked &&
     ($('ocrBox').hidden || !$('localOcr').checked)
   )
 }
@@ -384,9 +388,14 @@ function configure(settings) {
   $('model').textContent = model?.model || t('本地模式')
   $('panelBrain').hidden = !model || model.textOnly
   $('panelBrain').textContent = t(cfg.brain === 'dual' ? '双脑' : '单脑')
-  const canPanelTurbo = cfg.desktop && !!model && !model.textOnly && cfg.brain !== 'dual' && !cfg.guide
-  $('panelTurbo').hidden = !canPanelTurbo
-  $('panelTurbo').setAttribute('aria-pressed', String(canPanelTurbo && cfg.turbo === true))
+  const canPanelPolicy = cfg.desktop && !!model && !model.textOnly && !cfg.guide
+  const activePolicy = cfg.askPolicy || (cfg.turbo ? 'turbo' : cfg.autoOrdinary ? 'smart' : 'always')
+  $('panelPolicy').hidden = !canPanelPolicy
+  if (canPanelPolicy) {
+    $('panelPolicy').querySelector('[value=turbo]').disabled = cfg.brain === 'dual'
+    $('panelPolicy').value = cfg.brain === 'dual' && activePolicy === 'turbo' ? 'smart' : activePolicy
+    $('panelPolicy').dataset.policy = $('panelPolicy').value
+  }
   if (native && model && !model.textOnly) localStorage.setItem('brain', cfg.brain || 'single')
   $('model').title = $('model').textContent
   const screenName = displayShortName(caps.displays, cfg.displayId ?? cfg.region?.displayId ?? null)
@@ -405,30 +414,18 @@ function configure(settings) {
   if ($('launch').hidden) field.focus({ preventScroll: true })
 }
 
-function syncDisplayOptions() {
-  const displays = Array.isArray(caps.displays) ? caps.displays : []
-  if (selectedDisplayId != null && !displays.some((d) => String(d.id) === String(selectedDisplayId))) {
-    selectedDisplayId = null
-    region = null
-  }
-  const select = $('display')
-  if (!displays.length) {
-    select.replaceChildren()
-    return displays
-  }
-  const primary = displays.find((d) => d.primary) ?? displays[0]
-  const currentId = selectedDisplayId != null ? String(selectedDisplayId) : String(primary.id)
-  select.replaceChildren(...displays.map((d, i) => new Option(formatDisplayOption(d, i), String(d.id))))
-  select.value = currentId
-  return displays
-}
-
 function notice() {
   const desktop = $('target').value === 'desktop'
   const mode = $('mode').value
   const model = visionProfile(mode)
-  const displays = syncDisplayOptions()
-  const screenName = displayShortName(displays, selectedDisplayId)
+  selectedDisplayId = syncDisplayOptions($('display'), caps.displays, selectedDisplayId)
+  const missingDisplay = desktop && selectedDisplayId === ''
+  if (missingDisplay) {
+    region = null
+    revokeScopeConsent($('axTree'), $('askPolicy'), $('prelocate'))
+  }
+  $('apply').disabled = $('askPolicy').disabled = missingDisplay
+  const screenName = displayShortName(caps.displays, selectedDisplayId)
   const area = desktop
     ? region
       ? en
@@ -443,8 +440,8 @@ function notice() {
   $('micDeviceBox').hidden = !native
   $('voiceNote').hidden = $('voiceBox').hidden || (caps.voice && voiceState !== 'ready')
   $('ocrBox').hidden = !desktop || mode !== 'local'
-  $('displayBox').hidden = !desktop || !displays.length
-  $('regionBox').hidden = !desktop
+  $('displayBox').hidden = !desktop || !Array.isArray(caps.displays)
+  $('regionBox').hidden = !desktop || missingDisplay
   $('fullScreen').hidden = !region
   $('regionLabel').textContent = region ? region.width + ' × ' + region.height : en ? `Full ${screenName}` : `整个${screenName}`
   $('moveTakeoverBox').hidden = !desktop || $('guide').checked
@@ -454,52 +451,37 @@ function notice() {
   $('advancedMode').textContent = $('continuous').checked ? t('语音分步执行') : ''
   const dual = !$('brainBox').hidden && $('brain').value === 'dual'
   const slot = mode === 'vision' ? 'primary' : mode
-  const canAx = !!caps.axTree?.supported && desktop && !dual && axSlotSupported(slot, model)
-  $('axBox').hidden = !canAx
+  const axPlatformReady = !!caps.axTree?.supported && desktop && axSlotSupported(slot, model)
+  const canAx = axPlatformReady && !dual && !missingDisplay
+  $('axBox').hidden = !axPlatformReady
   if (!canAx) $('axTree').checked = false
+  $('axTree').disabled = !canAx
   const axEnabled = canAx && $('axTree').checked
   if (axEnabled) {
-    $('incremental').checked = false
-    $('continuous').checked = false
     $('prelocate').checked = false
-    incrementalOptions(model, desktop)
+    $('prelocateBox').hidden = true
   }
   const axEndpoint = model
     ? ['deepseek', 'valen', 'anthropic', 'chat'].includes(mode)
       ? model.endpoint
       : caps.endpoint
     : ''
-  $('axNote').textContent = canAx
-    ? axDisclosure(caps, { modelName: model?.model, endpoint: axEndpoint, area })
+  $('axNote').textContent = axPlatformReady
+    ? axDisclosure(caps, { modelName: model?.model, endpoint: axEndpoint, area, dual })
     : ''
-  $('autoOrdinaryBox').hidden = !desktop || !model || dual || $('guide').checked
-  const autoOrdinary = !$('autoOrdinaryBox').hidden && $('autoOrdinary').checked
-  $('turboBox').hidden = $('autoOrdinaryBox').hidden
-  if ($('turboBox').hidden) $('turbo').checked = false
-  const turbo = !$('turboBox').hidden && $('turbo').checked
-  $('taskReviewBox').hidden = !desktop || !model || $('guide').checked
-  const groupReview = !$('taskReviewBox').hidden && $('taskReview').checked
-  const fastDual = dual && mode !== 'valen' && !!caps.fastDecider
-  $('fastClicks').disabled = (dual && !fastDual) || $('continuous').checked
-  if ($('fastClicks').disabled) $('fastClicks').checked = false
-  $('fastBox').hidden = !desktop || $('guide').checked || $('fastClicks').disabled
+  $('askPolicyBox').hidden = !desktop || !model || $('guide').checked
+  const turboOption = $('askPolicy').querySelector('[value=turbo]')
+  if (turboOption) turboOption.disabled = dual
+  if (dual && $('askPolicy').value === 'turbo') $('askPolicy').value = 'smart'
+  const askPolicy = !$('askPolicyBox').hidden ? $('askPolicy').value : 'always'
+  const pref = askPolicyPreference()
+  $('askPolicyNote').textContent = !$('askPolicyBox').hidden
+    ? askPolicyNote(askPolicy, { dual, migrated: pref.migrated && askPolicy === pref.policy })
+    : ''
   const parts = []
   if (dual && !$('guide').checked) parts.push(dualDisclosure(mode !== 'valen' && caps.fastDecider))
-  if (desktop && $('continuous').checked && !$('guide').checked) parts.push(t('边说边执行，点击需确认。'))
-  if (turbo) {
-    parts.push(
-      t('Turbo 全自动已开启（仅本次生效）：文字指令的点击、输入、拖拽、Enter 与发送消息将直接执行；仅高风险与受保护控件仍需确认。'),
-    )
-  } else if (autoOrdinary) {
-    parts.push(t('文字指令的点击、输入和常规快捷键将自动执行；发送、Enter、拖拽、无障碍控件和高风险操作仍需确认。'))
-  } else if (groupReview && !($('fastClicks').checked && fastDual))
-    parts.push(
-      $('fastClicks').checked && !dual
-        ? en
-          ? 'Typed tasks share typing approval in the same app and run ordinary clicks without prompting. Send, Enter and flagged actions still require review.'
-          : '文字指令可在当前应用合并确认连续输入，普通单击免确认。发送、Enter 和高风险操作仍需确认。'
-        : t('文字指令可合并确认连续输入。每次点击都需确认。'),
-    )
+  if (desktop && $('continuous').checked && !$('guide').checked) parts.push(t('边说边执行，并按当前审批档位核验。'))
+  if (!$('askPolicyBox').hidden) parts.push(askPolicyNote(askPolicy, { dual }))
   if (desktop && $('guide').checked) parts.push(t('只在屏幕上标注，不点击或输入。1 秒内双按 Esc 退出。'))
   else if (desktop)
     parts.push(
@@ -590,14 +572,6 @@ function notice() {
         ? 'Runs against your local server with no API key required.'
         : '连接本机本地模型服务，无需 API 密钥。',
     )
-  if (!$('fastBox').hidden && $('fastClicks').checked && fastDual)
-    parts.push(t('双脑判定低风险并核对位置后可直接单击。'))
-  if (!$('fastBox').hidden && $('fastClicks').checked && !fastDual)
-    parts.push(
-      en
-        ? 'Unreviewed clicks may submit or delete data. OCR clicks still require approval.'
-        : '免确认点击可能意外提交或删除数据。按 OCR 文字点击仍需确认。',
-    )
   if (!$('ocrBox').hidden && $('localOcr').checked)
     parts.push(
       en
@@ -616,7 +590,9 @@ function notice() {
         ? 'Pointer targets stay in the selection. Keyboard input still goes to the focused window.'
         : '仅在选区内定位指针。键盘输入仍由焦点窗口接收。',
     )
-  $('notice').textContent = parts.join(' ')
+  $('notice').textContent = missingDisplay
+    ? (en ? 'Select a display to continue.' : '请重新选择要共享的屏幕。')
+    : parts.join(' ')
   $('apply').textContent =
     model && !model.textOnly
       ? desktop
@@ -626,7 +602,7 @@ function notice() {
         : en
           ? 'Allow canvas screenshots'
           : '允许画布截图'
-      : t(desktop ? '开启主屏控制' : mode === 'local' ? '应用' : '同意并启用')
+      : t(desktop ? '开启桌面控制' : mode === 'local' ? '应用' : '同意并启用')
   if (desktop && mode === 'local' && $('guide').checked) $('apply').textContent = t('启用桌面标注')
 }
 
@@ -656,11 +632,14 @@ function showSettings(desktop = cfg.desktop) {
   $('quick').checked = cfg.quick !== false
   $('modelHelp').hidden = !native || cfg.desktop
   $('settings').scrollTop = 0
-  $('fastClicks').checked = cfg.fastClicks
-  $('taskReview').checked = preferredTaskReview()
-  const turbo = cfg.turbo === true && desktop === cfg.desktop
-  $('turbo').checked = turbo
-  $('autoOrdinary').checked = !turbo && (desktop === cfg.desktop ? cfg.autoOrdinary === true : preferredAutoOrdinary())
+  const sameDesktop = desktop === cfg.desktop
+  const currentPolicy =
+    sameDesktop && cfg.askPolicy
+      ? cfg.askPolicy
+      : sameDesktop && cfg.turbo === true
+        ? 'turbo'
+        : preferredAskPolicy()
+  $('askPolicy').value = currentPolicy
   $('verifyGoal').checked = cfg.verifyGoal === true
   $('incremental').checked = cfg.incremental === true && (vision || desktop === cfg.desktop)
   $('continuous').checked = cfg.continuous === true && vision
@@ -1297,6 +1276,7 @@ if (native) {
     $('connectionError').hidden = true
     const desktop = $('target').value === 'desktop'
     const selection = region
+    const displayId = selectedDisplayId
     const brain = $('brain').value
     try {
       if (op === 'testConnection') {
@@ -1325,6 +1305,7 @@ if (native) {
       configure(caps.settings)
       showSettings(desktop)
       region = selection
+      selectedDisplayId = displayId
       $('brain').value = brain
       // A saved connection exposes one provider only. Keep the session local until explicit consent.
       $('mode').value =
@@ -1453,8 +1434,11 @@ $('apply').onclick = async () => {
   try {
     const choice = $('mode').value
     const verifyGoal = !$('verifyGoalBox').hidden && $('verifyGoal').checked
-    const axTree = !$('axBox').hidden && $('axTree').checked
-    const continuous = !axTree && !verifyGoal && canRunSteps() && $('continuous').checked
+    const axTree = !$('axBox').hidden && !$('axTree').disabled && $('axTree').checked
+    const continuous = !verifyGoal && canRunSteps() && $('continuous').checked
+    const brain = $('brainBox').hidden ? 'single' : $('brain').value
+    const rawPolicy = !$('askPolicyBox').hidden ? $('askPolicy').value : 'always'
+    const askPolicy = brain === 'dual' && rawPolicy === 'turbo' ? 'smart' : rawPolicy
     await call('configure', {
       displayId: selectedDisplayId,
       region,
@@ -1466,25 +1450,21 @@ $('apply').onclick = async () => {
       modelSlot: ['alternate', 'deepseek', 'valen', 'anthropic', 'chat'].includes(choice)
         ? choice
         : 'primary',
-      brain: $('brainBox').hidden ? 'single' : $('brain').value,
+      brain,
       speed: $('speed').value,
       instructions: $('instructions').value,
       guide: $('guide').checked,
-      fastClicks: !$('fastBox').hidden && $('fastClicks').checked,
-      taskReview: !$('taskReviewBox').hidden && $('taskReview').checked,
-      autoOrdinary: !$('autoOrdinaryBox').hidden && !$('turbo').checked && $('autoOrdinary').checked,
-      turbo: !$('turboBox').hidden && $('turbo').checked,
+      askPolicy,
       axTree,
       continuous,
       prelocate: !axTree && continuous && canPrelocate() && $('prelocate').checked,
-      ...(continuous && { countdown: false }),
+      countdown: false,
       verifyGoal,
-      incremental: !axTree && !verifyGoal && !$('incrementalBox').hidden && $('incremental').checked,
+      incremental: !verifyGoal && !$('incrementalBox').hidden && $('incremental').checked,
     })
-    if (!$('taskReviewBox').hidden)
-      localStorage.setItem('groupKeyboardApproval', $('taskReview').checked ? 'on' : 'off')
-    if (!$('autoOrdinaryBox').hidden && !$('turbo').checked)
-      localStorage.setItem('autoOrdinary', $('autoOrdinary').checked ? 'on' : 'off')
+    if (!$('askPolicyBox').hidden && (askPolicy === 'always' || askPolicy === 'smart')) {
+      saveAskPolicy(askPolicy)
+    }
     if (!$('moveTakeoverBox').hidden)
       localStorage.setItem('moveTakeover', $('moveTakeover').checked ? 'on' : 'off')
     if (!$('launch').hidden && !cfg.desktop) launch.show(false)
@@ -1497,7 +1477,7 @@ $('apply').onclick = async () => {
       $('launchError').scrollIntoView({ block: 'nearest' })
     }
   } finally {
-    $('apply').disabled = false
+    $('apply').disabled = $('target').value === 'desktop' && selectedDisplayId === ''
   }
 }
 
@@ -1507,6 +1487,7 @@ function changeRoute() {
   if (vision) $('speed').value = 'fast'
   $('incremental').checked = $('continuous').checked = vision
   $('axTree').checked = false
+  if ($('askPolicy').value === 'turbo') $('askPolicy').value = preferredAskPolicy()
   notice()
 }
 
@@ -1514,58 +1495,44 @@ $('fastVoice').onclick = () => {
   if ($('fastVoice').hidden) return
   $('speed').value = 'fast'
   $('incremental').checked = true
-  $('axTree').checked = false
   notice()
   $('incremental').focus({ preventScroll: true })
   $('incrementalBox').scrollIntoView({ block: 'nearest' })
 }
 $('axTree').onchange = () => {
-  if ($('axTree').checked) {
-    $('incremental').checked = false
-    $('continuous').checked = false
-    $('prelocate').checked = false
-  }
+  if ($('axTree').checked) $('prelocate').checked = false
   notice()
 }
 for (const id of ['incremental', 'continuous']) {
-  $(id).onchange = () => {
-    if ($(id).checked) $('axTree').checked = false
-    notice()
-  }
+  $(id).onchange = notice
 }
 $('speed').onchange = notice
 function changeScope() {
   if (visionProfile($('mode').value)?.textOnly) $('incremental').checked = false
-  $('axTree').checked = false
+  revokeScopeConsent($('axTree'), $('askPolicy'), $('prelocate'))
   notice()
 }
 $('mode').onchange = changeRoute
 for (const id of ['target', 'localOcr']) $(id).onchange = changeScope
 $('display').onchange = () => {
-  const displays = Array.isArray(caps.displays) ? caps.displays : []
-  const chosen = displays.find((d) => String(d.id) === $('display').value)
-  selectedDisplayId = chosen ? chosen.id : null
+  selectedDisplayId = $('display').value
   region = null
   changeScope()
 }
 $('moveTakeover').onchange = notice
 $('brain').onchange = () => {
   $('axTree').checked = false
+  if ($('brain').value === 'dual' && $('askPolicy').value === 'turbo') {
+    $('askPolicy').value = preferredAskPolicy()
+  }
   notice()
 }
-for (const id of ['fastClicks', 'taskReview', 'verifyGoal', 'quick']) $(id).onchange = notice
-$('autoOrdinary').onchange = () => {
-  if ($('autoOrdinary').checked) $('turbo').checked = false
-  notice()
-}
-$('turbo').onchange = () => {
-  if ($('turbo').checked) $('autoOrdinary').checked = false
-  notice()
-}
+for (const id of ['askPolicy', 'verifyGoal', 'quick']) $(id).onchange = notice
 $('instructions').oninput = notice
 $('guide').onchange = () => {
   $('continuous').checked = false
   $('axTree').checked = false
+  if ($('askPolicy').value === 'turbo') $('askPolicy').value = preferredAskPolicy()
   notice()
 }
 for (const id of ['config', 'more']) $(id).onclick = () => showSettings()
@@ -1583,7 +1550,7 @@ $('guideDesktop').onclick = () => {
   $('target').value = 'desktop'
   $('mode').value = 'local'
   $('guide').checked = true
-  $('localOcr').checked = $('fastClicks').checked = false
+  $('localOcr').checked = false
   $('modelHelp').open = false
   $('advanced').open = true
   notice()
@@ -1640,13 +1607,17 @@ $('panelBrain').onclick = () => {
   if (!settingsOpen) showSettings()
   $('brain').focus()
 }
-$('panelTurbo').onclick = () => {
-  if (!cfg.desktop || cfg.brain === 'dual' || cfg.guide) return
-  const nextTurbo = !cfg.turbo
+$('panelPolicy').onchange = () => {
+  if (!cfg.desktop || cfg.guide) return
+  const raw = $('panelPolicy').value
+  const nextPolicy = cfg.brain === 'dual' && raw === 'turbo' ? 'smart' : raw
+  if (nextPolicy === 'always' || nextPolicy === 'smart') saveAskPolicy(nextPolicy)
   call('configure', {
     ...cfg,
-    turbo: nextTurbo,
-    autoOrdinary: nextTurbo ? false : preferredAutoOrdinary(),
+    askPolicy: nextPolicy,
+    turbo: nextPolicy === 'turbo',
+    autoOrdinary: nextPolicy === 'smart',
+    countdown: false,
   }).catch(report)
 }
 $('stop').onclick = () => call('stop')

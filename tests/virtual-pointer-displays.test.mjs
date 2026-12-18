@@ -817,6 +817,23 @@ test('Regression 2: post-hold observe catches stateful keystrokes and mid-hold m
   }
 })
 
+test('OCR click rechecks the label after hover and releases the cursor without pressing a changed target', async (t) => {
+  const { state, control } = makeHarness(t, {
+    callbacks: {
+      async locate() {
+        if (state.events.some(([name]) => name === 'move')) throw Error('Save replaced by popup')
+        return { x: 500, y: 500 }
+      },
+    },
+  })
+  await assert.rejects(
+    control.perform({ name: 'click', x: 500, y: 500, [ocrTarget]: 'Save' }, { speed: 'fast' }, new AbortController().signal),
+    /Save replaced by popup/,
+  )
+  assert.deepEqual(state.events.map(([name]) => name), ['move', 'move'])
+  assert.equal(control.lastBorrowMetrics.returned, true)
+})
+
 test('Regression 3: async pre-checks (OCR / macOS activate) cancel if user moves cursor, and macOS heldMask never masks physical left button', async (t) => {
   // 3a. Large cursor movement during verifyOcrClick cancels click BEFORE borrowing cursor (0 moves, 0 presses).
   {
