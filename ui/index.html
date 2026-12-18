@@ -89,6 +89,8 @@
         </div>
         <div id="launchPermissions" class="launchNote"></div>
         <label id="launchGuideRow" class="launchCheck"><input type="checkbox" id="launchGuide" autocomplete="off">只标注，不操作</label>
+        <label id="launchAutoOrdinaryRow" class="launchCheck" hidden><input type="checkbox" id="launchAutoOrdinary" autocomplete="off">自动执行常规操作（仅发送与高风险前确认）</label>
+        <label id="launchTurboRow" class="launchCheck launchTurbo" hidden><input type="checkbox" id="launchTurbo" autocomplete="off">Turbo 全自动（含发送与 Enter，仅本次生效）</label>
         <details id="launchOptions">
           <summary>执行选项</summary>
           <div role="group" aria-label="执行模式" class="launchModes">
@@ -98,7 +100,6 @@
           <p id="brainHint" aria-live="polite"></p>
           <label id="launchPrelocateRow" class="launchCheck"><input type="checkbox" id="launchPrelocate" autocomplete="off">开麦时先发一张主屏截图给 DeepSeek，提前定位控件</label>
           <label id="launchAxRow" class="launchCheck" hidden><input type="checkbox" id="launchAx" autocomplete="off">同时共享当前窗口可见控件信息（辅助功能）</label>
-          <label id="launchAutoOrdinaryRow" class="launchCheck" hidden><input type="checkbox" id="launchAutoOrdinary" autocomplete="off">自动执行常规操作（仅发送与高风险前确认）</label>
         </details>
         <p id="launchDisclosure"></p>
         <input id="quickCommand" type="text" placeholder="输入第一条桌面指令（可选）" aria-label="桌面指令" maxlength="2500" autocomplete="off" hidden>
@@ -246,6 +247,7 @@
         <label class="setting" id="ocrBox" for="localOcr" hidden>本地文字定位<input type="checkbox" id="localOcr"></label>
         <label class="setting" for="guide">只标注，不操作<input type="checkbox" id="guide"></label>
         <label class="setting" id="autoOrdinaryBox" hidden for="autoOrdinary">自动执行常规操作（仅发送与高风险前确认）<input type="checkbox" id="autoOrdinary"></label>
+        <label class="setting turboSetting" id="turboBox" hidden for="turbo">Turbo 全自动（含发送与 Enter，仅本次生效）<input type="checkbox" id="turbo" autocomplete="off"></label>
         <label class="setting" id="taskReviewBox" hidden for="taskReview">合并确认连续键盘输入<input type="checkbox" id="taskReview"></label>
         <label class="setting" id="fastBox" hidden for="fastClicks">允许普通单击免确认<input type="checkbox" id="fastClicks"></label>
         <label class="setting" id="verifyGoalBox" hidden for="verifyGoal">用决策模型核对任务结果<input type="checkbox" id="verifyGoal"></label>
@@ -290,6 +292,7 @@
         <span id="grip"><i data-icon="drag"></i></span>
         <i class="dot"></i><span id="scope">主屏幕</span>
         <button id="panelBrain" title="切换执行模式" hidden></button>
+        <button id="panelTurbo" title="切换 Turbo 全自动（含发送与 Enter，仅本次生效）" aria-pressed="false" hidden>Turbo</button>
         <button id="erase" title="清除标注"><i data-icon="eraser"></i></button>
         <button id="leave" title="退出控制">退出 <kbd>Esc ×2</kbd></button>
       </div>
