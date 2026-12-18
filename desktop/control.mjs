@@ -164,7 +164,10 @@ export class Control {
       const emit = (p) => {
         this.observe()
         signal.throwIfAborted()
-        if (dragging) guard(p)
+        if (dragging) {
+          guard(p)
+          if (verifyAx?.checkProtected?.(p)) throw Error('落点位于受保护区域，已取消点击')
+        }
         this.synthetic = [...(this.synthetic ?? []).slice(-5), { ...p, time: performance.now() }]
         this.driver.move(p, dragging)
       }
@@ -244,6 +247,9 @@ export class Control {
       this.assertDisplay()
       guard(this.sample)
       if (verifyAx?.checkProtected?.(this.sample)) throw Error('落点位于受保护区域，已取消点击')
+      if (a.name === 'drag' && verifyAx?.checkProtectedDrag?.(this.sample, toPoint({ x: a.x2, y: a.y2 }, this.area))) {
+        throw Error('落点位于受保护区域，已取消点击')
+      }
       if (this.sample.buttons) throw Error('请先松开鼠标按键')
       if (activatedOwner) {
         if (this.driver.foreground() !== activatedOwner) throw Error('无法确认目标窗口，已取消输入')
@@ -278,6 +284,9 @@ export class Control {
         this.assertDisplay()
         guard(this.sample)
         if (verifyAx?.checkProtected?.(this.sample)) throw Error('落点位于受保护区域，已取消点击')
+      if (a.name === 'drag' && verifyAx?.checkProtectedDrag?.(this.sample, toPoint({ x: a.x2, y: a.y2 }, this.area))) {
+        throw Error('落点位于受保护区域，已取消点击')
+      }
         if (this.sample.buttons) throw Error('请先松开鼠标按键')
         if (targetPoint && distance(targetPoint, this.sample) > 3) throw Error('指针偏离目标，已停止')
         if (activatedOwner && this.driver.foreground() !== activatedOwner) {

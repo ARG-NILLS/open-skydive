@@ -4,7 +4,7 @@ import http from 'node:http'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Control } from '../desktop/control.mjs'
 import { createMacAxReader } from '../desktop/ax-macos.mjs'
-import { captureDesktopSample, observeDesktopFrame } from '../desktop/ax.mjs'
+import { captureDesktopSample, isEligibleAxPlan, observeDesktopFrame } from '../desktop/ax.mjs'
 import { visualEvidence } from '../desktop/capture.mjs'
 import { loadConfig, selectModel } from '../desktop/config.mjs'
 import { buildDeciders, configureExecution } from '../desktop/decision-provider.mjs'
@@ -1460,4 +1460,52 @@ test('Control.perform on macOS activates the clicked window before posting point
     )
     assert.equal(state.events.filter((e) => e[0] === 'button').length, 0)
   }
+})
+
+test('streaming AX remains enabled for voice steps and tails but excludes prelocate, landmarks and dual', () => {
+  const baseCfg = {
+    desktop: true,
+    axTree: true,
+    mode: 'vision',
+    brain: 'single',
+    modelSlot: 'deepseek',
+    incremental: true,
+    continuous: true,
+    prelocate: false,
+    localOcr: false,
+  }
+  assert.equal(isEligibleAxPlan({ config: baseCfg, voice: true }, { textOnly: false }), true)
+  assert.equal(isEligibleAxPlan({ config: baseCfg, voice: true, flow: { tail: { goal: 'type hi' } } }, { textOnly: false }), true)
+  assert.equal(isEligibleAxPlan({ config: { ...baseCfg, prelocate: true } }, { textOnly: false }), false)
+  assert.equal(isEligibleAxPlan({ config: { ...baseCfg, brain: 'dual' } }, { textOnly: false }), false)
+  assert.equal(isEligibleAxPlan({ config: baseCfg, landmarks: [{ x: 1, y: 1 }] }, { textOnly: false }), false)
+  assert.equal(isEligibleAxPlan({ config: baseCfg, voice: true, flow: { started: true } }, { textOnly: false }), true)
+})
+
+test('Control.perform blocks drag crossing or ending inside protectedRects', async (t) => {
+  const { state, control } = harness(t, { os: 'darwin' })
+  const ctx = createAxContext({
+    observationId: 'obs-drag-prot',
+    windowId: '10:1',
+    scope: { area: { x: 0, y: 0, width: 1000, height: 1000 } },
+    candidates: [],
+    bindings: {},
+    protectedRects: [{ rawRect: { x: 450, y: 450, width: 100, height: 100 } }],
+  })
+  const verifyAx = {
+    checkProtected: (pt) => ctx.hitsProtected(pt),
+    checkProtectedDrag: (start, end) => ctx.hitsProtectedDrag(start, end),
+  }
+  await assert.rejects(
+    control.perform(
+      { name: 'drag', x: 200, y: 500, x2: 800, y2: 500 },
+      { guide: false, speed: 'fast' },
+      new AbortController().signal,
+      undefined,
+      undefined,
+      verifyAx,
+    ),
+    /受保护区域/,
+  )
+  assert.equal(state.events.filter((e) => e[0] === 'button').length, 0)
 })
