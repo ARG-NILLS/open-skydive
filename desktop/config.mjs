@@ -54,6 +54,9 @@ export function loadConfig(file, env = process.env) {
   const chatModel = customChat
     ? opts.CHAT_MODEL?.trim() || 'qwen2.5vl'
     : opts.OPENROUTER_MODEL?.trim() || 'anthropic/claude-sonnet-4.5'
+  const codexEnabled = opts.SKYDIVE_CODEX_ENABLED === '1'
+  const codexModel = opts.SKYDIVE_CODEX_MODEL?.trim() || ''
+  const codexEffort = opts.SKYDIVE_CODEX_EFFORT?.trim() || 'low'
   return {
     responses,
     ...profile(model),
@@ -66,6 +69,9 @@ export function loadConfig(file, env = process.env) {
     chatUrl,
     chatKey,
     chatModel,
+    codexEnabled,
+    codexModel,
+    codexEffort,
     valenUrl,
     valenModel,
     valenKey: opts.VALEN_API_KEY?.trim() || '',
@@ -95,6 +101,7 @@ export function defaultVisionSlot(config) {
   if (config.token && config.alternate && !config.alternate.textOnly) return 'alternate'
   if (config.anthropicKey) return 'anthropic'
   if (chatReady(config)) return 'chat'
+  if (config.codexEnabled) return 'codex'
   return null
 }
 
@@ -132,6 +139,13 @@ export function selectModel(config, slot = 'primary') {
       textOnly: false,
       deepseekKey: config.deepseekKey,
     }
+  if (slot === 'codex' && config.codexEnabled)
+    return {
+      model: config.codexModel || 'codex',
+      textOnly: false,
+      codex: true,
+      effort: config.codexEffort || 'low',
+    }
   throw Error('所选模型未配置，请检查设置')
 }
 
@@ -157,6 +171,9 @@ export function modelMenu(config) {
     }),
     ...(config.deepseekKey && {
       deepseek: { ...describe(selectModel(config, 'deepseek')), endpoint: 'https://api.deepseek.com' },
+    }),
+    ...(config.codexEnabled && {
+      codex: { ...describe(selectModel(config, 'codex')), endpoint: 'Codex CLI (local)' },
     }),
     endpoint: config.responses.origin,
   }

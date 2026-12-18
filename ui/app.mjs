@@ -236,7 +236,7 @@ function report(e) {
 function modeChoice(settings) {
   if (
     settings.mode === 'vision' &&
-    ['alternate', 'deepseek', 'valen', 'anthropic', 'chat'].includes(settings.modelSlot)
+    ['alternate', 'deepseek', 'valen', 'anthropic', 'chat', 'codex'].includes(settings.modelSlot)
   )
     return settings.modelSlot
   return settings.mode
@@ -244,7 +244,7 @@ function modeChoice(settings) {
 
 function visionProfile(choice) {
   if (choice === 'vision') return caps
-  if (['alternate', 'deepseek', 'valen', 'anthropic', 'chat'].includes(choice)) return caps[choice]
+  if (['alternate', 'deepseek', 'valen', 'anthropic', 'chat', 'codex'].includes(choice)) return caps[choice]
 }
 
 function refreshPreset() {
@@ -422,7 +422,7 @@ function notice() {
     incrementalOptions(model, desktop)
   }
   const axEndpoint = model
-    ? ['deepseek', 'valen', 'anthropic', 'chat'].includes(mode)
+    ? ['deepseek', 'valen', 'anthropic', 'chat', 'codex'].includes(mode)
       ? model.endpoint
       : caps.endpoint
     : ''
@@ -465,7 +465,7 @@ function notice() {
         : '将获得鼠标及键盘控制权。移动鼠标可接管，1 秒内双按 Esc 退出。',
     )
   if (model) {
-    const endpoint = ['deepseek', 'valen', 'anthropic', 'chat'].includes(mode)
+    const endpoint = ['deepseek', 'valen', 'anthropic', 'chat', 'codex'].includes(mode)
       ? model.endpoint
       : caps.endpoint
     const recipient =
@@ -475,7 +475,11 @@ function notice() {
           ? 'Anthropic (' + endpoint + ')'
           : mode === 'valen'
             ? 'Valen-Decision (' + endpoint + ')'
-            : endpoint
+            : mode === 'codex'
+              ? en
+                ? 'your Codex account (isolated local Codex CLI)'
+                : '你的 Codex 账号（隔离本机 Codex CLI）'
+              : endpoint
     if (model.textOnly) {
       const data = desktop
         ? en
@@ -534,6 +538,12 @@ function notice() {
       en
         ? 'No API key required on the default endpoint. High-risk clicks (send, delete, pay, credentials) always require approval.'
         : '默认免费接口无需 API 密钥。发送、删除、付款或凭据等高风险点击始终需要确认。',
+    )
+  if (mode === 'codex')
+    parts.push(
+      en
+        ? 'Uses your signed-in Codex account through an isolated read-only local Codex CLI session with no API key required on verified versions.'
+        : '通过隔离只读的本机 Codex CLI 使用已登录 Codex 账号，在已验证版本下免填 API 密钥。',
     )
   if (mode === 'deepseek' || mode === 'anthropic' || (mode === 'chat' && !model?.local))
     parts.push(t('可能产生 API 费用。连接失败时不会切换到其他服务。'))
@@ -968,7 +978,7 @@ function refreshModels() {
   const label = (profile) => (profile.textOnly ? 'OCR · ' : en ? 'Vision · ' : '视觉 · ') + profile.model
   primary.textContent = caps.vision ? label(caps) : t('视觉模型')
   if (caps.vision && caps.alternate) primary.after(new Option(label(caps.alternate), 'alternate'))
-  for (const provider of ['valen', 'anthropic', 'chat', 'deepseek']) {
+  for (const provider of ['valen', 'anthropic', 'chat', 'deepseek', 'codex']) {
     const option = $('mode').querySelector('[value=' + provider + ']')
     option.hidden = option.disabled = !caps[provider]
     if (caps[provider])
@@ -985,7 +995,11 @@ function refreshModels() {
             ? 'Claude · ' + caps.anthropic.model
             : provider === 'chat'
               ? (caps.chat.local ? (en ? 'Local · ' : '本地 · ') : 'Chat · ') + caps.chat.model
-              : t('DeepSeek 视觉') + ' · ' + caps.deepseek.model
+              : provider === 'codex'
+                ? caps.codex.model && caps.codex.model !== 'codex'
+                  ? 'Codex · ' + caps.codex.model
+                  : 'Codex'
+                : t('DeepSeek 视觉') + ' · ' + caps.deepseek.model
   }
   const { source, canPersist, unreadable } = caps.connection
   $('unlockConnection').hidden = source !== 'locked'
@@ -1006,7 +1020,7 @@ function refreshModels() {
             ? en
               ? 'This session'
               : '仅本次'
-            : caps.vision || caps.deepseek || caps.anthropic || caps.chat
+            : caps.vision || caps.deepseek || caps.anthropic || caps.chat || caps.codex
               ? en
                 ? 'From environment'
                 : '来自环境配置'
@@ -1101,7 +1115,7 @@ if (native) {
         if (provider) {
           $('provider').value = provider
           $('provider').onchange()
-          $({ deepseek: 'apiKey', openai: 'openaiModel', proxy: 'baseUrl' }[provider]).focus()
+          $({ deepseek: 'apiKey', openai: 'openaiModel', proxy: 'baseUrl', codex: 'modelId' }[provider] || 'provider').focus()
         } else {
           $('provider').focus()
         }
@@ -1136,6 +1150,7 @@ if (native) {
   $('openaiModel').onchange = showModelInput
   function updateProtocol() {
     const provider = $('provider').value
+    const codex = provider === 'codex'
     const custom = provider === 'proxy'
     const customChat = custom && $('apiProtocol').value === 'chat'
     const localChat = provider === 'ollama' || provider === 'lmstudio'
@@ -1144,19 +1159,103 @@ if (native) {
       $('secondModel').disabled =
         !(provider === 'openai' || (custom && !customChat))
     const imageTest = provider === 'openai' || provider === 'deepseek' || customChat
-    $('testNote').textContent = imageTest
-      ? t('测试只发送内置图片和固定短文本，可能产生 API 费用。')
-      : localChat
-        ? t('请使用本机地址或内网 IP。测试会发送固定短文本和已填写的密钥。HTTP 为明文传输。')
-        : t('测试会给主模型发送固定短文本，不含画面或声音。可能产生费用。')
+    $('testNote').textContent = codex
+      ? t('测试将在独立只读空目录启动本机 Codex CLI，验证安全隔离、登录状态与内置蓝方块图片识别，不读取用户文件。')
+      : imageTest
+        ? t('测试只发送内置图片和固定短文本，可能产生 API 费用。')
+        : localChat
+          ? t('请使用本机地址或内网 IP。测试会发送固定短文本和已填写的密钥。HTTP 为明文传输。')
+          : t('测试会给主模型发送固定短文本，不含画面或声音。可能产生费用。')
     if (custom) $('testNote').textContent += ' ' + t('请先核对服务地址，测试会将密钥发给该服务。HTTP 为明文传输。')
     if (provider === 'deepseek') $('testNote').textContent += ' ' + t('应用连接后，请先确认画面共享范围。')
   }
   $('apiProtocol').onchange = updateProtocol
   $('createProviderKey').onclick = () => call('openApiKeys', $('provider').value).catch(report)
+  let codexStatusVersion = 0
+  let codexLoggingIn = false
+  async function refreshCodexStatus() {
+    if ($('provider').value !== 'codex') return
+    const version = ++codexStatusVersion
+    const statusText = $('codexStatusText')
+    statusText.dataset.error = 'no'
+    statusText.textContent = t('正在检查本机 Codex CLI…')
+    $('codexLogin').hidden = true
+    $('codexRefresh').disabled = true
+    try {
+      const info = await call('codexStatus')
+      if (version !== codexStatusVersion || $('provider').value !== 'codex') return
+      if (!info?.installed) {
+        statusText.dataset.error = 'yes'
+        statusText.textContent = probeMessage('codexMissing', 'codex')
+      } else if (!info.isolated || info.code === 'codexIsolation') {
+        statusText.dataset.error = 'yes'
+        statusText.textContent = probeMessage('codexIsolation', 'codex')
+      } else if (!info.loggedIn) {
+        statusText.dataset.error = 'yes'
+        statusText.textContent =
+          (en ? `Codex CLI ${info.cliVersion} (isolated) · ` : `Codex CLI ${info.cliVersion}（隔离校验通过）· `) +
+          probeMessage('codexUnauthenticated', 'codex')
+        $('codexLogin').hidden = false
+        $('codexLogin').textContent = t('登录 Codex 账号')
+      } else {
+        const plan = info.planType ? ` (${info.planType})` : ''
+        const def = info.defaultModel ? (en ? `, default: ${info.defaultModel}` : `，默认模型：${info.defaultModel}`) : ''
+        statusText.dataset.error = 'no'
+        statusText.textContent = en
+          ? `Codex CLI ${info.cliVersion} · isolated · signed in${plan}${def} (verified CLI & account; no API key required)`
+          : `Codex CLI ${info.cliVersion} · 只读隔离已验证 · 已登录${plan}${def}（已验证版本与账号，无需填写 API 密钥）`
+        if (!$('modelId').value && info.defaultModel) $('modelId').placeholder = info.defaultModel
+      }
+    } catch {
+      if (version !== codexStatusVersion || $('provider').value !== 'codex') return
+      statusText.dataset.error = 'yes'
+      statusText.textContent = probeMessage('network', 'codex')
+    } finally {
+      if (version === codexStatusVersion) $('codexRefresh').disabled = false
+    }
+  }
+  $('codexRefresh').onclick = () => refreshCodexStatus()
+  $('codexLogin').onclick = async () => {
+    if (codexLoggingIn) {
+      await call('codexCancelLogin').catch(() => {})
+      return
+    }
+    codexLoggingIn = true
+    const statusText = $('codexStatusText')
+    statusText.dataset.error = 'no'
+    statusText.textContent = t('正在等待浏览器完成 Codex 登录…')
+    $('codexLogin').textContent = t('取消登录')
+    $('codexRefresh').disabled = true
+    try {
+      const outcome = await call('codexLogin')
+      if ($('provider').value !== 'codex') return
+      if (outcome?.ok) {
+        await refreshCodexStatus()
+      } else if (outcome?.code === 'cancelled') {
+        statusText.dataset.error = 'no'
+        statusText.textContent = t('已取消 Codex 登录。')
+        $('codexLogin').textContent = t('登录 Codex 账号')
+      } else {
+        statusText.dataset.error = 'yes'
+        statusText.textContent = probeMessage(outcome?.code || 'codexUnauthenticated', 'codex')
+        $('codexLogin').textContent = t('登录 Codex 账号')
+      }
+    } catch (e) {
+      if ($('provider').value === 'codex') {
+        statusText.dataset.error = 'yes'
+        statusText.textContent = connectionMessage(e.message)
+        $('codexLogin').textContent = t('登录 Codex 账号')
+      }
+    } finally {
+      codexLoggingIn = false
+      $('codexRefresh').disabled = false
+    }
+  }
   $('provider').onchange = () => {
     const provider = $('provider').value
     const openai = provider === 'openai'
+    const codex = provider === 'codex'
+    if (!codex && codexLoggingIn) call('codexCancelLogin').catch(() => {})
     resetProbe()
     $('connectionError').hidden = true
     const localChat = provider === 'ollama' || provider === 'lmstudio'
@@ -1182,10 +1281,14 @@ if (native) {
     $('openaiModel').value = DEFAULT_OPENAI_MODEL
     $('modelId').value = fixedModel || defaultModels[provider] || ''
     $('modelId').readOnly = !!fixedModel
+    $('modelId').required = !codex
+    $('modelId').placeholder = codex ? t('可选（留空使用 Codex 默认视觉模型）') : ''
     showModelInput()
     $('secondModel').value = $('apiKey').value = ''
-    $('apiKey').required = !localChat
+    $('apiKeyLabel').hidden = $('apiKey').hidden = $('apiKey').disabled = codex
+    $('apiKey').required = !localChat && !codex
     $('apiKey').placeholder = openai ? 'sk-…' : localChat ? t('可选（本机或内网无需密钥）') : t('输入新密钥')
+    $('codexPanel').hidden = !codex
     const officialVision = openai || provider === 'deepseek'
     $('providerKeyHelp').hidden = !officialVision
     if (officialVision) {
@@ -1200,6 +1303,7 @@ if (native) {
       $('apiKey').removeAttribute('aria-describedby')
     }
     updateProtocol()
+    if (codex && $('modelHelp').open) refreshCodexStatus()
   }
   $('provider').onchange()
   $('providerForm').oninput = () => {
@@ -1212,8 +1316,11 @@ if (native) {
   }
   $('modelHelp').ontoggle = () => {
     if (!$('modelHelp').open) {
+      if (codexLoggingIn) call('codexCancelLogin').catch(() => {})
       $('apiKey').value = ''
       resetProbe()
+    } else if ($('provider').value === 'codex') {
+      refreshCodexStatus()
     }
   }
   function draft() {
@@ -1400,7 +1507,7 @@ $('apply').onclick = async () => {
       quick: $('quick').checked,
       desktop: $('target').value === 'desktop',
       mode: visionProfile(choice) ? 'vision' : choice,
-      modelSlot: ['alternate', 'deepseek', 'valen', 'anthropic', 'chat'].includes(choice)
+      modelSlot: ['alternate', 'deepseek', 'valen', 'anthropic', 'chat', 'codex'].includes(choice)
         ? choice
         : 'primary',
       brain: $('brainBox').hidden ? 'single' : $('brain').value,

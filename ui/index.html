@@ -68,6 +68,7 @@
         <div class="launchProviders" role="group" aria-label="模型连接">
           <button id="launchOpenAI" type="button" class="outline" aria-controls="launchCredentials">OpenAI</button>
           <button id="launchDeepSeek" type="button" class="outline" aria-controls="launchCredentials">DeepSeek</button>
+          <button id="launchCodex" type="button" class="outline" aria-controls="modelHelp">Codex</button>
           <button id="launchCustom" type="button" class="outline" aria-controls="modelHelp">自定义服务</button>
         </div>
         <div id="launchCredentials">
@@ -166,6 +167,7 @@
           <option value="vision">视觉模型</option>
           <option value="anthropic" disabled hidden>Anthropic Claude</option>
           <option value="chat" disabled hidden>兼容视觉模型</option>
+          <option value="codex" disabled hidden>Codex</option>
         </select></div>
       <div class="setting" id="brainBox" hidden><label for="brain">执行模式</label>
         <select id="brain"><option value="single">单脑</option><option value="dual">双脑</option></select>
@@ -186,6 +188,7 @@
             <option value="openrouter">OpenRouter</option>
             <option value="ollama">Ollama（本地免密）</option>
             <option value="lmstudio">LM Studio（本地免密）</option>
+            <option value="codex">Codex（本机 CLI）</option>
             <option value="proxy">自定义服务</option>
           </select>
           <label id="baseLabel" for="baseUrl" hidden>服务地址</label>
@@ -203,8 +206,16 @@
           <input id="modelId" required maxlength="160" spellcheck="false">
           <label id="secondLabel" for="secondModel">备选模型</label>
           <input id="secondModel" maxlength="160" placeholder="可选">
-          <label for="apiKey">API 密钥</label>
+          <label id="apiKeyLabel" for="apiKey">API 密钥</label>
           <input id="apiKey" type="password" autocomplete="off" spellcheck="false" required maxlength="4096" placeholder="输入新密钥">
+          <div class="wide" id="codexPanel" hidden>
+            <p id="codexStatusText" role="status"></p>
+            <div class="row" id="codexActions">
+              <button id="codexLogin" type="button" class="outline" hidden>登录 Codex 账号</button>
+              <button id="codexRefresh" type="button" class="outline">刷新状态</button>
+            </div>
+            <p id="codexNote">在独立空目录以只读隔离模式调用本机 Codex CLI，不会读取或修改 ~/.codex 配置。</p>
+          </div>
           <div class="wide" id="providerKeyHelp" hidden>
             <p id="providerKeyHint"></p>
             <button id="createProviderKey" class="setupLink" type="button"></button>

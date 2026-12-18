@@ -4,7 +4,7 @@ import { paint } from './art.mjs'
 import { openMic, endMic } from './media.mjs'
 
 const $ = (id) => document.getElementById(id)
-const providerButtons = { launchOpenAI: 'openai', launchDeepSeek: 'deepseek', launchCustom: 'proxy' }
+const providerButtons = { launchOpenAI: 'openai', launchDeepSeek: 'deepseek', launchCodex: 'codex', launchCustom: 'proxy' }
 
 export function preferredBrain() {
   return localStorage.getItem('brain') === 'dual' ? 'dual' : 'single'
@@ -202,12 +202,20 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
       : ready
         ? slot === 'deepseek'
           ? t('DeepSeek 视觉')
-          : model.model
+          : slot === 'codex'
+            ? model.model && model.model !== 'codex'
+              ? 'Codex · ' + model.model
+              : 'Codex'
+            : model.model
         : t('请选择视觉模型')
     const endpoint = ['primary', 'alternate'].includes(slot) ? caps.endpoint : model?.endpoint
     const recipient = needsKey
       ? provider === 'openai' ? 'OpenAI' : 'DeepSeek'
-      : slot === 'deepseek' ? 'DeepSeek (' + endpoint + ')' : endpoint
+      : slot === 'deepseek'
+        ? 'DeepSeek (' + endpoint + ')'
+        : slot === 'codex'
+          ? en ? 'your Codex account (via isolated local Codex CLI)' : '你的 Codex 账号（经隔离本机 Codex CLI）'
+          : endpoint
     const canGuide = needsKey || ready
     $('launchGuideRow').hidden = !canGuide
     if (!canGuide) $('launchGuide').checked = false
@@ -230,8 +238,8 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     const modelLabel = ready ? model?.model || recipient : recipient
     if (guideEnabled) {
       $('launchDisclosure').textContent = en
-        ? `Audio stays local. ${recipient} receives ${axEnabled ? 'commands, recent actions and main screen images' : 'partial transcripts, commands, recent actions and main screen images'}. API fees may apply. Open Skydive will only draw annotations on screen without clicking or typing. Press Esc twice to exit.`
-        : `语音在本机识别。${recipient} 接收${axEnabled ? '指令、近期操作和主屏截图' : '转写片段、指令、近期操作和主屏截图'}，可能计费。Open Skydive 只会在屏幕上绘制标注，不会点击或输入。双按 Esc 退出。`
+        ? `Audio stays local. ${recipient} receives ${axEnabled ? 'commands, recent actions and main screen images' : 'partial transcripts, commands, recent actions and main screen images'}.${slot === 'codex' ? '' : ' API fees may apply.'} Open Skydive will only draw annotations on screen without clicking or typing. Press Esc twice to exit.`
+        : `语音在本机识别。${recipient} 接收${axEnabled ? '指令、近期操作和主屏截图' : '转写片段、指令、近期操作和主屏截图'}${slot === 'codex' ? '。' : '，可能计费。'}Open Skydive 只会在屏幕上绘制标注，不会点击或输入。双按 Esc 退出。`
       if (axEnabled) {
         $('launchDisclosure').textContent +=
           ' ' +
@@ -253,8 +261,8 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
         })
     } else {
       $('launchDisclosure').textContent = en
-        ? `Audio stays local. ${recipient} receives partial transcripts, commands, recent actions and main screen images. API fees may apply. Steps can run as you speak. Press Esc twice to exit.`
-        : `语音在本机识别。${recipient} 接收转写片段、指令、近期操作和主屏截图，可能计费。边说边执行。双按 Esc 退出。`
+        ? `Audio stays local. ${recipient} receives partial transcripts, commands, recent actions and main screen images.${slot === 'codex' ? '' : ' API fees may apply.'} Steps can run as you speak. Press Esc twice to exit.`
+        : `语音在本机识别。${recipient} 接收转写片段、指令、近期操作和主屏截图${slot === 'codex' ? '。' : '，可能计费。'}边说边执行。双按 Esc 退出。`
       const reviewNote = turboEnabled
         ? 'Turbo 全自动已开启（仅本次生效）：文字指令的点击、输入、拖拽、Enter 与发送消息将直接执行；仅高风险与受保护控件仍需确认。'
         : autoOrdinaryEnabled
@@ -467,7 +475,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
   }
   for (const [id, name] of Object.entries(providerButtons)) {
     $(id).onclick = () => {
-      if (name === 'proxy' || $('launchCredentials').hidden) return openSettings(null, name)
+      if (name === 'proxy' || name === 'codex' || $('launchCredentials').hidden) return openSettings(null, name)
       if (provider !== name) {
         provider = name
         $('launchKey').value = ''

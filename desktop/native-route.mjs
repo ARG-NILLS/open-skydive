@@ -4,6 +4,7 @@ import { planValen } from './valen-decision.mjs'
 import { planAnthropic } from './anthropic.mjs'
 import { planChatVision } from './chat-vision.mjs'
 import { planDeepSeek } from './deepseek-vision.mjs'
+import { planCodex } from './codex-planner.mjs'
 import { voiceLabel } from './voice-intent.mjs'
 import { supportsFlow } from './voice-flow.mjs'
 
@@ -14,6 +15,7 @@ const planners = new Map([
   ['anthropic', planAnthropic],
   ['chat', planChatVision],
   ['valen', planValen],
+  ['codex', planCodex],
 ])
 export const AX_VISION_SLOTS = new Set(['primary', 'alternate', 'deepseek', 'anthropic', 'chat'])
 
@@ -26,7 +28,8 @@ export function supportsAxTree({ platform = process.platform, env = process.env 
 export function nativePlanner(slot, provider, screenshotSize) {
   const run = planners.get(slot)
   if (!run || !provider || provider.textOnly) throw Error('所选模型不支持原生视觉')
-  const usesCoordinates = slot === 'primary' || slot === 'alternate' || slot === 'chat' || slot === 'deepseek'
+  const usesCoordinates =
+    slot === 'primary' || slot === 'alternate' || slot === 'chat' || slot === 'deepseek' || slot === 'codex'
   return (task, frame, signal) => {
     const size = usesCoordinates && task.config.desktop && !task.landmarks && !task.verifyingGoal && screenshotSize?.(frame)
     return run(provider, size ? { ...task, screenshotSize: size } : task, frame, signal)

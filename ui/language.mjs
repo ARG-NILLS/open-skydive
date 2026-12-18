@@ -418,6 +418,48 @@ const translations = {
   '指针已偏移，已取消点击': 'Pointer drifted before click. Cancelled.',
   '缺少无障碍命中复检能力，已取消点击': 'Missing accessibility hit-test verification. Click cancelled.',
   '无障碍目标绑定已失效': 'Accessibility target binding expired.',
+  'Codex（本机 CLI）': 'Codex (local CLI)',
+  '登录 Codex 账号': 'Sign in with Codex',
+  取消登录: 'Cancel sign-in',
+  刷新状态: 'Refresh status',
+  '正在检查本机 Codex CLI…': 'Checking local Codex CLI…',
+  '正在等待浏览器完成 Codex 登录…': 'Waiting for Codex sign-in in your browser…',
+  '已取消 Codex 登录。': 'Codex sign-in cancelled.',
+  '可选（留空使用 Codex 默认视觉模型）': 'Optional (leave blank for Codex default vision model)',
+  '测试将在独立只读空目录启动本机 Codex CLI，验证安全隔离、登录状态与内置蓝方块图片识别，不读取用户文件。':
+    'Runs local Codex CLI in an isolated read-only empty directory to verify isolation, sign-in, and built-in image recognition. No user files are read.',
+  '在独立空目录以只读隔离模式调用本机 Codex CLI，不会读取或修改 ~/.codex 配置。':
+    'Runs local Codex CLI in an isolated read-only empty directory. Never reads or modifies ~/.codex.',
+  '未检测到本机 Codex CLI，请先安装后再连接': 'Codex CLI was not found on this machine. Install it first.',
+  'Codex 账号尚未登录，请先在设置中点击登录': 'Codex account is not signed in. Click Sign in with Codex in Settings.',
+  '当前 Codex 账号或套餐不可用，请检查账号状态': 'This Codex account or plan is unavailable. Check your account status.',
+  'Codex 账号已达到用量或频率限制，请稍后重试': 'Codex account usage or rate limit reached. Try again later.',
+  '所选 Codex 模型不支持图片输入，请更换支持视觉的模型':
+    'The selected Codex model does not support image input. Choose a vision-capable model.',
+  '当前 Codex CLI 版本未通过安全隔离校验，已阻止连接':
+    'This Codex CLI version failed runtime isolation checks and was blocked.',
+  'Codex 规划会话尝试调用外部工具，已拦截并中止本轮规划':
+    'Codex planning attempted an unauthorized tool call and was aborted.',
+  '所选 Codex 模型不可用，请检查模型名称': 'The selected Codex model is unavailable. Check the model ID.',
+  'Codex 规划超时，请稍后重试': 'Codex planning timed out. Try again.',
+  'Codex 服务暂不可用，请稍后重试': 'Codex service is temporarily unavailable. Try again later.',
+  'Codex 连接中断或响应异常，请重试': 'Codex connection dropped or returned an invalid response. Retry.',
+  'Codex 没有返回有效的规划结果': 'Codex did not return a valid plan.',
+  '已取消操作。': 'Operation cancelled.',
+  '未检测到本机 Codex CLI。请先安装官方 Codex CLI，再点击刷新或测试。':
+    'Codex CLI was not found on this machine. Install the official Codex CLI, then refresh or test again.',
+  '本机 Codex 尚未登录。请点击“登录 Codex 账号”完成官方登录流程。':
+    'Codex is not signed in yet. Click Sign in with Codex to complete the official sign-in flow.',
+  '当前 Codex 账号或套餐暂不可用，请核对账号状态或改用其他模型连接。':
+    'This Codex account or plan is currently unavailable. Check your account or choose another connection.',
+  'Codex 账号已达到当前用量或频率限制，请稍后再试。':
+    'Your Codex account hit a usage or rate limit. Try again later.',
+  '所选 Codex 模型不支持图片输入，请留空使用默认视觉模型或更换支持图片的模型。':
+    'The selected Codex model does not support image input. Leave blank for the default vision model or choose another model.',
+  '当前 Codex CLI 版本未通过只读隔离校验（可能存在未关闭的工具或 MCP），已保持阻止以保障安全。':
+    'This Codex CLI version failed read-only isolation checks (enabled tools or MCP detected) and stays blocked for safety.',
+  '检测到规划会话尝试调用外部工具，已立即拦截。':
+    'Blocked an unauthorized tool call attempt from the Codex planning session.',
 }
 const setupErrors = {
   'Choose a provider.': '请选择服务商',
@@ -444,6 +486,14 @@ const probeMessages = {
   timeout: '连接超时，请检查网络后重试。',
   network: '无法连接，请检查网络和服务地址。',
   busy: '请等待上一次测试完成。',
+  cancelled: '已取消操作。',
+  codexMissing: '未检测到本机 Codex CLI。请先安装官方 Codex CLI，再点击刷新或测试。',
+  codexUnauthenticated: '本机 Codex 尚未登录。请点击“登录 Codex 账号”完成官方登录流程。',
+  codexAccountUnavailable: '当前 Codex 账号或套餐暂不可用，请核对账号状态或改用其他模型连接。',
+  codexQuota: 'Codex 账号已达到当前用量或频率限制，请稍后再试。',
+  codexNoVision: '所选 Codex 模型不支持图片输入，请留空使用默认视觉模型或更换支持图片的模型。',
+  codexIsolation: '当前 Codex CLI 版本未通过只读隔离校验（可能存在未关闭的工具或 MCP），已保持阻止以保障安全。',
+  codexToolBlocked: '检测到规划会话尝试调用外部工具，已立即拦截。',
 }
 
 export function probeMessage(code, provider) {

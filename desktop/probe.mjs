@@ -2,9 +2,10 @@ import { draftConfig } from './setup.mjs'
 import { selectModel } from './config.mjs'
 import { ANTHROPIC_URL } from './anthropic.mjs'
 import { isDeepSeekVisionModel } from './chat-vision.mjs'
+import { probeCodex } from './codex-planner.mjs'
 
 // A blue square on a light background, generated for the probe.
-const testImage =
+export const testImage =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAAAn0lEQVR42u3cQQ0AIAwEwfOGfyn8CeGBg/6bTrIKRsDm3KeiIAAECBAgQIAAARIgQIAAAQI0HChrtw4QIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAGaCGSwJECAAAECBAgQIAECBAgQIECt+zccnITkRDBVAAAAAElFTkSuQmCC'
 
 const imagePrompt = 'What color is the square? Reply in JSON as {"color":"one lowercase English word"}.'
@@ -225,8 +226,16 @@ async function checkConnection(config, signal, send, { openai, customChat }) {
 }
 
 // Validate the draft without accessing a saved connection, desktop, history, or microphone.
-export async function probeConnection(input, { send = fetch, timeout } = {}) {
+export async function probeConnection(input, { send = fetch, timeout, codex } = {}) {
   const config = draftConfig(input)
+  if (input.provider === 'codex') {
+    return await probeCodex({
+      model: config.codexModel,
+      image: testImage,
+      timeout: timeout ?? 30000,
+      ...codex,
+    })
+  }
   const openai = input.provider === 'openai'
   const customChat = input.provider === 'proxy' && input.protocol === 'chat'
   const controller = new AbortController()
