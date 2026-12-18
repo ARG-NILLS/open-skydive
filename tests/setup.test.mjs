@@ -385,9 +385,10 @@ test('each selected adapter receives only its own credential', () => {
     OPENROUTER_API_KEY: 'chat-secret',
     VALEN_API_KEY: 'valen-secret',
     TYPESAFE_API_KEY: 'verifier-secret',
-    GEMINI_API_KEY: 'retired-secret',
+    GEMINI_API_KEY: 'gemini-secret',
   })
-  assert.doesNotMatch(JSON.stringify(config), /unselected-secret|retired-secret/)
+  assert.doesNotMatch(JSON.stringify(config), /unselected-secret/)
+  assert.equal(config.geminiKey, 'gemini-secret')
   for (const [slot, credential] of [
     ['primary', 'proxy'],
     ['alternate', 'proxy'],

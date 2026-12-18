@@ -8,6 +8,7 @@ import { icons } from './icons.mjs'
 import { ink } from './ink.mjs'
 import { anchors, bounds, canvasControls, perform, setupLab, cancelLab } from './lab.mjs'
 import { createLaunch, preferredAutoOrdinary, preferredBrain, preferredTaskReview, dualDisclosure, axDisclosure, axSlotSupported } from './launch.mjs'
+import { LiveAudioPlayer } from './live-audio.mjs'
 import { openMic, endMic, listMicrophones } from './media.mjs'
 
 const $ = (id) => document.getElementById(id)
@@ -48,8 +49,16 @@ let acting,
   probeVersion = 0,
   voiceState = 'idle',
   updateState = null,
+  liveState = { state: 'disconnected', ready: false, screenSharing: false, speaking: false, micActive: false },
+  liveBusy = false,
+  blockedAudioTurn = '',
   hideTimer,
   countdownTimer
+const liveAudio = new LiveAudioPlayer(undefined, {
+  onIdle(meta) {
+    if (native) call('livePlaybackEnded', meta).catch(() => {})
+  },
+})
 const local = native
   ? null
   : new Session(
@@ -387,6 +396,7 @@ function configure(settings) {
   $('ink').replaceChildren()
   closeSettings()
   render({ phase: 'idle' })
+  refreshLive()
   if (cfg.desktop && cfg.axTree) reserveAxDock()
   if (cfg.desktop || leaving) launch?.show(leaving && desktopFromLaunch && cfg.mode === 'local', 'desktop')
   if ($('launch').hidden) field.focus({ preventScroll: true })
@@ -624,6 +634,7 @@ function closeSettings() {
   $('launch').inert = false
   resetProbe()
   $('modelHelp').open = false
+  $('liveBox').open = false
   $('apiKey').value = ''
   $('connectionError').hidden = true
   $('settings').hidden = true
@@ -824,6 +835,41 @@ function event(op, data) {
       break
     case 'updateStatus':
       refreshUpdate(data)
+      break
+    case 'liveState':
+      liveState = data || { state: 'disconnected', ready: false, screenSharing: false, speaking: false, micActive: false }
+      if (!liveState.ready) {
+        blockedAudioTurn = ''
+        liveAudio.stop()
+      } else if (blockedAudioTurn && `${liveState.sessionId || ''}:${liveState.turnId || ''}` !== blockedAudioTurn) {
+        blockedAudioTurn = ''
+      }
+      refreshLive()
+      break
+    case 'liveAudioChunk':
+      if (
+        liveState.ready &&
+        data &&
+        data.sessionId === liveState.sessionId &&
+        data.turnId === liveState.turnId &&
+        `${data.sessionId || ''}:${data.turnId || ''}` !== blockedAudioTurn
+      ) {
+        liveAudio.enqueue(data)
+      }
+      break
+    case 'liveAudioStop':
+      if (liveState.sessionId && liveState.turnId) {
+        blockedAudioTurn = `${liveState.sessionId}:${liveState.turnId}`
+      }
+      liveAudio.stop()
+      break
+    case 'liveTranscript':
+      if (liveState.ready && data?.text && phase !== 'review') {
+        const prefix = data.role === 'user' ? (en ? 'Live you · ' : '实时语音 · ') : (en ? 'Live · ' : 'Gemini Live · ')
+        $('feedback').hidden = false
+        $('feedback').dataset.phase = phase === 'idle' ? 'done' : phase
+        $('status').textContent = prefix + data.text
+      }
       break
   }
 }
@@ -1028,7 +1074,70 @@ function refreshModels() {
       ? ' Saving or unlocking may ask for Keychain access.'
       : '保存或解锁时，系统可能会请求访问钥匙串。'
   refreshVoice()
+  refreshLive()
   refreshUpdate()
+}
+
+function refreshLive() {
+  const box = $('liveBox')
+  const pill = $('panelLive')
+  if (!native) {
+    box.hidden = pill.hidden = true
+    return
+  }
+  box.hidden = false
+  const info = caps.geminiLive || { configured: false, model: 'gemini-live-1', endpoint: 'https://generativelanguage.googleapis.com' }
+  const connected = liveState.ready === true
+  const connecting = liveState.state === 'connecting'
+  const sharing = connected && liveState.screenSharing === true
+  const speaking = connected && liveState.speaking === true
+  const area = cfg.desktop ? (cfg.region ? (en ? 'the selected region' : '所选区域') : t('整个主屏')) : t('桌面选区')
+  $('liveDisclosure').textContent = en
+    ? `Off by default. Starting Live Voice streams continuous 16 kHz microphone audio to Google Gemini (${info.endpoint}, ${info.model}); API charges may apply. Screen sharing of ${area} (with the assistant panel masked) stays off unless you enable it separately. Without screen sharing, Live is voice-only and never executes desktop input. Local mode never falls back to cloud Live.`
+    : `默认关闭。开启实时语音后会向 Google Gemini（${info.endpoint}，${info.model}）持续传输 16kHz 麦克风音频，可能产生 API 费用。${area}画面（已遮罩助手面板）需另行开启后才会发送；未开启画面共享时仅语音对话，禁止执行桌面输入。本地模式失败时不会自动切换到云端 Live。`
+  $('liveBadge').textContent = sharing
+    ? t('已连接 · 画面共享')
+    : connected
+      ? t('已连接 · 仅语音')
+      : connecting
+        ? t('连接中…')
+        : t('未开启')
+  $('liveStatus').textContent = sharing
+    ? t('实时语音 + 画面共享已开启')
+    : connected
+      ? t('实时语音已连接（仅语音）')
+      : connecting
+        ? t('正在连接 Gemini Live…')
+        : t('未连接')
+  const toggle = $('liveVoiceToggle')
+  toggle.textContent = t(connected || connecting ? '关闭实时语音' : '开启实时语音')
+  toggle.disabled = liveBusy || (!connected && !connecting && !info.configured)
+  $('liveInterrupt').hidden = !speaking
+  const screenToggle = $('liveScreenToggle')
+  const canShareScreen = cfg.desktop && (cfg.mode === 'vision' || cfg.guide)
+  screenToggle.checked = sharing
+  screenToggle.disabled = liveBusy || !connected || !canShareScreen
+  const note = $('liveNote')
+  if (!info.configured) {
+    note.textContent = t('请先配置 Gemini API 密钥，再开启 Gemini Live。')
+  } else if (!connected) {
+    note.textContent = t('开启实时语音后可语音对话；如需查看画面并执行受控桌面动作，请另行勾选画面共享。')
+  } else if (!cfg.desktop) {
+    note.textContent = t('当前未开启桌面控制或标注，仅允许语音对话，不会发送画面或执行桌面输入。')
+  } else if (!canShareScreen) {
+    note.textContent = t('纯本地模式下禁止开启云端画面共享，请切换到视觉模式或开启仅标注模式。')
+  } else if (!sharing) {
+    note.textContent = t('当前为纯语音对话模式，缺少画面观察证据时禁止执行桌面动作。')
+  } else {
+    note.textContent = t('正在共享所选画面（已遮罩助手面板），动作仍走会话核验与审批。插话或按 Esc 立即停止播报并作废待执行动作。')
+  }
+  pill.hidden = !connected
+  pill.textContent = speaking
+    ? t('Live · 播报中')
+    : sharing
+      ? t('Live · 画面')
+      : t('Live · 语音')
+  pill.dataset.speaking = String(speaking)
 }
 
 function refreshUpdate(next = updateState) {
@@ -1347,6 +1456,73 @@ if (native) {
     $('updateBox').scrollIntoView({ block: 'center' })
     if (!$('applyUpdate').hidden) $('applyUpdate').focus()
   }
+  $('liveVoiceToggle').onclick = async () => {
+    if (liveBusy) return
+    liveBusy = true
+    refreshLive()
+    try {
+      if (liveState.ready || liveState.state === 'connecting') {
+        liveAudio.stop()
+        endMic()
+        await call('liveStop')
+      } else {
+        const res = await call('liveStart', { consent: true })
+        if (res?.sampleRate) {
+          await openMic(res.sampleRate, {
+            deviceId: micDeviceId,
+            onFallback() {
+              micDeviceId = ''
+              saveMicDeviceId('')
+              $('micDevice').value = ''
+            },
+            onEnded: () => {
+              liveAudio.stop()
+              call('liveStop').catch(() => {})
+            },
+          })
+        }
+      }
+    } catch (e) {
+      liveAudio.stop()
+      endMic()
+      await call('liveStop').catch(() => {})
+      report(e)
+    } finally {
+      liveBusy = false
+      refreshLive()
+    }
+  }
+  $('liveScreenToggle').onchange = async () => {
+    const want = $('liveScreenToggle').checked
+    liveBusy = true
+    refreshLive()
+    try {
+      const next = await call('liveScreenShare', { enabled: want, consent: want })
+      if (next) liveState = { ...liveState, ...next }
+    } catch (e) {
+      $('liveScreenToggle').checked = false
+      report(e)
+    } finally {
+      liveBusy = false
+      refreshLive()
+    }
+  }
+  $('liveInterrupt').onclick = () => {
+    if (liveState.sessionId && liveState.turnId) blockedAudioTurn = `${liveState.sessionId}:${liveState.turnId}`
+    liveAudio.stop()
+    call('liveInterrupt').catch(report)
+  }
+  $('panelLive').onclick = () => {
+    if (liveState.speaking) {
+      if (liveState.sessionId && liveState.turnId) blockedAudioTurn = `${liveState.sessionId}:${liveState.turnId}`
+      liveAudio.stop()
+      call('liveInterrupt').catch(report)
+      return
+    }
+    if (!settingsOpen) showSettings()
+    $('liveBox').open = true
+    $('liveBox').scrollIntoView({ block: 'center' })
+  }
   $('setupVoice').onclick = openSpeechSetup
   $('micDevice').onchange = () => {
     micDeviceId = $('micDevice').value
@@ -1580,7 +1756,7 @@ for (const b of $('ideas').children) b.onclick = () => submit(b.dataset.prompt)
 document.addEventListener('pointerdown', (e) => {
   if (
     settingsOpen &&
-    !e.target.closest('#settings,#config,#connection,#computer,#more,#launchSettings,#panelBrain,#updateBadge')
+    !e.target.closest('#settings,#config,#connection,#computer,#more,#launchSettings,#panelBrain,#panelLive,#updateBadge')
   )
     closeSettings()
 })

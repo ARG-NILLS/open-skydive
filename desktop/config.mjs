@@ -2,6 +2,7 @@ import { parseEnv } from 'node:util'
 import { readFileSync } from 'node:fs'
 import { DEFAULT_VALEN_MODEL, DEFAULT_VALEN_URL } from './valen-decision.mjs'
 import { DEFAULT_ANTHROPIC_MODEL } from './anthropic.mjs'
+import { DEFAULT_GEMINI_LIVE_MODEL, GEMINI_LIVE_ORIGIN } from './gemini-live.mjs'
 import { isLoopbackUrl, isPrivateNetworkUrl } from './chat-vision.mjs'
 import { isDeepSeekTextModel } from './text-model.mjs'
 import { DEFAULT_OPENAI_MODEL } from '../src/openai-models.mjs'
@@ -42,6 +43,8 @@ export function loadConfig(file, env = process.env) {
   const valenModel = opts.VALEN_MODEL?.trim() || DEFAULT_VALEN_MODEL
   const anthropicKey = opts.ANTHROPIC_API_KEY?.trim() || ''
   const anthropicModel = opts.ANTHROPIC_MODEL?.trim() || DEFAULT_ANTHROPIC_MODEL
+  const geminiKey = opts.GEMINI_API_KEY?.trim() || ''
+  const geminiLiveModel = opts.GEMINI_LIVE_MODEL?.trim() || DEFAULT_GEMINI_LIVE_MODEL
   const customChat = Boolean(opts.CHAT_BASE_URL?.trim())
   const openrouterKey = opts.OPENROUTER_API_KEY?.trim() || ''
   const chatBase = customChat
@@ -61,6 +64,8 @@ export function loadConfig(file, env = process.env) {
     ocrLang: opts.SKYDIVE_OCR_LANG || 'eng',
     token,
     deepseekKey: opts.DEEPSEEK_API_KEY?.trim(),
+    geminiKey,
+    geminiLiveModel,
     anthropicKey,
     anthropicModel,
     chatUrl,
@@ -157,6 +162,13 @@ export function modelMenu(config) {
     }),
     ...(config.deepseekKey && {
       deepseek: { ...describe(selectModel(config, 'deepseek')), endpoint: 'https://api.deepseek.com' },
+    }),
+    ...(config.geminiKey && {
+      geminiLive: {
+        configured: true,
+        model: config.geminiLiveModel || DEFAULT_GEMINI_LIVE_MODEL,
+        endpoint: GEMINI_LIVE_ORIGIN,
+      },
     }),
     endpoint: config.responses.origin,
   }

@@ -731,6 +731,7 @@ input[type='checkbox'] {
   background: #dfeaff;
 }
 #modelHelp,
+#liveBox,
 #advanced {
   color: #4d5d77;
   font-size: 12px;
@@ -739,6 +740,7 @@ input[type='checkbox'] {
   padding: 8px 0;
 }
 #modelHelp summary,
+#liveBox summary,
 #advanced summary {
   cursor: pointer;
   font-size: 13px;
@@ -746,6 +748,7 @@ input[type='checkbox'] {
   color: var(--blue);
 }
 #modelStatus,
+#liveBadge,
 #advancedMode {
   float: right;
   color: var(--muted);
@@ -826,6 +829,7 @@ input[type='checkbox'] {
 }
 #voiceNote,
 #updateNote,
+#liveNote,
 #incrementalNote,
 #axNote {
   font-size: 12px;
@@ -1166,6 +1170,19 @@ kbd {
   #stage #art {
     object-fit: fill;
   }
+}
+#panelLive {
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #ecf3ff;
+  color: var(--blue);
+  flex: none;
+}
+#panelLive[data-speaking='true'] {
+  background: #fef3c7;
+  color: #92400e;
 }
 @media (prefers-reduced-motion: reduce) {
   * {

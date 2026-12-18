@@ -151,6 +151,11 @@ export async function checkIncrementalUI(browser, origin, lang) {
             goalVerifier: { name: 'Valen', endpoint: 'https://verifier.invalid' },
             standby: location.search.includes('standby'),
             axTree: { supported: true, disabledByEnv: false, trusted: false },
+            geminiLive: {
+              configured: true,
+              model: 'gemini-live-1',
+              endpoint: 'https://generativelanguage.googleapis.com',
+            },
           }
         if (op === 'saveConnection') {
           window.saved = { provider: data.provider, persist: data.persist }
@@ -177,6 +182,50 @@ export async function checkIncrementalUI(browser, origin, lang) {
         }
         if (op === 'mic' && data) return 16000
         if (op === 'mic') window.receive('endMic')
+        if (op === 'liveStart') {
+          window.liveStarts ??= []
+          window.liveStarts.push(data)
+          const st = {
+            state: 'ready',
+            ready: true,
+            sessionId: 'live-ui-1',
+            turnId: 't1',
+            screenSharing: false,
+            speaking: false,
+            micActive: true,
+          }
+          window.receive('liveState', st)
+          return { sampleRate: 16000, ...st }
+        }
+        if (op === 'liveScreenShare') {
+          window.liveShares ??= []
+          window.liveShares.push(data)
+          const st = {
+            state: 'ready',
+            ready: true,
+            sessionId: 'live-ui-1',
+            turnId: 't1',
+            screenSharing: Boolean(data?.enabled),
+            speaking: false,
+            micActive: true,
+          }
+          window.receive('liveState', st)
+          return st
+        }
+        if (op === 'liveStop') {
+          window.liveStops = (window.liveStops || 0) + 1
+          const st = { state: 'disconnected', ready: false, screenSharing: false, speaking: false, micActive: false }
+          window.receive('liveState', st)
+          return st
+        }
+        if (op === 'liveInterrupt') {
+          window.liveInterrupts = (window.liveInterrupts || 0) + 1
+          return { state: 'ready', ready: true, sessionId: 'live-ui-1', turnId: 't2', screenSharing: false, speaking: false, micActive: true }
+        }
+        if (op === 'livePlaybackEnded') {
+          window.livePlaybackEnded = (window.livePlaybackEnded || 0) + 1
+          return true
+        }
         if (op === 'selectRegion') return { width: 640, height: 480 }
       },
     }
@@ -945,6 +994,52 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await page.waitForSelector('#mic[aria-pressed="true"]')
   assert.deepEqual(await page.evaluate(() => window.micOpens.at(-1)), { rate: 16000, deviceId: '' })
   await emit('endMic')
+
+  // Gemini Live UI: off by default, explicit disclosure, separate voice & screen share controls.
+  await $('config').click()
+  assert(await $('liveBox').isVisible())
+  await $('liveBox').locator('summary').click()
+  const disclosure = await $('liveDisclosure').textContent()
+  assert.match(disclosure, /Google Gemini/i)
+  assert.match(disclosure, /16\s*kHz/i)
+  assert.match(disclosure, lang === 'en' ? /charges|fee/i : /费用/)
+  assert.match(disclosure, lang === 'en' ? /screen sharing/i : /画面/)
+  assert.equal(await $('liveScreenToggle').isDisabled(), true)
+  assert.equal(await $('liveScreenToggle').isChecked(), false)
+  // Start voice first (without desktop control -> screen share remains disabled).
+  await $('liveVoiceToggle').click()
+  await page.waitForFunction(() => (window.liveStarts?.length ?? 0) === 1)
+  assert.equal(await page.evaluate(() => window.liveStarts[0].consent), true)
+  assert.equal(await $('liveScreenToggle').isDisabled(), true)
+  // Enter desktop control in local mode first -> cloud Live screen share MUST stay disabled!
+  await $('target').selectOption('desktop')
+  await $('apply').click()
+  await page.waitForSelector('body.desktop')
+  await $('config').click()
+  await $('liveBox').locator('summary').click()
+  assert.equal(await $('liveScreenToggle').isDisabled(), true)
+  // Switch to vision mode -> cloud Live screen share is now allowed separately.
+  await $('mode').selectOption('deepseek')
+  await $('apply').click()
+  await $('config').click()
+  await $('liveBox').locator('summary').click()
+  assert.equal(await $('liveScreenToggle').isDisabled(), false)
+  await $('liveScreenToggle').check()
+  await page.waitForFunction(() => (window.liveShares?.length ?? 0) === 1)
+  assert.deepEqual(await page.evaluate(() => window.liveShares[0]), { enabled: true, consent: true })
+  assert.equal(await $('liveScreenToggle').isChecked(), true)
+  assert.equal(await $('panelLive').isVisible(), true)
+  // Stale-turn audio chunk after liveAudioStop must not throw or re-trigger playback.
+  await emit('liveAudioStop', { reason: 'barge_in' })
+  await emit('liveAudioChunk', { sessionId: 'live-ui-1', turnId: 't1', sampleRate: 24000, data: 'AAAA' })
+  await emit('liveAudioChunk', { sessionId: 'live-ui-old', turnId: 't0', sampleRate: 24000, data: 'AAAA' })
+  // Stop live voice resets status & hides panel badge.
+  await $('liveVoiceToggle').click()
+  await page.waitForFunction(() => (window.liveStops ?? 0) >= 1)
+  assert.equal(await $('liveScreenToggle').isChecked(), false)
+  assert.equal(await $('liveScreenToggle').isDisabled(), true)
+  assert.equal(await $('panelLive').isHidden(), true)
+  assert.equal(await $('settings').evaluate((el) => el.scrollWidth <= el.clientWidth), true)
 
   assert.deepEqual(errors, [])
   await page.close()
