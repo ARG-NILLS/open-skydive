@@ -1,9 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
-import { startBridge } from '../desktop/bridge.mjs'
-import { createBridgeClient, createMcpServer } from '../desktop/mcp.mjs'
+import { generateBridgeToken, startBridge, writeBridgeDiscovery } from '../desktop/bridge.mjs'
+import { createBridgeClient, createMcpServer, getMcpStatus } from '../desktop/mcp.mjs'
 import { askValen, DEFAULT_VALEN_MODEL, DEFAULT_VALEN_URL, locateWithValen } from '../desktop/valen-decision.mjs'
 
 const SAMPLE_IMG =
@@ -1163,4 +1166,166 @@ test('handleMessage supports notifications/cancelled directly for in-flight requ
   const reason = await aborted.promise
   assert.match(String(reason?.message || reason), /Direct cancel/)
   assert.equal(await pending, null)
+})
+
+test('unusable discovery files (broad perms, stale PID, invalid JSON) fail closed with zero fallback to full-screen capture', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'skydive-mcp-harden-disc-'))
+  const dir = join(base, 'mcp')
+  let captures = 0
+  const valen = {
+    locate: async () => ({ x: 100, y: 100, width: 40, height: 20 }),
+    ask: async () => ({ model: 'valen-2b', answers: [] }),
+  }
+
+  try {
+    // 1. Stale PID in bridge.json fails closed across observe, locate, decide, verify, annotate, live act.
+    writeBridgeDiscovery({ dir, pid: 999999999, port: 45555, token: generateBridgeToken() })
+    const staleServer = createMcpServer({
+      env: {},
+      bridgeDir: dir,
+      capture: async () => {
+        captures++
+        return SAMPLE_IMG
+      },
+      valen,
+    })
+    for (const [tool, args] of [
+      ['skydive_observe', {}],
+      ['skydive_locate', { target: 'Save' }],
+      ['skydive_decide', { questions: [{ type: 'predicate' }] }],
+      ['skydive_verify', { expected: 'Ready' }],
+      ['skydive_annotate', { actions: [{ name: 'mark', x: 10, y: 10 }] }],
+      ['skydive_act', { actions: [{ name: 'scroll', dy: 20 }], live: true }],
+    ]) {
+      const reply = await callTool(staleServer, 1, tool, args)
+      assert.equal(reply.result.isError, true, `${tool} should fail closed on stale discovery`)
+      assert.match(reply.result.content[0].text, /exited process|Refusing to fall back/i)
+    }
+    assert.equal(captures, 0)
+
+    // Supplied image_url still works without touching desktop screen capture.
+    const supplied = await staleServer.runTool('skydive_observe', { image_url: SAMPLE_IMG })
+    const suppliedMeta = JSON.parse(supplied.content[1].text)
+    assert.equal(suppliedMeta.source, 'input')
+    assert.equal(suppliedMeta.captureScope, 'supplied-image')
+    assert.equal(captures, 0)
+
+    // 2. Broad file permissions (0644 on POSIX) fail closed without fallback.
+    if (process.platform !== 'win32') {
+      const { file } = writeBridgeDiscovery({ dir, pid: process.pid, port: 45556, token: generateBridgeToken() })
+      chmodSync(file, 0o644)
+      const permServer = createMcpServer({
+        env: {},
+        bridgeDir: dir,
+        capture: async () => {
+          captures++
+          return SAMPLE_IMG
+        },
+        valen,
+      })
+      const reply = await callTool(permServer, 2, 'skydive_observe', {})
+      assert.equal(reply.result.isError, true)
+      assert.match(reply.result.content[0].text, /0600|Refusing to fall back/i)
+      assert.equal(captures, 0)
+      chmodSync(file, 0o600)
+    }
+
+    // 3. Corrupt JSON fails closed without fallback.
+    writeFileSync(join(dir, 'bridge.json'), '{not-valid-json', { mode: 0o600 })
+    const badJsonServer = createMcpServer({
+      env: {},
+      bridgeDir: dir,
+      capture: async () => {
+        captures++
+        return SAMPLE_IMG
+      },
+      valen,
+    })
+    const badReply = await callTool(badJsonServer, 3, 'skydive_observe', {})
+    assert.equal(badReply.result.isError, true)
+    assert.match(badReply.result.content[0].text, /invalid JSON|Refusing to fall back/i)
+    assert.equal(captures, 0)
+
+    // 4. SKYDIVE_MCP_BRIDGE_ONLY=1 refuses standalone capture even when bridge.json is absent.
+    const emptyDir = join(base, 'empty-mcp')
+    const strictServer = createMcpServer({
+      env: { SKYDIVE_MCP_BRIDGE_ONLY: '1' },
+      bridgeDir: emptyDir,
+      capture: async () => {
+        captures++
+        return SAMPLE_IMG
+      },
+    })
+    const strictReply = await callTool(strictServer, 4, 'skydive_observe', {})
+    assert.equal(strictReply.result.isError, true)
+    assert.match(strictReply.result.content[0].text, /refusing to fall back/i)
+    assert.equal(captures, 0)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('discovery retries once when bridge.json rotates mid-call after a desktop restart', async () => {
+  const token1 = generateBridgeToken()
+  const token2 = generateBridgeToken()
+  const bridge2 = await startBridge({
+    port: 0,
+    token: token2,
+    observe: async () => SAMPLE_IMG,
+  })
+  try {
+    let reads = 0
+    const server = createMcpServer({
+      env: {},
+      bridgeDir: '/virtual/mcp',
+      discovery: () => {
+        reads++
+        if (reads === 1) {
+          // Simulate stale first read right before desktop restarted with new token on same/new port.
+          return { ok: true, host: '127.0.0.1', pid: process.pid, port: bridge2.port, token: token1, startedAt: new Date().toISOString() }
+        }
+        return { ok: true, host: '127.0.0.1', pid: process.pid, port: bridge2.port, token: token2, startedAt: new Date().toISOString() }
+      },
+      capture: async () => {
+        throw Error('must never fall back to captureNative')
+      },
+    })
+    const obs = await server.runTool('skydive_observe', {})
+    assert.equal(JSON.parse(obs.content[1].text).source, 'bridge')
+    assert.equal(reads, 2)
+  } finally {
+    await bridge2.close()
+  }
+})
+
+test('setting SKYDIVE_MCP_TOKEN without SKYDIVE_MCP_PORT fails closed without falling back to standalone capture or leaking token', async () => {
+  const token = 'token-without-port-secret-1234567890'
+  assert.throws(
+    () => createBridgeClient({ env: { SKYDIVE_MCP_TOKEN: token } }),
+    /SKYDIVE_MCP_PORT is required/,
+  )
+  assert.throws(
+    () =>
+      createMcpServer({
+        env: { SKYDIVE_MCP_TOKEN: token },
+        capture: async () => {
+          throw Error('must never fall back to standalone capture')
+        },
+      }),
+    /SKYDIVE_MCP_PORT is required/,
+  )
+
+  const st = await getMcpStatus({
+    env: { SKYDIVE_MCP_TOKEN: token },
+    bridgeDir: null,
+    exec: async () => {
+      throw Error('no tesseract')
+    },
+  })
+  assert.equal(st.bridge.source, 'env')
+  assert.equal(st.bridge.online, false)
+  assert.equal(st.bridge.discoveryState, 'not-used')
+  assert.match(st.bridge.error, /SKYDIVE_MCP_PORT is required/)
+  assert.equal(st.permissions.observe, 'blocked-bridge-unavailable')
+  assert.equal(JSON.stringify(st).includes(token), false)
 })

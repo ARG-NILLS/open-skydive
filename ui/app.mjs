@@ -48,6 +48,8 @@ let acting,
   probeVersion = 0,
   voiceState = 'idle',
   updateState = null,
+  mcpBridgeState = null,
+  mcpBridgeBusy = false,
   hideTimer,
   countdownTimer
 const local = native
@@ -848,6 +850,7 @@ if (native) {
   native.listen(event)
   caps = await call('boot')
   updateState = caps.updater || null
+  mcpBridgeState = caps.mcpBridge || null
   const formatKey = (key) =>
     caps.platform === 'darwin'
       ? key.replaceAll('Alt+', '⌥ + ').replaceAll('Control+', '⌃ + ')
@@ -1029,6 +1032,42 @@ function refreshModels() {
       : '保存或解锁时，系统可能会请求访问钥匙串。'
   refreshVoice()
   refreshUpdate()
+  refreshMcpBridge(caps.mcpBridge ?? mcpBridgeState)
+}
+
+function refreshMcpBridge(next = mcpBridgeState, errorMessage = '') {
+  mcpBridgeState = next
+  if (caps && typeof caps === 'object') caps.mcpBridge = next
+  const box = $('mcpBridgeBox')
+  const toggle = $('mcpBridge')
+  const note = $('mcpBridgeNote')
+  if (!box || !toggle || !note) return
+  if (!native || !next) {
+    box.hidden = true
+    return
+  }
+  box.hidden = false
+  toggle.checked = Boolean(next.enabled)
+  toggle.disabled = mcpBridgeBusy || next.mode === 'env'
+  if (errorMessage) {
+    note.dataset.error = 'yes'
+    note.textContent = t(errorMessage)
+    return
+  }
+  note.dataset.error = 'no'
+  if (next.mode === 'env') {
+    note.textContent = en
+      ? `MCP bridge is active via environment variables (127.0.0.1:${next.port}), taking priority over auto-discovery.`
+      : `已通过环境变量启用 MCP 桥接（127.0.0.1:${next.port}），优先于自动发现文件。`
+  } else if (next.enabled) {
+    note.textContent = en
+      ? `Local auto-discovery is on (127.0.0.1:${next.port}). Other local processes under the same OS account may read this discovery file; turning this off or quitting revokes the token immediately.`
+      : `已开启本机自动发现（127.0.0.1:${next.port}）。同一操作系统账号下的本机进程可能读取该发现信息；关闭开关或退出应用会立即撤销令牌。`
+  } else {
+    note.textContent = en
+      ? 'Off by default. Writes a loopback port and fresh random token to your private user directory for local coding agents. Other local processes under the same OS account may read this file. MCP never expands your shared area and still obeys Guide-only mode and approvals.'
+      : '默认关闭。开启后会在当前用户私有目录写入本地端口与随机令牌，供本机编码助手连接。同一操作系统账号下的本机进程可能读取该发现信息。接入 MCP 不会扩大当前共享选区，执行动作仍受仅标注模式与确认门控限制。'
+  }
 }
 
 function refreshUpdate(next = updateState) {
@@ -1341,6 +1380,19 @@ if (native) {
   }
   $('autoUpdate').onchange = () => {
     call('setAutoUpdate', $('autoUpdate').checked).then(refreshUpdate).catch(report)
+  }
+  $('mcpBridge').onchange = async () => {
+    const desired = $('mcpBridge').checked
+    mcpBridgeBusy = true
+    refreshMcpBridge(mcpBridgeState)
+    try {
+      const next = await call('setMcpBridge', desired)
+      mcpBridgeBusy = false
+      refreshMcpBridge(next)
+    } catch (e) {
+      mcpBridgeBusy = false
+      refreshMcpBridge(mcpBridgeState, e?.message || String(e))
+    }
   }
   $('updateBadge').onclick = () => {
     if (!settingsOpen) showSettings()

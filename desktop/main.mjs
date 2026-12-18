@@ -36,7 +36,7 @@ import { ControlIndex } from './control-index.mjs'
 import { planWithGoalCheck, requiresSave } from './goal-check.mjs'
 import { MAC_SETTINGS_URLS, runDoctor } from './doctor.mjs'
 import { modelFiles } from './speech.mjs'
-import { startBridge } from './bridge.mjs'
+import { createBridgeController } from './bridge.mjs'
 import { createUpdater } from './updater.mjs'
 import { claimSingleInstance, revealWindow } from './single-instance.mjs'
 import { sameWindowUrl, shortcutCandidates, shouldMinimizeOnClose } from './window-policy.mjs'
@@ -1343,6 +1343,7 @@ function capabilities() {
     connection: setup.status(),
     standby,
     updater: updater ? updater.status() : null,
+    mcpBridge: bridge ? bridge.status() : null,
     canInstallVoice: !config.voicePath,
     mode: session.config.mode,
     settings: session.config,
@@ -1410,6 +1411,9 @@ function register() {
           return await updater.check()
         case 'setAutoUpdate':
           return updater.setAutoCheck(Boolean(data))
+        case 'setMcpBridge':
+          if (data !== true) cancelExternalMcpTask()
+          return await bridge.setDiscovery(data === true)
         case 'applyUpdate': {
           if (control || selecting || session.controller) throw Error('请先退出桌面控制')
           const outcome = await updater.apply()
@@ -1566,6 +1570,14 @@ function register() {
   })
 }
 
+function cancelExternalMcpTask() {
+  if (session.task?.external && !session.task.navigation) {
+    session.stop()
+    mark({ name: 'clearPreview' })
+    mark({ name: 'clear' })
+  }
+}
+
 if (!primaryInstance) app.quit()
 else app.whenReady().then(async () => {
   setup = createSetup({
@@ -1658,47 +1670,58 @@ else app.whenReady().then(async () => {
       stopMic()
     }
   })
+  bridge = createBridgeController({
+    onRevoke: cancelExternalMcpTask,
+    handlers: {
+      status: () => ({
+        desktop: !!control,
+        sharing: !!control,
+        scope: !control ? 'none' : session.config.region ? 'region' : 'screen',
+        region: control && session.config.region
+          ? { width: session.config.region.width, height: session.config.region.height }
+          : null,
+        guide: Boolean(session.config.guide),
+        localOcr: Boolean(session.config.localOcr),
+        phase: session.state.phase,
+        pid: process.pid,
+      }),
+      observe: (signal) => {
+        if (!control) throw Error('请先开启桌面控制或桌面标注')
+        return snapshot(electron, control, win, session.config.region, signal)
+      },
+      annotate: (a) => {
+        if (!control || !overlay || overlay.isDestroyed()) throw Error('请先开启桌面控制或桌面标注')
+        mark(a)
+      },
+      act: (actions, goal) => {
+        if (!control) throw Error('请先开启桌面控制或桌面标注')
+        session.submitActions(actions, goal, { onAccepted: supersedeSpeech })
+        return session.state
+      },
+      submit: (command) => {
+        if (!control) throw Error('请先开启桌面控制或桌面标注')
+        session.submitLocalCommand(command, { onAccepted: supersedeSpeech })
+        return session.state
+      },
+      stop: ({ clear }) => {
+        stopMic()
+        session.stop()
+        if (clear) mark({ name: 'clear' })
+      },
+    },
+  })
+  try {
+    await bridge.startFromEnv()
+  } catch (e) {
+    console.error('[open-skydive] MCP bridge failed to start:', e?.message || e)
+  }
   await win.loadFile(index)
   win.show()
   updater.startSchedule()
-  if (process.env.SKYDIVE_MCP_PORT && process.env.SKYDIVE_MCP_TOKEN?.trim()) {
-    try {
-      bridge = await startBridge({
-        port: Number(process.env.SKYDIVE_MCP_PORT),
-        token: process.env.SKYDIVE_MCP_TOKEN,
-        status: () => ({ desktop: !!control, guide: session.config.guide, phase: session.state.phase }),
-        observe: (signal) => {
-          if (!control) throw Error('请先开启桌面控制或桌面标注')
-          return snapshot(electron, control, win, session.config.region, signal)
-        },
-        annotate: (a) => {
-          if (!control || !overlay || overlay.isDestroyed()) throw Error('请先开启桌面控制或桌面标注')
-          mark(a)
-        },
-        act: (actions, goal) => {
-          if (!control) throw Error('请先开启桌面控制或桌面标注')
-          session.submitActions(actions, goal, { onAccepted: supersedeSpeech })
-          return session.state
-        },
-        submit: (command) => {
-          if (!control) throw Error('请先开启桌面控制或桌面标注')
-          session.submitLocalCommand(command, { onAccepted: supersedeSpeech })
-          return session.state
-        },
-        stop: ({ clear }) => {
-          stopMic()
-          session.stop()
-          if (clear) mark({ name: 'clear' })
-        },
-      })
-    } catch (e) {
-      console.error('[open-skydive] MCP bridge failed to start:', e?.message || e)
-    }
-  }
 })
 app.on('window-all-closed', () => app.quit())
 app.on('will-quit', () => {
   updater?.dispose()
-  bridge?.close()
+  bridge?.disposeSync()
   globalShortcut.unregisterAll()
 })
