@@ -156,8 +156,8 @@ const translations = {
   已就绪: 'Ready',
   '从 GitHub 下载，仅用文字可跳过': 'Download from GitHub. Optional for typed commands.',
   下载失败: 'Download failed',
-  '开麦时先发一张主屏截图给 DeepSeek，提前定位控件':
-    'Send DeepSeek one main screen image when I open the mic, before I speak, to find controls early',
+  '开麦时先将所选范围的截图发给 DeepSeek，提前定位控件':
+    'Send DeepSeek a screenshot of the selected area when I open the mic, before I speak, to find controls early',
   '当前连接使用明文 HTTP。': ' This connection uses unencrypted HTTP.',
   允许截图并开启桌面控制: 'Allow screenshots and desktop control',
   '允许截图并仅绘制标注（不点击或输入）': 'Allow screenshots and draw annotations only (no clicking or typing)',
@@ -340,7 +340,7 @@ const translations = {
   '例如：每次只执行一步，用中文回答': 'Example: work one step at a time.',
   重置记忆: 'Forget history',
   应用: 'Apply',
-  开启主屏控制: 'Enable desktop',
+  开启桌面控制: 'Enable desktop',
   同意并启用: 'Agree and enable',
   收起: 'Dismiss',
   取消: 'Cancel',
@@ -443,6 +443,19 @@ const translations = {
   '指针已偏移，已取消点击': 'Pointer drifted before click. Cancelled.',
   '缺少无障碍命中复检能力，已取消点击': 'Missing accessibility hit-test verification. Click cancelled.',
   '无障碍目标绑定已失效': 'Accessibility target binding expired.',
+  共享屏幕: 'Display',
+  桌面屏幕: 'Desktop display',
+  目标显示器: 'Target display',
+  移动鼠标即接管: 'Move mouse to take over',
+  '所选显示器不可用，请重新选择屏幕': 'Selected display is unavailable. Please choose a display again.',
+  '所选工作区不属于当前显示器，请重新框选': 'Selected workspace does not match this display. Please select it again.',
+  '显示器已变化，已退出桌面控制，请重新选择屏幕': 'Display changed. Exited desktop control; please select a screen again.',
+  '无法唯一确定所选显示器画面，请重新选择屏幕（不会回退到主屏）':
+    'Could not uniquely identify the selected display source. Please choose a display again (will not fall back to the primary screen).',
+  '无法获取所选显示器画面，请检查录屏权限或重新选择屏幕（不会回退到主屏）':
+    'Could not capture the selected display. Check screen recording access or re-select a display (will not fall back to the primary screen).',
+  '检测到手动输入，已取消点击': 'Manual input detected. Click cancelled.',
+  '检测到鼠标移动，已取消点击': 'Mouse movement detected. Click cancelled.',
 }
 const setupErrors = {
   'Choose a provider.': '请选择服务商',

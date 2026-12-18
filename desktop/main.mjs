@@ -27,6 +27,14 @@ import { watchPlanning } from './planning-watch.mjs'
 import { VoiceFlow, awaitingReplacement, literalClicks } from './voice-flow.mjs'
 import { cancelled, unfinished, voiceLabel } from './voice-intent.mjs'
 import { Control } from './control.mjs'
+import {
+  createOverlayCaptureGuard,
+  findDisplayById,
+  listDisplays,
+  resolveDisplay,
+  sameDisplayMetrics,
+  shouldTakeOver,
+} from './virtual-pointer.mjs'
 import { defaultVisionSlot, loadConfig, modelMenu, selectModel } from './config.mjs'
 import { createOcrReader, resolveLabel } from './ocr.mjs'
 import { screenRows, textPlan } from './text-model.mjs'
@@ -135,7 +143,7 @@ function request(op, value, signal) {
 async function image(signal, compact = false) {
   if (control) {
     control.assertDisplay()
-    return snapshot(electron, control, win, session.config.region, signal, compact)
+    return snapshot(electron, control, win, session.config.region, signal, compact, { overlay: overlayCaptureGuard })
   }
   const box = await request('bounds', null, signal)
   const native = await win.webContents.capturePage(box)
@@ -196,7 +204,9 @@ async function observeFrame(task, signal, compact) {
         },
         captureWithMeta: async (sig, cmp) => {
           control.assertDisplay()
-          const meta = await snapshotWithMeta(electron, control, win, session.config.region, sig, cmp)
+          const meta = await snapshotWithMeta(electron, control, win, session.config.region, sig, cmp, {
+            overlay: overlayCaptureGuard,
+          })
           after = performance.now()
           return meta
         },
@@ -588,7 +598,11 @@ const host = {
     return resolveLabel(command, labels)
   },
   previewAnnotation(a) {
-    if (control) mark(a)
+    if (!control) return
+    mark(a)
+    if (a?.x != null && a.name !== 'pointer') {
+      mark({ name: 'pointer', state: 'aim', x: a.x, y: a.y, preview: true })
+    }
   },
   clearPreview() {
     mark({ name: 'clearPreview' })
@@ -913,7 +927,7 @@ const host = {
     timing(a.name, started)
   },
   preview(a) {
-    if (a.x != null)
+    if (a.x != null) {
       mark({
         name: 'mark',
         x: a.x,
@@ -925,6 +939,8 @@ const host = {
         label: '待确认',
         preview: true,
       })
+      mark({ name: 'pointer', state: 'aim', x: a.x, y: a.y, preview: true })
+    }
   },
   cancel() {
     session.task?.flow?.cancel()
@@ -951,7 +967,24 @@ const session = new Session(host, (state) => {
   )
 })
 
+const overlayCaptureGuard = createOverlayCaptureGuard({
+  isAlive: () => Boolean(overlay && !overlay.isDestroyed()),
+  clearPointer: () => mark({ name: 'pointer', state: 'clear', preview: true }),
+  hideWindow() {
+    overlay.webContents.send('mark', { name: 'overlayVisibility', hidden: true })
+    overlay.setOpacity?.(0)
+    overlay.hide?.()
+  },
+  restoreWindow() {
+    overlay.webContents.send('mark', { name: 'overlayVisibility', hidden: false })
+    overlay.setOpacity?.(1)
+    overlay.showInactive?.()
+  },
+})
+
 function mark(a) {
+  if (!a || typeof a !== 'object') return
+  overlayCaptureGuard.noteMark(a)
   if (overlay && !overlay.isDestroyed()) overlay.webContents.send('mark', a)
 }
 
@@ -1129,6 +1162,7 @@ function dispose() {
   control = null
   if (overlay && !overlay.isDestroyed()) overlay.destroy()
   overlay = null
+  overlayCaptureGuard.reset()
 }
 
 function closeSession() {
@@ -1149,11 +1183,12 @@ function fault(reason) {
   send('error', reason)
 }
 
-async function chooseRegion(language) {
+async function chooseRegion(options) {
   if (selecting) return
   stopMic()
   session.takeOver()
-  const display = screen.getPrimaryDisplay()
+  const request = typeof options === 'string' ? { language: options } : (options ?? {})
+  const display = resolveDisplay(screen, request.displayId ?? null)
   const picker = (selecting = new BrowserWindow({
     ...display.bounds,
     frame: false,
@@ -1166,20 +1201,24 @@ async function chooseRegion(language) {
     webPreferences: prefs('picker.cjs'),
   }))
   restrict(picker)
+  picker.setBounds(display.bounds)
   picker.setAlwaysOnTop(true, 'screen-saver')
-  const lang = language === 'zh' ? 'zh' : 'en'
+  const lang = request.language === 'zh' ? 'zh' : 'en'
   const result = Promise.withResolvers()
   function onSelect(event, region) {
     if (event.sender !== picker.webContents || event.senderFrame !== picker.webContents.mainFrame) return
-    if (region && screen.getPrimaryDisplay().id === display.id) {
+    const current = findDisplayById(screen, display.id)
+    if (region && sameDisplayMetrics(current, display)) {
       try {
-        viewport(display.bounds, region)
+        viewport(current.bounds, region)
         result.resolve({
           ...region,
-          displayId: display.id,
-          scale: display.scaleFactor,
-          screenWidth: display.bounds.width,
-          screenHeight: display.bounds.height,
+          displayId: current.id,
+          scale: current.scaleFactor,
+          screenWidth: current.bounds.width,
+          screenHeight: current.bounds.height,
+          screenX: current.bounds.x,
+          screenY: current.bounds.y,
         })
       } catch {
         result.resolve(null)
@@ -1196,9 +1235,11 @@ async function chooseRegion(language) {
   })
   picker.webContents.on('render-process-gone', () => picker.destroy())
   try {
-    await picker.loadFile(join(root, 'ui/select.html'), { query: { lang } })
+    const query = { lang, ...(request.label ? { display: String(request.label).slice(0, 80) } : {}) }
+    await picker.loadFile(join(root, 'ui/select.html'), { query })
     if (!picker.isDestroyed()) {
       win.hide()
+      picker.setBounds(display.bounds)
       picker.show()
       picker.focus()
     }
@@ -1218,8 +1259,8 @@ async function dodgePanelFor(a, signal) {
   await delay(70, signal)
 }
 
-function positionPanel(height) {
-  const { workArea } = screen.getPrimaryDisplay()
+function positionPanel(height, display = control?.display ?? screen.getPrimaryDisplay()) {
+  const { workArea } = display
   const width = Math.min(510, workArea.width)
   win.setMinimumSize(300, 60)
   win.setResizable(false)
@@ -1235,7 +1276,7 @@ function positionPanel(height) {
 
 function makePanel() {
   standby = false
-  positionPanel(144)
+  positionPanel(144, control.display)
   overlay = new BrowserWindow({
     ...control.area,
     frame: false,
@@ -1248,10 +1289,19 @@ function makePanel() {
     webPreferences: prefs('overlay.cjs'),
   })
   restrict(overlay)
+  overlay.setBounds(control.area)
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    overlay.setContentProtection?.(true)
+  }
   overlay.setIgnoreMouseEvents(true, { forward: true })
   overlay.setAlwaysOnTop(true, 'pop-up-menu')
   overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-  overlay.loadFile(join(root, 'ui/overlay.html')).then(() => overlay?.showInactive())
+  overlay.loadFile(join(root, 'ui/overlay.html')).then(() => {
+    if (overlay && !overlay.isDestroyed()) {
+      overlay.setBounds(control.area)
+      overlay.showInactive()
+    }
+  })
 }
 
 function makeStudio() {
@@ -1274,23 +1324,30 @@ function makeStudio() {
 async function configure(options, notify = true) {
   const settings = configureExecution(options, config, deciders, app.isPackaged)
   const { region } = settings
+  const targetDisplay = settings.desktop
+    ? resolveDisplay(screen, settings.displayId ?? region?.displayId ?? null)
+    : null
+  if (targetDisplay) settings.displayId = targetDisplay.id
   if (region) {
-    const d = screen.getPrimaryDisplay()
     if (
-      d.id !== region.displayId ||
-      d.scaleFactor !== region.scale ||
-      d.bounds.width !== region.screenWidth ||
-      d.bounds.height !== region.screenHeight
+      String(targetDisplay.id) !== String(region.displayId) ||
+      targetDisplay.scaleFactor !== region.scale ||
+      targetDisplay.bounds.width !== region.screenWidth ||
+      targetDisplay.bounds.height !== region.screenHeight ||
+      (region.screenX != null && targetDisplay.bounds.x !== region.screenX) ||
+      (region.screenY != null && targetDisplay.bounds.y !== region.screenY)
     )
       throw Error('请重新框选屏幕区域')
-    viewport(d.bounds, region)
+    viewport(targetDisplay.bounds, region)
   }
   const wasDesktop = !!control
   dispose()
   try {
     if (settings.desktop) {
       control = new Control(electron, win, {
+        displayId: targetDisplay.id,
         region,
+        timing,
         overlay: mark,
         locate: host.locate,
         focus: (id) => session.observeFocus(id),
@@ -1300,21 +1357,23 @@ async function configure(options, notify = true) {
             session.escape()
           }
         },
-        user: ({ onPanel, changedFocus, moved }) => {
-          // The OS is opening an explicit URL. There is no pending pointer or
-          // keyboard input for physical mouse movement to take over.
-          if (session.task?.navigation) return
-          // Ignore trackpad micro-jitter and in-panel cursor movement while only
-          // waiting for the model (no cursor or keyboard input is executing yet).
-          if (session.state.phase === 'thinking' && !changedFocus && (onPanel || (moved ?? Infinity) <= 4)) return
+        user: ({ onPanel, changedFocus, duringInput, jitter }) => {
           if (
-            session.state.phase !== 'review' ||
-            changedFocus ||
-            (session.state.countdownMs > 0 && !onPanel)
-          ) {
-            if (!onPanel && (changedFocus || turns.acoustic || (turns.current && !turns.current.committed))) supersedeSpeech()
-            session.takeOver()
-          }
+            !shouldTakeOver({
+              phase: session.state.phase,
+              countdownMs: session.state.countdownMs,
+              navigation: Boolean(session.task?.navigation),
+              moveTakeover: Boolean(session.config.moveTakeover),
+              onPanel,
+              changedFocus,
+              duringInput,
+              jitter,
+            })
+          )
+            return
+          if (!onPanel && (changedFocus || turns.acoustic || (turns.current && !turns.current.committed)))
+            supersedeSpeech()
+          session.takeOver()
         },
         fault: (reason) => {
           closeSession()
@@ -1406,6 +1465,7 @@ function capabilities() {
     hotkey: shortcut,
     voiceHotkey: voiceShortcut,
     platform: process.platform,
+    displays: listDisplays(screen),
     axTree: {
       supported: axSupported,
       disabledByEnv: process.env.SKYDIVE_AX_TREE === '0',
@@ -1535,11 +1595,13 @@ function register() {
             }
           }
           return capabilities()
+        case 'displays':
+          return listDisplays(screen)
         case 'selectRegion':
           return await chooseRegion(data)
         case 'layout':
           if ((control || standby) && Number.isFinite(data)) {
-            const area = screen.getPrimaryDisplay().workArea
+            const area = (control?.display ?? screen.getPrimaryDisplay()).workArea
             const bounds = win.getBounds()
             const height = Math.min(area.height, Math.max(82, Math.ceil(data)))
             if (height !== bounds.height)
@@ -1697,10 +1759,14 @@ else app.whenReady().then(async () => {
   app.on('activate', () => revealWindow(win))
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) {
     screen.on(event, (_event, _display, metrics) => {
+      send('displays', listDisplays(screen))
       // The menu bar and Dock can change the work area without changing capture coordinates.
       if (metrics?.length === 1 && metrics[0] === 'workArea') return
       selecting?.destroy()
-      if (control) closeSession()
+      if (control) {
+        closeSession()
+        send('error', '显示器已变化，已退出桌面控制，请重新选择屏幕')
+      }
     })
   }
   electron.powerMonitor.on('suspend', () => {
@@ -1721,7 +1787,9 @@ else app.whenReady().then(async () => {
         status: () => ({ desktop: !!control, guide: session.config.guide, phase: session.state.phase }),
         observe: (signal) => {
           if (!control) throw Error('请先开启桌面控制或桌面标注')
-          return snapshot(electron, control, win, session.config.region, signal)
+          return snapshot(electron, control, win, session.config.region, signal, false, {
+            overlay: overlayCaptureGuard,
+          })
         },
         annotate: (a) => {
           if (!control || !overlay || overlay.isDestroyed()) throw Error('请先开启桌面控制或桌面标注')

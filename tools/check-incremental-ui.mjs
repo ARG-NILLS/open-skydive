@@ -707,6 +707,45 @@ export async function checkIncrementalUI(browser, origin, lang) {
   )
   assert.equal(await doctorItem('escaped').locator('.doctorFix img').count(), 0)
 
+  // Losing a selected display must never silently widen a crop to the primary screen.
+  const displays = [
+    { id: 1, primary: true, bounds: { x: 0, y: 0, width: 1440, height: 900 }, scaleFactor: 2 },
+    { id: 2, primary: false, label: 'Side', bounds: { x: -1440, y: 0, width: 1440, height: 900 }, scaleFactor: 1 },
+  ]
+  async function verifyDisplayScope(display, crop, clear, ax, policy, start) {
+    await $(display).selectOption('2')
+    const grant = async () => {
+      await $(ax).check()
+      await $(policy).selectOption('turbo')
+    }
+    const revoked = async () => {
+      assert.equal(await $(ax).isChecked(), false)
+      assert.notEqual(await $(policy).inputValue(), 'turbo')
+    }
+    await grant()
+    await $(crop).click()
+    await revoked()
+    await grant()
+    await $(clear).click()
+    await revoked()
+    await grant()
+    await $(display).selectOption('1')
+    await revoked()
+    await $(display).selectOption('2')
+    await $(crop).click()
+    await grant()
+    await emit('displays', [displays[0]])
+    await revoked()
+    assert.equal(await $(display).inputValue(), '')
+    assert(await $(start).isDisabled())
+    await emit('displays', displays)
+    assert(await $(start).isDisabled())
+    await $(display).selectOption('2')
+    await revoked()
+    assert(await $(clear).isHidden())
+    assert(await $(start).isEnabled())
+  }
+
   // 3B + 3A-3: AX opt-in consent, streaming AX coexistence (only prelocate disabled), dual+AX disabled with reason, scope revocation, and stable approval dock height.
   await page.goto(url)
   await page.waitForSelector('body[data-ready=yes]')
@@ -721,6 +760,9 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await $('brainSingle').click()
   assert(!(await $('launchAx').isDisabled()))
   assert(await $('launchAxNote').isHidden())
+  await emit('displays', displays)
+  await verifyDisplayScope('launchDisplay', 'launchCrop', 'launchFullScreen', 'launchAx', 'launchAskPolicy', 'launchStart')
+  assert.match(await $('launchDisclosure').innerText(), /Side/)
   await $('launchAx').check()
   assert(await $('launchPrelocate').isHidden())
   assert.match(await $('launchDisclosure').innerText(), /DeepSeek/)
@@ -729,6 +771,9 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await $('launchStart').click()
   await page.waitForSelector('body.desktop.ax-stable')
   const launchAxApplied = await page.evaluate(() => window.applied)
+  assert.equal(launchAxApplied.displayId, 2)
+  assert.equal(launchAxApplied.region, null)
+  assert.notEqual(launchAxApplied.askPolicy, 'turbo')
   assert.equal(launchAxApplied.axTree, true)
   assert.equal(launchAxApplied.incremental, true)
   assert.equal(launchAxApplied.continuous, true)
@@ -787,6 +832,9 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await $('config').click()
   assert(await $('axTree').isVisible())
   assert.equal(await $('axTree').isChecked(), true)
+  await $('advanced').locator('summary').click()
+  await verifyDisplayScope('display', 'crop', 'fullScreen', 'axTree', 'askPolicy', 'apply')
+  await $('axTree').check()
   await $('crop').click()
   assert.equal(await $('axTree').isChecked(), false)
   await $('axTree').check()
@@ -808,6 +856,9 @@ export async function checkIncrementalUI(browser, origin, lang) {
   assert.match(await $('axNote').innerText(), /127\.0\.0\.1:8080/)
   await $('apply').click()
   const chatAxApplied = await page.evaluate(() => window.applied)
+  assert.equal(chatAxApplied.displayId, 2)
+  assert.equal(chatAxApplied.region, null)
+  assert.notEqual(chatAxApplied.askPolicy, 'turbo')
   assert.equal(chatAxApplied.axTree, true)
   assert.equal(chatAxApplied.modelSlot, 'chat')
   assert.equal(chatAxApplied.incremental, true)

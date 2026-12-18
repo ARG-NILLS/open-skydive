@@ -13,10 +13,14 @@ import {
   axDisclosure,
   axSlotSupported,
   createLaunch,
+  displayShortName,
   dualDisclosure,
   preferredAskPolicy,
   preferredBrain,
+  preferredMoveTakeover,
+  revokeScopeConsent,
   saveAskPolicy,
+  syncDisplayOptions,
 } from './launch.mjs'
 import { openMic, endMic, listMicrophones } from './media.mjs'
 
@@ -29,6 +33,7 @@ let caps = {},
   phase = 'idle',
   reviewId,
   region = null,
+  selectedDisplayId = null,
   settingsOpen = false
 const MIC_DEVICE_KEY = 'micDeviceId'
 function readSavedMicDeviceId() {
@@ -393,8 +398,9 @@ function configure(settings) {
   }
   if (native && model && !model.textOnly) localStorage.setItem('brain', cfg.brain || 'single')
   $('model').title = $('model').textContent
+  const screenName = displayShortName(caps.displays, cfg.displayId ?? cfg.region?.displayId ?? null)
   $('scope').textContent =
-    (cfg.region ? t('工作区') + ' ' + cfg.region.width + '×' + cfg.region.height : t('主屏幕')) +
+    (cfg.region ? screenName + ' · ' + t('工作区') + ' ' + cfg.region.width + '×' + cfg.region.height : screenName) +
     '  ·  ' +
     $('model').textContent +
     (cfg.axTree ? '  ·  AX' : '') +
@@ -412,15 +418,33 @@ function notice() {
   const desktop = $('target').value === 'desktop'
   const mode = $('mode').value
   const model = visionProfile(mode)
-  const area = desktop ? (region ? (en ? 'the selection' : '所选区域') : t('整个主屏')) : t('练习画布')
+  selectedDisplayId = syncDisplayOptions($('display'), caps.displays, selectedDisplayId)
+  const missingDisplay = desktop && selectedDisplayId === ''
+  if (missingDisplay) {
+    region = null
+    revokeScopeConsent($('axTree'), $('askPolicy'), $('prelocate'))
+  }
+  $('apply').disabled = $('askPolicy').disabled = missingDisplay
+  const screenName = displayShortName(caps.displays, selectedDisplayId)
+  const area = desktop
+    ? region
+      ? en
+        ? `the selection on ${screenName}`
+        : `${screenName}所选区域`
+      : en
+        ? `Full ${screenName}`
+        : `整个${screenName}`
+    : t('练习画布')
   $('quickBox').hidden = !desktop
   $('voiceBox').hidden = !native
   $('micDeviceBox').hidden = !native
   $('voiceNote').hidden = $('voiceBox').hidden || (caps.voice && voiceState !== 'ready')
   $('ocrBox').hidden = !desktop || mode !== 'local'
-  $('regionBox').hidden = !desktop
+  $('displayBox').hidden = !desktop || !Array.isArray(caps.displays)
+  $('regionBox').hidden = !desktop || missingDisplay
   $('fullScreen').hidden = !region
-  $('regionLabel').textContent = region ? region.width + ' × ' + region.height : t('整个主屏')
+  $('regionLabel').textContent = region ? region.width + ' × ' + region.height : en ? `Full ${screenName}` : `整个${screenName}`
+  $('moveTakeoverBox').hidden = !desktop || $('guide').checked
   $('preferences').hidden = mode === 'local'
   $('verifyGoalBox').hidden = !native || !model?.textOnly || !caps.goalVerifier || $('guide').checked
   incrementalOptions(model, desktop)
@@ -428,7 +452,7 @@ function notice() {
   const dual = !$('brainBox').hidden && $('brain').value === 'dual'
   const slot = mode === 'vision' ? 'primary' : mode
   const axPlatformReady = !!caps.axTree?.supported && desktop && axSlotSupported(slot, model)
-  const canAx = axPlatformReady && !dual
+  const canAx = axPlatformReady && !dual && !missingDisplay
   $('axBox').hidden = !axPlatformReady
   if (!canAx) $('axTree').checked = false
   $('axTree').disabled = !canAx
@@ -461,9 +485,13 @@ function notice() {
   if (desktop && $('guide').checked) parts.push(t('只在屏幕上标注，不点击或输入。1 秒内双按 Esc 退出。'))
   else if (desktop)
     parts.push(
-      en
-        ? 'Move the mouse to take over. Press Esc twice in one second to exit desktop control.'
-        : '将获得鼠标及键盘控制权。移动鼠标可接管，1 秒内双按 Esc 退出。',
+      $('moveTakeover').checked
+        ? en
+          ? 'Actual clicks briefly borrow the cursor and may switch the foreground window. Move the mouse to take over. Press Esc twice in one second to exit desktop control.'
+          : '将获得鼠标及键盘控制权；实际点击会短暂借用光标并可能切换目标前台窗口。移动鼠标可接管，1 秒内双按 Esc 退出。'
+        : en
+          ? 'Actual clicks briefly borrow the cursor and may switch the foreground window. Moving the mouse while planning will not interrupt; click, type or press Esc anytime to take over, or press Esc twice in one second to exit.'
+          : '实际点击会短暂借用光标并可能切换目标前台窗口。规划期间移动鼠标不中断任务；随时点击、按键或按 Esc 接管，1 秒内双按 Esc 退出。',
     )
   if (model) {
     const endpoint = ['deepseek', 'valen', 'anthropic', 'chat'].includes(mode)
@@ -562,7 +590,9 @@ function notice() {
         ? 'Pointer targets stay in the selection. Keyboard input still goes to the focused window.'
         : '仅在选区内定位指针。键盘输入仍由焦点窗口接收。',
     )
-  $('notice').textContent = parts.join(' ')
+  $('notice').textContent = missingDisplay
+    ? (en ? 'Select a display to continue.' : '请重新选择要共享的屏幕。')
+    : parts.join(' ')
   $('apply').textContent =
     model && !model.textOnly
       ? desktop
@@ -572,7 +602,7 @@ function notice() {
         : en
           ? 'Allow canvas screenshots'
           : '允许画布截图'
-      : t(desktop ? '开启主屏控制' : mode === 'local' ? '应用' : '同意并启用')
+      : t(desktop ? '开启桌面控制' : mode === 'local' ? '应用' : '同意并启用')
   if (desktop && mode === 'local' && $('guide').checked) $('apply').textContent = t('启用桌面标注')
 }
 
@@ -589,6 +619,8 @@ function showSettings(desktop = cfg.desktop) {
   $('settings').hidden = false
   $('target').value = desktop ? 'desktop' : 'lab'
   region = cfg.region ?? null
+  selectedDisplayId = cfg.displayId ?? region?.displayId ?? null
+  $('moveTakeover').checked = desktop === cfg.desktop ? cfg.moveTakeover === true : preferredMoveTakeover()
   $('mode').value = modeChoice(cfg)
   const profile = visionProfile($('mode').value)
   const vision = !!profile && !profile.textOnly
@@ -749,7 +781,14 @@ function event(op, data) {
       break
     case 'error':
       if (studio.active) studio.status(t(data))
-      else report(data)
+      else {
+        report(data)
+        if (!$('launch').hidden) {
+          $('launchError').textContent = t(data)
+          $('launchError').hidden = false
+          $('launchError').scrollIntoView({ block: 'nearest' })
+        }
+      }
       break
     case 'request':
       reply(data)
@@ -820,6 +859,11 @@ function event(op, data) {
       break
     case 'updateStatus':
       refreshUpdate(data)
+      break
+    case 'displays':
+      caps.displays = Array.isArray(data) ? data : []
+      if (settingsOpen) notice()
+      launch?.refresh(caps, voiceState)
       break
   }
 }
@@ -1232,6 +1276,7 @@ if (native) {
     $('connectionError').hidden = true
     const desktop = $('target').value === 'desktop'
     const selection = region
+    const displayId = selectedDisplayId
     const brain = $('brain').value
     try {
       if (op === 'testConnection') {
@@ -1260,6 +1305,7 @@ if (native) {
       configure(caps.settings)
       showSettings(desktop)
       region = selection
+      selectedDisplayId = displayId
       $('brain').value = brain
       // A saved connection exposes one provider only. Keep the session local until explicit consent.
       $('mode').value =
@@ -1394,7 +1440,9 @@ $('apply').onclick = async () => {
     const rawPolicy = !$('askPolicyBox').hidden ? $('askPolicy').value : 'always'
     const askPolicy = brain === 'dual' && rawPolicy === 'turbo' ? 'smart' : rawPolicy
     await call('configure', {
+      displayId: selectedDisplayId,
       region,
+      moveTakeover: !$('moveTakeoverBox').hidden && $('moveTakeover').checked,
       localOcr: !$('ocrBox').hidden && $('localOcr').checked,
       quick: $('quick').checked,
       desktop: $('target').value === 'desktop',
@@ -1417,6 +1465,8 @@ $('apply').onclick = async () => {
     if (!$('askPolicyBox').hidden && (askPolicy === 'always' || askPolicy === 'smart')) {
       saveAskPolicy(askPolicy)
     }
+    if (!$('moveTakeoverBox').hidden)
+      localStorage.setItem('moveTakeover', $('moveTakeover').checked ? 'on' : 'off')
     if (!$('launch').hidden && !cfg.desktop) launch.show(false)
   } catch (e) {
     closeSettings()
@@ -1427,7 +1477,7 @@ $('apply').onclick = async () => {
       $('launchError').scrollIntoView({ block: 'nearest' })
     }
   } finally {
-    $('apply').disabled = false
+    $('apply').disabled = $('target').value === 'desktop' && selectedDisplayId === ''
   }
 }
 
@@ -1459,12 +1509,17 @@ for (const id of ['incremental', 'continuous']) {
 $('speed').onchange = notice
 function changeScope() {
   if (visionProfile($('mode').value)?.textOnly) $('incremental').checked = false
-  $('axTree').checked = false
-  if ($('askPolicy').value === 'turbo') $('askPolicy').value = preferredAskPolicy()
+  revokeScopeConsent($('axTree'), $('askPolicy'), $('prelocate'))
   notice()
 }
 $('mode').onchange = changeRoute
 for (const id of ['target', 'localOcr']) $(id).onchange = changeScope
+$('display').onchange = () => {
+  selectedDisplayId = $('display').value
+  region = null
+  changeScope()
+}
+$('moveTakeover').onchange = notice
 $('brain').onchange = () => {
   $('axTree').checked = false
   if ($('brain').value === 'dual' && $('askPolicy').value === 'turbo') {
@@ -1516,9 +1571,15 @@ $('computer').onclick = () => showSettings(true)
 $('crop').onclick = async () => {
   $('crop').disabled = true
   try {
-    const selected = await call('selectRegion', en ? 'en' : 'zh')
+    const label = displayShortName(caps.displays, selectedDisplayId)
+    const selected = await call('selectRegion', {
+      language: en ? 'en' : 'zh',
+      displayId: selectedDisplayId,
+      label,
+    })
     if (selected) {
       region = selected
+      selectedDisplayId = selected.displayId ?? selectedDisplayId
       changeScope()
     }
   } catch (e) {

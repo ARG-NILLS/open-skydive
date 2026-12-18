@@ -73,7 +73,9 @@ export const defaults = Object.freeze({
   quick: true,
   localOcr: false,
   axTree: false,
+  displayId: null,
   region: null,
+  moveTakeover: false,
 })
 
 const clicks = new Set(['click', 'doubleClick', 'rightClick'])

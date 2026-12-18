@@ -481,6 +481,19 @@ test('E2E Session -> PlanningTurn -> Control -> macOS AX hitTest -> driver.butto
     let hitTestPointSeen = null
     let driftOnNextSample = false
 
+    function showPopup(point) {
+      nodes.set('btn-popup', {
+        AXRole: 'AXButton',
+        AXTitle: 'Delete',
+        AXIdentifier: 'hover-delete-btn',
+        AXEnabled: true,
+        parent: 'win-A',
+        window: 'win-A',
+        rect: { x: 300, y: 200, width: 80, height: 30 },
+      })
+      hitMap.set(`${point.x},${point.y}`, 'btn-popup')
+    }
+
     const driver = {
       sample() {
         if (driftOnNextSample) {
@@ -497,6 +510,8 @@ test('E2E Session -> PlanningTurn -> Control -> macOS AX hitTest -> driver.butto
       move(pos) {
         driverState.sample = { ...driverState.sample, x: pos.x, y: pos.y }
         timeline.push('move')
+        if (mode === 'popup-on-move' && pos.x === expectedScreenPt.x && pos.y === expectedScreenPt.y)
+          showPopup(pos)
       },
       button(which, down, pos, count) {
         if (down) {
@@ -579,16 +594,7 @@ test('E2E Session -> PlanningTurn -> Control -> macOS AX hitTest -> driver.butto
           hitTestPointSeen = { ...req.point }
           timeline.push('hitTest:start')
           if (mode === 'hover-popup') {
-            nodes.set('btn-popup', {
-              AXRole: 'AXButton',
-              AXTitle: 'Delete',
-              AXIdentifier: 'hover-delete-btn',
-              AXEnabled: true,
-              parent: 'win-A',
-              window: 'win-A',
-              rect: { x: 300, y: 200, width: 80, height: 30 },
-            })
-            hitMap.set(`${req.point.x},${req.point.y}`, 'btn-popup')
+            showPopup(req.point)
           } else if (mode === 'window-switch') {
             // Same-PID switch to Window B while panel is focused so focusToken still reports 42!
             driverState.panelFocused = true
@@ -683,19 +689,21 @@ test('E2E Session -> PlanningTurn -> Control -> macOS AX hitTest -> driver.butto
       'turnFinish',
       'clearPreview',
       'recheck',
-      'move',
       'beforePress',
+      'move',
       'hitTest:start',
       'hitTest:done',
       'finalSample',
       'button:left:down',
       'button:left:up',
+      'move',
     ])
   }
 
   // 2. All pre-press veto & cancellation scenarios -> 0 presses, 0 releases, 0 keys.
   for (const mode of [
     'hover-popup',
+    'popup-on-move',
     'window-switch',
     'moving-panel',
     'partial-panel',
