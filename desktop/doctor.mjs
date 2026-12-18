@@ -3,6 +3,7 @@ import { promisify } from 'node:util'
 import { isLoopbackUrl, isPrivateNetworkUrl } from './chat-vision.mjs'
 import { tesseractEnv } from './ocr.mjs'
 import { modelFiles } from './speech.mjs'
+import { pickOfflineVoice, probeLocalTts } from './tts.mjs'
 
 const execFileAsync = promisify(execFile)
 
@@ -165,6 +166,50 @@ function checkModels(config) {
   }
 }
 
+async function checkLocalTts(checkTts, platform, env) {
+  let info
+  try {
+    info = await checkTts({ platform, env })
+  } catch {
+    info = { available: false, reason: 'missing_engine', voices: [] }
+  }
+  if (info?.available) {
+    const names = []
+    for (const lang of ['zh', 'en']) {
+      const voice = pickOfflineVoice(info.voices, lang, platform)
+      if (voice?.name && !names.includes(voice.name)) names.push(voice.name)
+    }
+    const engineLabel =
+      info.engine === 'say'
+        ? 'macOS say'
+        : info.engine === 'sapi'
+          ? 'Windows System.Speech'
+          : info.engine || 'offline engine'
+    return {
+      id: 'tts',
+      label: 'Offline Speech Output (TTS)',
+      status: 'ok',
+      detail: names.length ? `${engineLabel} (${names.join(', ')})` : `${engineLabel} ready`,
+      fix: '',
+    }
+  }
+  const fix =
+    platform === 'darwin'
+      ? 'Optional: install a local voice in System Settings → Accessibility → Spoken Content; screen text works without TTS.'
+      : platform === 'win32'
+        ? 'Optional: install an offline Windows speech voice; screen text works without TTS.'
+        : platform === 'linux'
+          ? 'Optional: install speech-dispatcher (spd-say) or espeak-ng for offline speech output; screen text works without TTS.'
+          : 'Optional: screen text works without offline speech output.'
+  return {
+    id: 'tts',
+    label: 'Offline Speech Output (TTS)',
+    status: 'warn',
+    detail: info?.reason === 'no_voices' ? 'no local voices found (optional)' : 'not available (optional)',
+    fix,
+  }
+}
+
 export async function runDoctor({
   platform = process.platform,
   arch = process.arch,
@@ -174,6 +219,7 @@ export async function runDoctor({
   config = null,
   exec = execFileAsync,
   checkVoice = modelFiles,
+  checkTts = probeLocalTts,
 } = {}) {
   const voiceReady = Boolean(checkVoice(config?.voicePath || env.SKYDIVE_ASR_DIR))
   const checks = [
@@ -187,6 +233,7 @@ export async function runDoctor({
       detail: voiceReady ? 'Sherpa-ONNX (Mandarin & English) ready' : 'not installed (optional)',
       fix: voiceReady ? '' : 'Run `npm run voice:install` or click Settings → Download speech pack.',
     },
+    await checkLocalTts(checkTts, platform, env),
     checkModels(config),
   ]
   const ok = checks.every((c) => c.status !== 'missing')

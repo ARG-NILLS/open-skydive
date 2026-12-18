@@ -526,12 +526,14 @@ p {
   }
 }
 #submit,
-#stop {
+#stop,
+#stopTts {
   background: #182337;
   color: white;
 }
 #submit:not(:disabled),
-#stop:hover {
+#stop:hover,
+#stopTts:hover {
   background: var(--blue);
 }
 #submit:disabled {
@@ -827,7 +829,8 @@ input[type='checkbox'] {
 #voiceNote,
 #updateNote,
 #incrementalNote,
-#axNote {
+#axNote,
+#ttsNote {
   font-size: 12px;
   padding-top: 6px;
   color: var(--muted);

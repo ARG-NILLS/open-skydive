@@ -418,6 +418,18 @@ const translations = {
   '指针已偏移，已取消点击': 'Pointer drifted before click. Cancelled.',
   '缺少无障碍命中复检能力，已取消点击': 'Missing accessibility hit-test verification. Click cancelled.',
   '无障碍目标绑定已失效': 'Accessibility target binding expired.',
+  待命时预热本地语音: 'Preload local speech while ready',
+  本机离线语音播报: 'Local offline voice playback',
+  '耳机模式（允许开口打断播报）': 'Headphone mode (voice barge-in)',
+  停止播报: 'Stop speaking',
+  '默认关闭。开启后仅用本机离线音色朗读简短结果，不发往网络，也不朗读密码或整屏文字。':
+    'Off by default. Uses only local offline system voices for short status summaries. Never reads passwords or full-screen text.',
+  '未检测到可用的本机离线语音引擎或音色，已退回仅显示屏幕文字。可在“环境与权限自检”中查看说明。':
+    'No local offline speech engine or voice was found. Falling back to on-screen text only. See System & permission check for details.',
+  '外放防回声已启用：播报期间暂缓收音，避免自激或误触发指令。按 Esc 或点击停止播报可立即打断；佩戴耳机可开启耳机模式。':
+    'Speaker echo protection is on: mic input pauses during playback to prevent self-triggering. Press Esc or click Stop speaking to interrupt, or enable Headphone mode when wearing headphones.',
+  '耳机模式已启用：播报期间开口说话、按 Esc 或点击按钮均可立即打断，并过滤残留回声。':
+    'Headphone mode is on: speaking, pressing Esc, or clicking Stop interrupts playback immediately while filtering echo.',
 }
 const setupErrors = {
   'Choose a provider.': '请选择服务商',
