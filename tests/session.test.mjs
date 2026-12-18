@@ -1987,6 +1987,33 @@ test('visibly advancing scroll and arrow keys can repeat up to 6 times and stop 
   assert.equal(actions.length, 4)
 })
 
+test('oscillating up/down scroll triggers validationFeedback so the planner recovers instead of looping', async () => {
+  const feedbacks = []
+  const seq = [-500, 500, -500, 500, -500]
+  const { session, actions } = harness(
+    {
+      async plan(task) {
+        await task.observeAfterInput(async () => 'osc-' + task.history.length, String)
+        if (task.validationFeedback) {
+          feedbacks.push(task.validationFeedback)
+          return [{ name: 'click', x: 500, y: 300, note: 'replied 3/4' }]
+        }
+        if (task.history.length < seq.length) {
+          return [{ name: 'scroll', dy: seq[task.history.length], note: 'finding msg 3' }]
+        }
+        return [done]
+      },
+    },
+    { desktop: true, mode: 'vision', fastClicks: true, countdown: false, quick: false },
+  )
+  await session.submit('Reply to 4 messages')
+  assert.equal(session.state.phase, 'done')
+  assert.equal(feedbacks.length, 1)
+  assert.match(feedbacks[0].reason, /scrolling back and forth/i)
+  assert.equal(actions.at(-1).name, 'click')
+  assert.equal(actions.at(-1).note, 'replied 3/4')
+})
+
 test('an unchanged desktop frame allows one corrective input with validationFeedback, still rejects done and double stall', async () => {
   // 1. First action causes no visible change; corrective action changes the screen -> succeeds.
   let screen = 's0'

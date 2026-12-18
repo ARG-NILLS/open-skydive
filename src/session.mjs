@@ -86,6 +86,18 @@ function canRepeatNavigation(task, a, config) {
   return recent.length < 6 || !recent.every((old) => describe(old) === describe(a))
 }
 
+function oscillatingScroll(history, a) {
+  if (a.name !== 'scroll' || !a.dy) return false
+  const recent = history.slice(-4)
+  if (recent.length < 4 || !recent.every((old) => old.name === 'scroll' && old.dy)) return false
+  const dirs = [...recent.map((old) => Math.sign(old.dy)), Math.sign(a.dy)]
+  let reversals = 0
+  for (let i = 1; i < dirs.length; i++) {
+    if (dirs[i] !== dirs[i - 1]) reversals++
+  }
+  return reversals >= 2
+}
+
 function canRepeatReviewedClick(task, a, config) {
   if (
     !config.desktop ||
@@ -182,11 +194,13 @@ function checkModelStep(task, a, config) {
     return
   }
   const last = task.history.slice(-2)
+  const scrollLoop = oscillatingScroll(task.history, a)
   const repeatedNonClick =
-    !clicks.has(a.name) &&
-    last.length === 2 &&
-    last.every((old) => describe(old) === describe(a)) &&
-    !canRepeatNavigation(task, a, config)
+    scrollLoop ||
+    (!clicks.has(a.name) &&
+      last.length === 2 &&
+      last.every((old) => describe(old) === describe(a)) &&
+      !canRepeatNavigation(task, a, config))
   const repeatedClickOrType = repeatedInput(task.history, a) && !canRepeatReviewedClick(task, a, config)
   if (repeatedNonClick || repeatedClickOrType) {
     const fallbackError = Error('检测到连续重复的动作，请接管或换个说法')
@@ -198,7 +212,9 @@ function checkModelStep(task, a, config) {
           : 'This click repeats a recent click at the same spot. If you already clicked a text field and it is focused, emit primary+a (if replacing) and type directly without clicking again; otherwise choose a different control, adjusted coordinates, or keyboard navigation.'
         : a.name === 'type'
           ? 'This text was already typed in the previous step. Check the current screen and move to the next unsatisfied step, or return done if finished.'
-          : 'This action repeats previous steps. Re-read the current screen and choose a different action or control.'
+          : scrollLoop
+            ? 'You have been scrolling back and forth without acting. Check earlierActionsSummary and completedActions notes for completed items, then act directly on the next visible unprocessed item or return done.'
+            : 'This action repeats previous steps. Re-read the current screen and choose a different action or control.'
       throw new StalePlan('validation', {
         data: { rejectedAction: describe(a), reason },
         fallbackError,
