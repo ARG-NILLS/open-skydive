@@ -1,5 +1,6 @@
 import { en, t, connectionMessage, probeMessage } from './language.mjs'
 import { DEFAULT_OPENAI_MODEL } from '../src/openai-models.mjs'
+import { migrateAskPolicy } from '../src/safety-floor.mjs'
 import { paint } from './art.mjs'
 import { openMic, endMic } from './media.mjs'
 
@@ -10,12 +11,36 @@ export function preferredBrain() {
   return localStorage.getItem('brain') === 'dual' ? 'dual' : 'single'
 }
 
-export function preferredTaskReview() {
-  return localStorage.getItem('groupKeyboardApproval') === 'on'
+export function askPolicyPreference(storage = localStorage) {
+  return migrateAskPolicy(storage)
 }
 
-export function preferredAutoOrdinary() {
-  return localStorage.getItem('autoOrdinary') === 'on'
+export function preferredAskPolicy(storage = localStorage) {
+  return migrateAskPolicy(storage).policy
+}
+
+export function saveAskPolicy(policy, storage = localStorage) {
+  // Never persist Turbo across sessions.
+  if (policy !== 'always' && policy !== 'smart') return
+  try {
+    storage.setItem('askPolicy', policy)
+  } catch {}
+}
+
+export function askPolicyNote(policy, { dual = false, migrated = false } = {}) {
+  const base =
+    policy === 'turbo'
+      ? 'Turbo 仅本次会话生效（切换共享范围、结束控制或重启即清除）：可加速已验证的连续编辑、导航与非敏感拖动；发送消息、终端、密码字段、删除、支付、发布、授权及高风险操作仍逐次确认。'
+      : policy === 'smart'
+        ? dual
+          ? '智能审批（双脑）：仅在独立定位同意、当前动作获低风险票且画面与焦点仍有效时自动执行；复核失败绝不降级，发送与高风险操作始终确认。'
+          : '智能审批（推荐）：仅自动执行控件与后果可判定的低风险操作；无标签图标、发送、删除、支付、发布、授权、终端及密码字段始终确认。'
+        : '每次询问：每次真实点击、拖动、键入和按键都需明确确认，禁用自动倒计时与合并批准。'
+  if (!migrated) return t(base)
+  const prefix = en
+    ? 'Migrated from your previous approval setting. '
+    : '已按原有确认习惯迁移当前档位，可随时切换。'
+  return prefix + t(base)
 }
 
 export function dualDisclosure(fast) {
@@ -35,11 +60,16 @@ export function axSlotSupported(slot, model) {
   )
 }
 
-export function axDisclosure(caps, { modelName, endpoint, area }) {
+export function axDisclosure(caps, { modelName, endpoint, area, dual = false } = {}) {
+  if (dual) {
+    return en
+      ? 'Accessibility control sharing is currently single-brain only. Dual + AX remains unavailable until independent verification is isolated from AX bindings and protected regions.'
+      : '共享可见控件信息目前仅支持单脑模式。双脑 + AX 需进一步确保核验侧不接触 AX 绑定与受保护内容，暂保持不可选。'
+  }
   const target = [modelName, endpoint].filter(Boolean).join(' · ') || endpoint || 'model'
   const base = en
-    ? `In addition to screenshots, sends visible control names, parent context, roles, states and geometry in ${area} to ${target}. Uses single-brain standard planning (speculative speech, continuous steps and prelocate off); every control click requires confirmation.`
-    : `除截图外，还会向 ${target} 发送${area}内可见控件的名称、父级上下文、角色、状态与几何位置。启用后使用单脑普通规划（关闭边说边规划、逐句执行和提前定位），每次控件点击均需确认。`
+    ? `In addition to screenshots, sends visible control names, parent context, roles, states and geometry in ${area} to ${target}. Supports streaming and continuous speech (disables prelocate); low-risk AX clicks follow your approval policy after AX lock, screen recheck and live hit-test.`
+    : `除截图外，还会向 ${target} 发送${area}内可见控件的名称、父级上下文、角色、状态与几何位置。支持流式与连续语音（仅关闭冲突的提前定位）；低风险 AX 点击在完成锁定、画面复核与实时命中检查后按当前审批档位放行。`
   if (caps?.axTree?.trusted === false) {
     return (
       base +
@@ -212,26 +242,30 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     $('launchGuideRow').hidden = !canGuide
     if (!canGuide) $('launchGuide').checked = false
     const guideEnabled = canGuide && $('launchGuide').checked
-    const canAx =
-      !!caps?.axTree?.supported &&
-      brain === 'single' &&
-      (needsKey || (ready && axSlotSupported(slot, model)))
-    $('launchAxRow').hidden = !canAx
+    const axPlatformReady =
+      !!caps?.axTree?.supported && (needsKey || (ready && axSlotSupported(slot, model)))
+    const canAx = axPlatformReady && brain === 'single'
+    $('launchAxRow').hidden = !axPlatformReady
     if (!canAx) $('launchAx').checked = false
+    $('launchAxNote').hidden = !axPlatformReady || brain !== 'dual'
+    $('launchAxNote').textContent = axPlatformReady && brain === 'dual' ? axDisclosure(caps, { dual: true }) : ''
     const axEnabled = canAx && $('launchAx').checked
-    const canAutoOrdinary = !guideEnabled && brain === 'single' && (needsKey || ready)
-    $('launchAutoOrdinaryRow').hidden = !canAutoOrdinary
-    if (!canAutoOrdinary) $('launchAutoOrdinary').checked = false
-    const autoOrdinaryEnabled = canAutoOrdinary && $('launchAutoOrdinary').checked
-    $('launchTurboRow').hidden = !canAutoOrdinary
-    if (!canAutoOrdinary) $('launchTurbo').checked = false
-    const turboEnabled = canAutoOrdinary && $('launchTurbo').checked
+    const canPolicy = !guideEnabled && (needsKey || ready)
+    $('launchAskPolicyRow').hidden = !canPolicy
+    const turboOpt = $('launchAskPolicy').querySelector('[value=turbo]')
+    if (turboOpt) turboOpt.disabled = brain === 'dual'
+    if (brain === 'dual' && $('launchAskPolicy').value === 'turbo') $('launchAskPolicy').value = 'smart'
+    const askPolicy = canPolicy ? $('launchAskPolicy').value : 'always'
+    const pref = askPolicyPreference()
+    $('launchPolicyHint').textContent = canPolicy
+      ? askPolicyNote(askPolicy, { dual: brain === 'dual', migrated: pref.migrated && askPolicy === pref.policy })
+      : ''
     $('launchDisclosure').hidden = !ready && !needsKey
     const modelLabel = ready ? model?.model || recipient : recipient
     if (guideEnabled) {
       $('launchDisclosure').textContent = en
-        ? `Audio stays local. ${recipient} receives ${axEnabled ? 'commands, recent actions and main screen images' : 'partial transcripts, commands, recent actions and main screen images'}. API fees may apply. Open Skydive will only draw annotations on screen without clicking or typing. Press Esc twice to exit.`
-        : `语音在本机识别。${recipient} 接收${axEnabled ? '指令、近期操作和主屏截图' : '转写片段、指令、近期操作和主屏截图'}，可能计费。Open Skydive 只会在屏幕上绘制标注，不会点击或输入。双按 Esc 退出。`
+        ? `Audio stays local. ${recipient} receives partial transcripts, commands, recent actions and main screen images. API fees may apply. Open Skydive will only draw annotations on screen without clicking or typing. Press Esc twice to exit.`
+        : `语音在本机识别。${recipient} 接收转写片段、指令、近期操作和主屏截图，可能计费。Open Skydive 只会在屏幕上绘制标注，不会点击或输入。双按 Esc 退出。`
       if (axEnabled) {
         $('launchDisclosure').textContent +=
           ' ' +
@@ -241,37 +275,20 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
             area: en ? 'the main screen' : '整个主屏',
           })
       }
-    } else if (axEnabled) {
-      $('launchDisclosure').textContent =
-        (en
-          ? `Audio stays local. ${recipient} receives commands, recent actions and main screen images. API fees may apply. Press Esc twice to exit. `
-          : `语音在本机识别。${recipient} 接收指令、近期操作和主屏截图，可能计费。双按 Esc 退出。`) +
-        axDisclosure(caps, {
-          modelName: modelLabel,
-          endpoint: recipient,
-          area: en ? 'the main screen' : '整个主屏',
-        })
     } else {
       $('launchDisclosure').textContent = en
         ? `Audio stays local. ${recipient} receives partial transcripts, commands, recent actions and main screen images. API fees may apply. Steps can run as you speak. Press Esc twice to exit.`
         : `语音在本机识别。${recipient} 接收转写片段、指令、近期操作和主屏截图，可能计费。边说边执行。双按 Esc 退出。`
-      const reviewNote = turboEnabled
-        ? 'Turbo 全自动已开启（仅本次生效）：文字指令的点击、输入、拖拽、Enter 与发送消息将直接执行；仅高风险与受保护控件仍需确认。'
-        : autoOrdinaryEnabled
-          ? '文字指令的点击、输入和常规快捷键将自动执行；发送、Enter、拖拽、无障碍控件和高风险操作仍需确认。'
-          : preferredTaskReview()
-            ? '文字指令可合并确认连续输入。每次点击都需确认。'
-            : '核对后确认点击。'
-      $('launchDisclosure').textContent += ' ' + t(reviewNote)
-    }
-    if (!guideEnabled && axEnabled && (turboEnabled || autoOrdinaryEnabled)) {
-      $('launchDisclosure').textContent +=
-        ' ' +
-        t(
-          turboEnabled
-            ? 'Turbo 全自动已开启（仅本次生效）：文字指令的点击、输入、拖拽、Enter 与发送消息将直接执行；仅高风险与受保护控件仍需确认。'
-            : '文字指令的点击、输入和常规快捷键将自动执行；发送、Enter、拖拽、无障碍控件和高风险操作仍需确认。',
-        )
+      $('launchDisclosure').textContent += ' ' + askPolicyNote(askPolicy, { dual: brain === 'dual' })
+      if (axEnabled) {
+        $('launchDisclosure').textContent +=
+          ' ' +
+          axDisclosure(caps, {
+            modelName: modelLabel,
+            endpoint: recipient,
+            area: en ? 'the main screen' : '整个主屏',
+          })
+      }
     }
     if (endpoint?.startsWith('http:')) $('launchDisclosure').textContent += ' ' + t('当前连接使用明文 HTTP。')
     $('launchStartLabel').textContent = t(
@@ -293,9 +310,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
       'brainDual',
       'launchGuide',
       'launchPrelocate',
-      'launchAx',
-      'launchAutoOrdinary',
-      'launchTurbo',
+      'launchAskPolicy',
       'launchSettings',
       'launchPractice',
       'launchBack',
@@ -303,6 +318,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
       'language',
     ])
       $(id).disabled = busy
+    $('launchAx').disabled = busy || !canAx
     if (!voiceState) return
     const loading = voiceState === 'loading'
     const failed = voiceState === 'failed'
@@ -330,9 +346,8 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
       $('launchGuide').checked =
       $('launchPrelocate').checked =
       $('launchAx').checked =
-      $('launchTurbo').checked =
         false
-    $('launchAutoOrdinary').checked = preferredAutoOrdinary()
+    $('launchAskPolicy').value = preferredAskPolicy()
     $('launchError').hidden = true
     resetTest()
     if (visible) setBrain(preferredBrain())
@@ -344,10 +359,11 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     busy = true
     const guide = !$('launchGuideRow').hidden && $('launchGuide').checked
     const prelocate = !guide && !$('launchPrelocateRow').hidden && $('launchPrelocate').checked
-    const axTree = !$('launchAxRow').hidden && $('launchAx').checked
-    const saveAutoOrdinary = !guide && !$('launchAutoOrdinaryRow').hidden && !$('launchTurbo').checked
-    const turbo = !$('launchTurboRow').hidden && $('launchTurbo').checked
-    const autoOrdinary = !turbo && !$('launchAutoOrdinaryRow').hidden && $('launchAutoOrdinary').checked
+    const axTree = !$('launchAxRow').hidden && !$('launchAx').disabled && $('launchAx').checked
+    const selectedPolicy =
+      !guide && !$('launchAskPolicyRow').hidden ? $('launchAskPolicy').value : 'always'
+    const askPolicy = brain === 'dual' && selectedPolicy === 'turbo' ? 'smart' : selectedPolicy
+    const savePolicy = !guide && !$('launchAskPolicyRow').hidden && (askPolicy === 'always' || askPolicy === 'smart')
     const command = compact && !unlock && $('quickCommand').value.trim()
     $('launchError').hidden = true
     update()
@@ -362,8 +378,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
         $('launchKey').value = ''
         $('launchGuide').checked = false
         $('launchAx').checked = false
-        $('launchAutoOrdinary').checked = false
-        $('launchTurbo').checked = false
+        $('launchAskPolicy').value = preferredAskPolicy()
         connected(next)
         // Unlocking can reveal a different endpoint. Get fresh consent.
         if (unlock || next.defaultVisionSlot !== (provider === 'deepseek' ? 'deepseek' : 'primary')) return
@@ -379,17 +394,14 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
         speed: 'fast',
         guide,
         axTree,
-        incremental: !axTree,
-        continuous: !axTree,
+        incremental: true,
+        continuous: true,
         prelocate: !guide && !axTree && modelSlot === 'deepseek' && prelocate,
         quick: true,
-        fastClicks: false,
-        taskReview: !guide && preferredTaskReview(),
-        autoOrdinary,
-        turbo,
+        askPolicy,
         countdown: false,
       })
-      if (saveAutoOrdinary) localStorage.setItem('autoOrdinary', autoOrdinary ? 'on' : 'off')
+      if (savePolicy) saveAskPolicy(askPolicy)
       if (command) await call('submit', command)
     } catch (e) {
       if (compact) step('desktop')
@@ -403,14 +415,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
   $('launchGuide').onchange = () => update()
   $('launchOptions').ontoggle = () => update()
   $('launchAx').onchange = () => update()
-  $('launchAutoOrdinary').onchange = () => {
-    if ($('launchAutoOrdinary').checked) $('launchTurbo').checked = false
-    update()
-  }
-  $('launchTurbo').onchange = () => {
-    if ($('launchTurbo').checked) $('launchAutoOrdinary').checked = false
-    update()
-  }
+  $('launchAskPolicy').onchange = () => update()
   $('launchKey').oninput = () => {
     $('launchError').hidden = true
     resetTest()
@@ -459,8 +464,8 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     $('launchGuide').checked =
       $('launchPrelocate').checked =
       $('launchAx').checked =
-      $('launchTurbo').checked =
         false
+    if ($('launchAskPolicy').value === 'turbo') $('launchAskPolicy').value = preferredAskPolicy()
     resetTest()
     update()
     settings(slot, brain, provider)
@@ -483,12 +488,13 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     show,
     stopCheck,
     refresh(next, voiceState) {
-      if (caps !== next)
+      if (caps !== next) {
         $('launchGuide').checked =
           $('launchPrelocate').checked =
           $('launchAx').checked =
-          $('launchTurbo').checked =
             false
+        $('launchAskPolicy').value = preferredAskPolicy()
+      }
       caps = next
       update(voiceState)
     },

@@ -18,11 +18,9 @@ export function isEligibleAxPlan(task, provider) {
       cfg.axTree === true &&
       cfg.mode === 'vision' &&
       cfg.brain === 'single' &&
-      !cfg.continuous &&
-      !cfg.incremental &&
       !cfg.prelocate &&
       !cfg.localOcr &&
-      !task.flow &&
+      (!task.flow || Boolean(task.flow.tail)) &&
       !task.reviewing &&
       !task.landmarks &&
       AX_VISION_SLOTS.has(cfg.modelSlot) &&

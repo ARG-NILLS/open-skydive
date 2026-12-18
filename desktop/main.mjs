@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, toPoint } from '../src/actions.mjs'
-import { checkReplan, checkRisk, confirmListSelection, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, riskReview, routeSpeech } from './dual-brain.mjs'
+import { actionRisk, delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, toPoint } from '../src/actions.mjs'
+import { assessSafetyFloor } from '../src/safety-floor.mjs'
+import { checkReplan, checkRisk, confirmListSelection, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, matchObservedLabel, riskReview, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
 import { DuplexPreview } from './duplex-preview.mjs'
 import { speechEvidence, SpeechTurns } from './duplex.mjs'
@@ -100,6 +101,7 @@ let mic = false,
 const requests = new Map()
 const canvasStarts = new WeakMap()
 const decisionScenes = new WeakMap()
+const observedFrames = new WeakMap()
 const executedActions = new WeakMap()
 const send = (op, value) => {
   if (win && !win.isDestroyed()) win.webContents.send('event', op, value)
@@ -165,7 +167,7 @@ async function observeFrame(task, signal, compact) {
     !task.config.localOcr &&
     (task.flow || task.config.brain === 'dual' || isAxClick(previous))
   const literal = checking && !task.flow && !requiresSave(task.goal) && literalClicks(task)
-  return observeDesktopFrame({
+  const frame = await observeDesktopFrame({
     task,
     signal,
     compact,
@@ -231,6 +233,8 @@ async function observeFrame(task, signal, compact) {
       return true
     },
   })
+  if (control && frame) observedFrames.set(task.activity, frame)
+  return frame
 }
 
 const focusToken = () => control && (win.isFocused() ? control.target : control.driver.foreground())
@@ -293,7 +297,7 @@ async function textScene(signal, task) {
 
 function prepareSpeech(turn) {
   const settings = session.config
-  if (!settings.incremental) return
+  if (!settings.incremental || (control && settings.axTree)) return
   const provider = selectModel(config, settings.modelSlot)
   const route = speechRoute(settings, provider)
   if (!route) return
@@ -462,6 +466,15 @@ async function decisionScene(task, frame, signal, tagged = false) {
   const readSignal = shouldRead && AbortSignal.any([signal, AbortSignal.timeout(700)])
   const labels = shouldRead ? await ocr.scan(frame, readSignal, config.ocrLang).catch(() => null) : null
   signal.throwIfAborted()
+  const focusedApp = control ? (() => {
+    try {
+      const token = focusToken()
+      const name = token == null ? null : control.driver.focusName?.(token)
+      return typeof name === 'string' && name.trim() && name.trim() !== String(token).trim() ? name.trim() : null
+    } catch {
+      return null
+    }
+  })() : null
   const state = controls ? {
     theme: controls.themeLabel,
     themeNames: paletteNames[controls.selected],
@@ -470,6 +483,7 @@ async function decisionScene(task, frame, signal, tagged = false) {
     hasAnnotations: controls.hasAnnotations,
     focusedTarget: controls.focusedTarget,
   } : {
+    ...(focusedApp && { focusedApp }),
     ...((save || labels?.length && task.distantChange) && {
       ocrRows: screenRows(labels ?? []).map((row) => row.map(([, text]) => text)),
     }),
@@ -554,6 +568,7 @@ const host = {
     currentDraft(task)?.cancel()
     task.flow?.discardProposal()
     decisionScenes.delete(task.activity)
+    observedFrames.delete(task.activity)
     if (stream.active) stream.invalidate()
     mark({ name: 'clearPreview' })
   },
@@ -599,21 +614,61 @@ const host = {
     }
     throw new StalePlan('target')
   },
-  async assessAction(a, task, signal, groupKeyboard) {
-    const scene = decisionScenes.get(task.activity)
-    if (!scene) throw Error('没有当前界面，已取消操作')
-    if (a.name === 'click' && !a[ocrTarget] && scene.labels?.length) {
-      const matching = scene.labels.filter((b) =>
-        Math.abs(a.x - b.x) <= b.width / 2 && Math.abs(a.y - b.y) <= b.height / 2,
-      )
-      if (matching.length === 1) a[observedLabel] = matching[0].text
+  async observeLabel(a, task, signal) {
+    if (!control || task.config.axTree || a.x == null || a[ocrTarget] || a[observedLabel] || isAxClick(a)) {
+      return null
     }
-    const risk = await (task.reviewer?.preparedRisk?.(a, scene) ??
-      checkRisk(fastDecider, { action: a, scene, signal, activity: task.activity }))
+    const frame = observedFrames.get(task.activity)
+    if (!frame) return null
+    const readSignal = AbortSignal.any([signal, AbortSignal.timeout(700)])
+    const labels = await ocr.scan(frame, readSignal, config.ocrLang).catch(() => null)
     signal.throwIfAborted()
+    return matchObservedLabel(a, labels)
+  },
+  async assessAction(a, task, signal, groupKeyboard) {
+    let scene = decisionScenes.get(task.activity)
+    if (!scene) throw Error('没有当前界面，已取消操作')
+    if (control && task.inputAt != null && scene.capturedAfter !== task.inputAt) {
+      const freshFrame = await recentImage(signal, true, task.inputAt)
+      signal.throwIfAborted()
+      scene = await decisionScene(task, freshFrame, signal)
+      signal.throwIfAborted()
+      scene.capturedAfter = task.inputAt
+      decisionScenes.set(task.activity, scene)
+    }
+    if (a.name === 'click' && !a[ocrTarget] && scene.labels?.length) {
+      const matched = matchObservedLabel(a, scene.labels)
+      if (matched) a[observedLabel] = matched
+    }
+    const appName = scene.state?.focusedApp ?? (task.focus != null ? host.focusName(task.focus) : null) ?? null
+    const controlLabel =
+      a[ocrTarget] ??
+      a[observedLabel] ??
+      scene.state?.focusedTarget ??
+      (task.verifiedTarget?.focus != null && task.verifiedTarget.focus === task.focus ? task.verifiedTarget.label : null) ??
+      null
+    const localFloor = assessSafetyFloor(a, {
+      focusName: appName,
+      observedLabel: a[observedLabel],
+      ocrTarget: a[ocrTarget],
+      controlLabel,
+    })
+    const risk = localFloor.blocked
+      ? 'needs_review'
+      : await (task.reviewer?.preparedRisk?.(a, scene) ??
+          checkRisk(fastDecider, {
+            action: a,
+            scene,
+            signal,
+            activity: task.activity,
+            focusName: appName,
+            control: controlLabel,
+          }))
+    signal.throwIfAborted()
+    Object.defineProperty(a, actionRisk, { value: risk, enumerable: false, configurable: true })
     const reason = riskReview(a, risk, fastProvider.name, groupKeyboard)
     if (reason) a.review = reason
-    if (a.name === 'click' && risk === 'low') a[lowRiskClick] = true
+    if (a.name === 'click' && risk === 'low' && !localFloor.blocked) a[lowRiskClick] = true
     return a
   },
   async revalidatePlan(a, task, signal) {
@@ -811,7 +866,7 @@ const host = {
         return indexed.name === 'mark' ? [indexed, { name: 'done', text: '已标注' }] : [indexed]
       }
     }
-    if (draft?.route === 'vision') {
+    if (draft?.route === 'vision' && !(control && task.config.axTree)) {
       const controls = control ? undefined : await request('controls', null, signal)
       const prepared = await draft.match(task.goal, { id: digest(frame), controls }, signal)
       signal.throwIfAborted()
@@ -949,7 +1004,7 @@ const turns = new SpeechTurns({
   },
   createFlow(turn) {
     const settings = session.config
-    if (!settings.continuous || !turn.draft || (settings.fastDecision && session.task)) return
+    if (!settings.continuous || !turn.draft || (control && settings.axTree) || (settings.fastDecision && session.task)) return
     startStream(turn)
     return new VoiceFlow({
       config: settings,
