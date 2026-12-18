@@ -18,6 +18,36 @@ export function preferredAutoOrdinary() {
   return localStorage.getItem('autoOrdinary') === 'on'
 }
 
+export function preferredMoveTakeover() {
+  return localStorage.getItem('moveTakeover') === 'on'
+}
+
+export function formatDisplayOption(display, index, isEn = en) {
+  const base = display.primary
+    ? isEn
+      ? 'Primary display'
+      : '主屏幕'
+    : display.label || (isEn ? `Display ${index + 1}` : `显示器 ${index + 1}`)
+  const pos = []
+  if (!display.primary && display.bounds) {
+    if (display.bounds.x < 0) pos.push(isEn ? 'Left' : '左侧')
+    if (display.bounds.y < 0) pos.push(isEn ? 'Top' : '上方')
+  }
+  const size = display.bounds ? `${display.bounds.width}×${display.bounds.height}` : ''
+  const scale = display.scaleFactor && display.scaleFactor !== 1 ? ` · ${display.scaleFactor}x` : ''
+  const detail = [...pos, size].filter(Boolean).join(' · ') + scale
+  return detail ? `${base} (${detail})` : base
+}
+
+export function displayShortName(displays, displayId, isEn = en) {
+  const list = Array.isArray(displays) ? displays : []
+  const idx =
+    displayId != null ? list.findIndex((d) => d && String(d.id) === String(displayId)) : list.findIndex((d) => d?.primary)
+  const found = idx >= 0 ? list[idx] : null
+  if (!found || found.primary) return isEn ? 'Primary screen' : '主屏幕'
+  return found.label || (isEn ? `Display ${idx + 1}` : `副屏 ${idx}`)
+}
+
 export function dualDisclosure(fast) {
   if (!fast) return t('同一模型独立核对点击位置，共用密钥，可能额外计费。')
   const name = [fast.name, fast.model].filter(Boolean).join(' · ')
@@ -60,7 +90,9 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     provider,
     compact = false,
     micCheck,
-    busy = false
+    busy = false,
+    selectedDisplayId = null,
+    launchRegion = null
 
   function stopCheck(message = '') {
     if (!micCheck) return
@@ -209,6 +241,35 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
       ? provider === 'openai' ? 'OpenAI' : 'DeepSeek'
       : slot === 'deepseek' ? 'DeepSeek (' + endpoint + ')' : endpoint
     const canGuide = needsKey || ready
+    const displays = Array.isArray(caps.displays) ? caps.displays : []
+    if (selectedDisplayId != null && !displays.some((d) => String(d.id) === String(selectedDisplayId))) {
+      selectedDisplayId = null
+      launchRegion = null
+    }
+    const showDisplays = canGuide && !compact && displays.length > 0
+    $('launchDisplayRow').hidden = !showDisplays
+    $('launchRegionRow').hidden = !showDisplays
+    if (showDisplays) {
+      const primary = displays.find((d) => d.primary) ?? displays[0]
+      const currentId = selectedDisplayId != null ? String(selectedDisplayId) : String(primary.id)
+      const options = displays.map((d, i) => new Option(formatDisplayOption(d, i), String(d.id)))
+      $('launchDisplay').replaceChildren(...options)
+      $('launchDisplay').value = currentId
+    }
+    const screenName = displayShortName(displays, selectedDisplayId)
+    const launchArea = launchRegion
+      ? en
+        ? `the selected area on ${screenName}`
+        : `${screenName}所选区域`
+      : en
+        ? `the ${selectedDisplayId != null && displays.find((d) => String(d.id) === String(selectedDisplayId))?.primary === false ? screenName : 'main screen'}`
+        : `整个${screenName}`
+    $('launchFullScreen').hidden = !launchRegion
+    $('launchRegionLabel').textContent = launchRegion
+      ? `${launchRegion.width} × ${launchRegion.height}`
+      : en
+        ? `Full ${screenName}`
+        : `整个${screenName}`
     $('launchGuideRow').hidden = !canGuide
     if (!canGuide) $('launchGuide').checked = false
     const guideEnabled = canGuide && $('launchGuide').checked
@@ -228,33 +289,36 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     const turboEnabled = canAutoOrdinary && $('launchTurbo').checked
     $('launchDisclosure').hidden = !ready && !needsKey
     const modelLabel = ready ? model?.model || recipient : recipient
+    const clickFocusNote = en
+      ? 'Actual clicks briefly borrow the cursor and may switch the foreground window.'
+      : '实际点击会短暂借用光标并可能切换目标前台窗口。'
     if (guideEnabled) {
       $('launchDisclosure').textContent = en
-        ? `Audio stays local. ${recipient} receives ${axEnabled ? 'commands, recent actions and main screen images' : 'partial transcripts, commands, recent actions and main screen images'}. API fees may apply. Open Skydive will only draw annotations on screen without clicking or typing. Press Esc twice to exit.`
-        : `语音在本机识别。${recipient} 接收${axEnabled ? '指令、近期操作和主屏截图' : '转写片段、指令、近期操作和主屏截图'}，可能计费。Open Skydive 只会在屏幕上绘制标注，不会点击或输入。双按 Esc 退出。`
+        ? `Audio stays local. ${recipient} receives ${axEnabled ? `commands, recent actions and images of ${launchArea}` : `partial transcripts, commands, recent actions and images of ${launchArea}`}. API fees may apply. Open Skydive will only draw annotations on screen without clicking or typing. Press Esc twice to exit.`
+        : `语音在本机识别。${recipient} 接收${axEnabled ? `指令、近期操作和${launchArea}截图` : `转写片段、指令、近期操作和${launchArea}截图`}，可能计费。Open Skydive 只会在屏幕上绘制标注，不会点击或输入。双按 Esc 退出。`
       if (axEnabled) {
         $('launchDisclosure').textContent +=
           ' ' +
           axDisclosure(caps, {
             modelName: modelLabel,
             endpoint: recipient,
-            area: en ? 'the main screen' : '整个主屏',
+            area: launchArea,
           })
       }
     } else if (axEnabled) {
       $('launchDisclosure').textContent =
         (en
-          ? `Audio stays local. ${recipient} receives commands, recent actions and main screen images. API fees may apply. Press Esc twice to exit. `
-          : `语音在本机识别。${recipient} 接收指令、近期操作和主屏截图，可能计费。双按 Esc 退出。`) +
+          ? `Audio stays local. ${recipient} receives commands, recent actions and images of ${launchArea}. API fees may apply. ${clickFocusNote} Press Esc twice to exit. `
+          : `语音在本机识别。${recipient} 接收指令、近期操作和${launchArea}截图，可能计费。${clickFocusNote} 双按 Esc 退出。`) +
         axDisclosure(caps, {
           modelName: modelLabel,
           endpoint: recipient,
-          area: en ? 'the main screen' : '整个主屏',
+          area: launchArea,
         })
     } else {
       $('launchDisclosure').textContent = en
-        ? `Audio stays local. ${recipient} receives partial transcripts, commands, recent actions and main screen images. API fees may apply. Steps can run as you speak. Press Esc twice to exit.`
-        : `语音在本机识别。${recipient} 接收转写片段、指令、近期操作和主屏截图，可能计费。边说边执行。双按 Esc 退出。`
+        ? `Audio stays local. ${recipient} receives partial transcripts, commands, recent actions and images of ${launchArea}. API fees may apply. Steps can run as you speak. ${clickFocusNote} Press Esc twice to exit.`
+        : `语音在本机识别。${recipient} 接收转写片段、指令、近期操作和${launchArea}截图，可能计费。边说边执行。${clickFocusNote}双按 Esc 退出。`
       const reviewNote = turboEnabled
         ? 'Turbo 全自动已开启（仅本次生效）：文字指令的点击、输入、拖拽、Enter 与发送消息将直接执行；仅高风险与受保护控件仍需确认。'
         : autoOrdinaryEnabled
@@ -292,6 +356,9 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
       'brainSingle',
       'brainDual',
       'launchGuide',
+      'launchDisplay',
+      'launchCrop',
+      'launchFullScreen',
       'launchPrelocate',
       'launchAx',
       'launchAutoOrdinary',
@@ -375,7 +442,9 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
         mode: 'vision',
         modelSlot,
         brain,
-        region: null,
+        displayId: selectedDisplayId,
+        region: launchRegion,
+        moveTakeover: preferredMoveTakeover(),
         speed: 'fast',
         guide,
         axTree,
@@ -401,6 +470,39 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     }
   }
   $('launchGuide').onchange = () => update()
+  $('launchDisplay').onchange = () => {
+    const displays = Array.isArray(caps?.displays) ? caps.displays : []
+    const chosen = displays.find((d) => String(d.id) === $('launchDisplay').value)
+    selectedDisplayId = chosen ? chosen.id : null
+    launchRegion = null
+    update()
+  }
+  $('launchCrop').onclick = async () => {
+    if (busy) return
+    $('launchCrop').disabled = true
+    try {
+      const label = displayShortName(caps?.displays, selectedDisplayId)
+      const selected = await call('selectRegion', {
+        language: en ? 'en' : 'zh',
+        displayId: selectedDisplayId,
+        label,
+      })
+      if (selected) {
+        launchRegion = selected
+        selectedDisplayId = selected.displayId ?? selectedDisplayId
+        update()
+      }
+    } catch (e) {
+      $('launchError').textContent = connectionMessage(e.message)
+      $('launchError').hidden = false
+    } finally {
+      $('launchCrop').disabled = false
+    }
+  }
+  $('launchFullScreen').onclick = () => {
+    launchRegion = null
+    update()
+  }
   $('launchOptions').ontoggle = () => update()
   $('launchAx').onchange = () => update()
   $('launchAutoOrdinary').onchange = () => {

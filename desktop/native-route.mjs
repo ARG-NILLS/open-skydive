@@ -62,6 +62,11 @@ export function executionSettings(options, config, textVerifier = false, fastDec
   const dual = native && options.brain === 'dual'
   const fastDecision = dual && fastDecider && modelSlot !== 'valen' && !options.guide
   const desktop = options.desktop === true
+  const region = desktop ? (options.region ?? null) : null
+  const displayId = desktop ? (options.displayId ?? region?.displayId ?? null) : null
+  if (desktop && displayId != null && region?.displayId != null && String(displayId) !== String(region.displayId)) {
+    throw Error('所选工作区不属于当前显示器，请重新框选')
+  }
   const axEligible = supportsAxTree(runtime) && desktop && native && !dual && AX_VISION_SLOTS.has(modelSlot)
   const axTree = axEligible && options.axTree === true
   const settings = {
@@ -70,7 +75,9 @@ export function executionSettings(options, config, textVerifier = false, fastDec
     brain: dual ? 'dual' : 'single',
     fastDecision,
     desktop,
-    region: desktop ? (options.region ?? null) : null,
+    displayId,
+    region,
+    moveTakeover: desktop && options.moveTakeover === true,
     guide: !!options.guide,
     quick: options.quick !== false,
     speed: ['slow', 'normal', 'fast'].includes(options.speed) ? options.speed : native ? 'fast' : 'normal',

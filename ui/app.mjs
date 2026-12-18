@@ -7,7 +7,18 @@ import { showReport } from './activity.mjs'
 import { icons } from './icons.mjs'
 import { ink } from './ink.mjs'
 import { anchors, bounds, canvasControls, perform, setupLab, cancelLab } from './lab.mjs'
-import { createLaunch, preferredAutoOrdinary, preferredBrain, preferredTaskReview, dualDisclosure, axDisclosure, axSlotSupported } from './launch.mjs'
+import {
+  createLaunch,
+  preferredAutoOrdinary,
+  preferredBrain,
+  preferredMoveTakeover,
+  preferredTaskReview,
+  dualDisclosure,
+  axDisclosure,
+  axSlotSupported,
+  formatDisplayOption,
+  displayShortName,
+} from './launch.mjs'
 import { openMic, endMic, listMicrophones } from './media.mjs'
 
 const $ = (id) => document.getElementById(id)
@@ -19,6 +30,7 @@ let caps = {},
   phase = 'idle',
   reviewId,
   region = null,
+  selectedDisplayId = null,
   settingsOpen = false
 const MIC_DEVICE_KEY = 'micDeviceId'
 function readSavedMicDeviceId() {
@@ -377,8 +389,9 @@ function configure(settings) {
   $('panelTurbo').setAttribute('aria-pressed', String(canPanelTurbo && cfg.turbo === true))
   if (native && model && !model.textOnly) localStorage.setItem('brain', cfg.brain || 'single')
   $('model').title = $('model').textContent
+  const screenName = displayShortName(caps.displays, cfg.displayId ?? cfg.region?.displayId ?? null)
   $('scope').textContent =
-    (cfg.region ? t('工作区') + ' ' + cfg.region.width + '×' + cfg.region.height : t('主屏幕')) +
+    (cfg.region ? screenName + ' · ' + t('工作区') + ' ' + cfg.region.width + '×' + cfg.region.height : screenName) +
     '  ·  ' +
     $('model').textContent +
     (cfg.axTree ? '  ·  AX' : '') +
@@ -392,19 +405,49 @@ function configure(settings) {
   if ($('launch').hidden) field.focus({ preventScroll: true })
 }
 
+function syncDisplayOptions() {
+  const displays = Array.isArray(caps.displays) ? caps.displays : []
+  if (selectedDisplayId != null && !displays.some((d) => String(d.id) === String(selectedDisplayId))) {
+    selectedDisplayId = null
+    region = null
+  }
+  const select = $('display')
+  if (!displays.length) {
+    select.replaceChildren()
+    return displays
+  }
+  const primary = displays.find((d) => d.primary) ?? displays[0]
+  const currentId = selectedDisplayId != null ? String(selectedDisplayId) : String(primary.id)
+  select.replaceChildren(...displays.map((d, i) => new Option(formatDisplayOption(d, i), String(d.id))))
+  select.value = currentId
+  return displays
+}
+
 function notice() {
   const desktop = $('target').value === 'desktop'
   const mode = $('mode').value
   const model = visionProfile(mode)
-  const area = desktop ? (region ? (en ? 'the selection' : '所选区域') : t('整个主屏')) : t('练习画布')
+  const displays = syncDisplayOptions()
+  const screenName = displayShortName(displays, selectedDisplayId)
+  const area = desktop
+    ? region
+      ? en
+        ? `the selection on ${screenName}`
+        : `${screenName}所选区域`
+      : en
+        ? `Full ${screenName}`
+        : `整个${screenName}`
+    : t('练习画布')
   $('quickBox').hidden = !desktop
   $('voiceBox').hidden = !native
   $('micDeviceBox').hidden = !native
   $('voiceNote').hidden = $('voiceBox').hidden || (caps.voice && voiceState !== 'ready')
   $('ocrBox').hidden = !desktop || mode !== 'local'
+  $('displayBox').hidden = !desktop || !displays.length
   $('regionBox').hidden = !desktop
   $('fullScreen').hidden = !region
-  $('regionLabel').textContent = region ? region.width + ' × ' + region.height : t('整个主屏')
+  $('regionLabel').textContent = region ? region.width + ' × ' + region.height : en ? `Full ${screenName}` : `整个${screenName}`
+  $('moveTakeoverBox').hidden = !desktop || $('guide').checked
   $('preferences').hidden = mode === 'local'
   $('verifyGoalBox').hidden = !native || !model?.textOnly || !caps.goalVerifier || $('guide').checked
   incrementalOptions(model, desktop)
@@ -460,9 +503,13 @@ function notice() {
   if (desktop && $('guide').checked) parts.push(t('只在屏幕上标注，不点击或输入。1 秒内双按 Esc 退出。'))
   else if (desktop)
     parts.push(
-      en
-        ? 'Move the mouse to take over. Press Esc twice in one second to exit desktop control.'
-        : '将获得鼠标及键盘控制权。移动鼠标可接管，1 秒内双按 Esc 退出。',
+      $('moveTakeover').checked
+        ? en
+          ? 'Actual clicks briefly borrow the cursor and may switch the foreground window. Move the mouse to take over. Press Esc twice in one second to exit desktop control.'
+          : '将获得鼠标及键盘控制权；实际点击会短暂借用光标并可能切换目标前台窗口。移动鼠标可接管，1 秒内双按 Esc 退出。'
+        : en
+          ? 'Actual clicks briefly borrow the cursor and may switch the foreground window. Moving the mouse while planning will not interrupt; click, type or press Esc anytime to take over, or press Esc twice in one second to exit.'
+          : '实际点击会短暂借用光标并可能切换目标前台窗口。规划期间移动鼠标不中断任务；随时点击、按键或按 Esc 接管，1 秒内双按 Esc 退出。',
     )
   if (model) {
     const endpoint = ['deepseek', 'valen', 'anthropic', 'chat'].includes(mode)
@@ -596,6 +643,8 @@ function showSettings(desktop = cfg.desktop) {
   $('settings').hidden = false
   $('target').value = desktop ? 'desktop' : 'lab'
   region = cfg.region ?? null
+  selectedDisplayId = cfg.displayId ?? region?.displayId ?? null
+  $('moveTakeover').checked = desktop === cfg.desktop ? cfg.moveTakeover === true : preferredMoveTakeover()
   $('mode').value = modeChoice(cfg)
   const profile = visionProfile($('mode').value)
   const vision = !!profile && !profile.textOnly
@@ -753,7 +802,14 @@ function event(op, data) {
       break
     case 'error':
       if (studio.active) studio.status(t(data))
-      else report(data)
+      else {
+        report(data)
+        if (!$('launch').hidden) {
+          $('launchError').textContent = t(data)
+          $('launchError').hidden = false
+          $('launchError').scrollIntoView({ block: 'nearest' })
+        }
+      }
       break
     case 'request':
       reply(data)
@@ -824,6 +880,11 @@ function event(op, data) {
       break
     case 'updateStatus':
       refreshUpdate(data)
+      break
+    case 'displays':
+      caps.displays = Array.isArray(data) ? data : []
+      if (settingsOpen) notice()
+      launch?.refresh(caps, voiceState)
       break
   }
 }
@@ -1395,7 +1456,9 @@ $('apply').onclick = async () => {
     const axTree = !$('axBox').hidden && $('axTree').checked
     const continuous = !axTree && !verifyGoal && canRunSteps() && $('continuous').checked
     await call('configure', {
+      displayId: selectedDisplayId,
       region,
+      moveTakeover: !$('moveTakeoverBox').hidden && $('moveTakeover').checked,
       localOcr: !$('ocrBox').hidden && $('localOcr').checked,
       quick: $('quick').checked,
       desktop: $('target').value === 'desktop',
@@ -1422,6 +1485,8 @@ $('apply').onclick = async () => {
       localStorage.setItem('groupKeyboardApproval', $('taskReview').checked ? 'on' : 'off')
     if (!$('autoOrdinaryBox').hidden && !$('turbo').checked)
       localStorage.setItem('autoOrdinary', $('autoOrdinary').checked ? 'on' : 'off')
+    if (!$('moveTakeoverBox').hidden)
+      localStorage.setItem('moveTakeover', $('moveTakeover').checked ? 'on' : 'off')
     if (!$('launch').hidden && !cfg.desktop) launch.show(false)
   } catch (e) {
     closeSettings()
@@ -1476,6 +1541,14 @@ function changeScope() {
 }
 $('mode').onchange = changeRoute
 for (const id of ['target', 'localOcr']) $(id).onchange = changeScope
+$('display').onchange = () => {
+  const displays = Array.isArray(caps.displays) ? caps.displays : []
+  const chosen = displays.find((d) => String(d.id) === $('display').value)
+  selectedDisplayId = chosen ? chosen.id : null
+  region = null
+  changeScope()
+}
+$('moveTakeover').onchange = notice
 $('brain').onchange = () => {
   $('axTree').checked = false
   notice()
@@ -1531,9 +1604,15 @@ $('computer').onclick = () => showSettings(true)
 $('crop').onclick = async () => {
   $('crop').disabled = true
   try {
-    const selected = await call('selectRegion', en ? 'en' : 'zh')
+    const label = displayShortName(caps.displays, selectedDisplayId)
+    const selected = await call('selectRegion', {
+      language: en ? 'en' : 'zh',
+      displayId: selectedDisplayId,
+      label,
+    })
     if (selected) {
       region = selected
+      selectedDisplayId = selected.displayId ?? selectedDisplayId
       changeScope()
     }
   } catch (e) {

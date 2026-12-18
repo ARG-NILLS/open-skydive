@@ -683,13 +683,14 @@ test('E2E Session -> PlanningTurn -> Control -> macOS AX hitTest -> driver.butto
       'turnFinish',
       'clearPreview',
       'recheck',
-      'move',
       'beforePress',
       'hitTest:start',
       'hitTest:done',
       'finalSample',
+      'move',
       'button:left:down',
       'button:left:up',
+      'move',
     ])
   }
 

@@ -62,6 +62,7 @@ const sources = {
     'text-model.mjs',
     'updater.mjs',
     'valen-decision.mjs',
+    'virtual-pointer.mjs',
     'vision.mjs',
     'voice-intent.mjs',
     'voice-flow.mjs',
