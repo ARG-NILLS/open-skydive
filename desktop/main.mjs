@@ -13,6 +13,7 @@ import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { createSetup } from './setup.mjs'
 import { probeConnection } from './probe.mjs'
+import { discoverLocalModels } from './local-discovery.mjs'
 import { SpeechPool } from './speech-pool.mjs'
 import electron from 'electron'
 import { clearPanelPosition, viewport } from '../src/viewport.mjs'
@@ -1364,6 +1365,7 @@ function capabilities() {
 
 function register() {
   let probing = false
+  let discovering = null
   const valid = (e) =>
     !win.isDestroyed() &&
     e.sender === win.webContents &&
@@ -1432,7 +1434,18 @@ function register() {
         case 'openApiKeys':
           if (data === 'openai') await shell.openExternal('https://platform.openai.com/api-keys')
           if (data === 'deepseek') await shell.openExternal('https://platform.deepseek.com/api_keys')
+          if (data === 'gemini') await shell.openExternal('https://aistudio.google.com/apikey')
+          if (data === 'anthropic') await shell.openExternal('https://console.anthropic.com/settings/keys')
+          if (data === 'openrouter') await shell.openExternal('https://openrouter.ai/keys')
           break
+        case 'discoverLocalModels':
+          if (control || selecting) throw Error('请先退出桌面控制')
+          if (!discovering) {
+            discovering = discoverLocalModels().finally(() => {
+              discovering = null
+            })
+          }
+          return await discovering
         case 'reloadLanguage':
           if (control || selecting) return
           dispose()

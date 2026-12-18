@@ -32,6 +32,48 @@ const translations = {
   继续连接真实桌面: 'Continue to desktop setup',
   '选一个服务商，填入密钥即可开始。语音包可稍后安装。': 'Choose a provider and enter your key. You can set up speech later.',
   'OpenAI API 密钥': 'OpenAI API key',
+  'Gemini API 密钥': 'Gemini API key',
+  'Anthropic API 密钥': 'Anthropic API key',
+  'OpenRouter API 密钥': 'OpenRouter API key',
+  本机模型: 'Local models',
+  '本机模型（Ollama / LM Studio）': 'Local models (Ollama / LM Studio)',
+  重新检测: 'Rescan',
+  检测本机模型: 'Scan local models',
+  已发现的本机模型: 'Discovered local models',
+  '仅探测本机 127.0.0.1:11434 与 127.0.0.1:1234，禁用代理与重定向。选用时会用内置蓝方块图片检验视觉能力。':
+    'Probes loopback 127.0.0.1:11434 and 127.0.0.1:1234 only, without proxies or redirects. Selecting a model verifies vision with a built-in blue-square image.',
+  使用系统加密存储记住本机连接: 'Remember local connection in encrypted system storage',
+  手动填写本机或内网地址: 'Enter a local or private IP address manually',
+  '正在检测本机 Ollama 与 LM Studio…': 'Scanning local Ollama and LM Studio…',
+  '未检测到运行中的本机服务，或尚未拉取模型。可手动填写地址，或先进入练习画布。':
+    'No running local service or models found. Enter an endpoint manually or open the practice canvas.',
+  '验证并选用': 'Verify & use',
+  视觉推荐: 'Vision likely',
+  '正在用内置蓝方块图片验证视觉能力…': 'Verifying vision support with built-in blue-square image…',
+  '该本机模型不支持图片输入或不是视觉模型。请改选视觉模型（如 Qwen2.5-VL、Gemma 3、LLaVA）。':
+    'This local model appears to be text-only or rejected image JSON input. Choose a vision model (e.g. Qwen2.5-VL, Gemma 3, LLaVA).',
+  '请使用本机地址或内网 IP。测试会发送内置蓝方块图片和固定短文本检验视觉能力，并附带已填写的密钥。HTTP 为明文传输。':
+    'Use localhost or a private IP address. The test sends a built-in blue-square image and fixed prompt to verify vision support, plus any key you enter. HTTP is unencrypted.',
+  '同一本机模型独立核对点击位置，数据留在本机，不回退云端。':
+    'The same local model checks clicks independently on this device without cloud fallback.',
+  '当前为纯本机单脑，截图与转写不发往云端。':
+    'Pure local single-brain mode: screenshots and transcripts stay on this device and never fall back to cloud services.',
+  '粘贴 Google AI Studio 创建的 Gemini API 密钥（通常以 AIza 开头）。':
+    'Paste the Gemini API key created in Google AI Studio (usually starts with AIza).',
+  '创建 Gemini API 密钥': 'Create a Gemini API key',
+  '粘贴 Anthropic Console 创建的 API 密钥（通常以 sk-ant- 开头）。':
+    'Paste the API key created in Anthropic Console (usually starts with sk-ant-).',
+  '创建 Anthropic API 密钥': 'Create an Anthropic API key',
+  '粘贴 OpenRouter 创建的 API 密钥（通常以 sk-or-v1- 开头）。':
+    'Paste the API key created on OpenRouter (usually starts with sk-or-v1-).',
+  '创建 OpenRouter API 密钥': 'Create an OpenRouter API key',
+  '未配置 Gemini API 密钥': 'Enter a Gemini API key in Controls.',
+  'Gemini 模型名称无效': 'Invalid Gemini model ID.',
+  'Gemini 截图无效': 'Invalid screenshot for Gemini.',
+  'Gemini 45 秒内没有响应': 'Gemini did not respond within 45 seconds.',
+  'Gemini 连接失败或响应无效': 'Gemini is unreachable or sent an invalid response.',
+  'Gemini 响应被安全策略拦截，已停止': 'Gemini blocked the response for safety reasons. Stopped.',
+  'Gemini 没有完成响应，已停止': 'Gemini returned an incomplete response. Stopped.',
   '桌面控制需要 X11 会话。Wayland 下仍可使用练习画布。': 'Desktop control requires X11. The practice canvas works on Wayland.',
   '请让 Open Skydive 与目标应用使用相同的权限级别。': 'Run Open Skydive and the target app at the same privilege level.',
   辅助功能: 'Accessibility',
@@ -436,6 +478,7 @@ const probeMessages = {
   permission: '这个密钥没有调用权限。请检查项目和密钥权限。',
   unavailableModel: '这个模型不存在或当前项目无权使用。请选择其他模型，或核对模型 ID。',
   visionRequest: '服务商拒绝了测试请求。请确认模型支持图片输入和 JSON 输出。',
+  notVision: '该本机模型不支持图片输入或不是视觉模型。请改选视觉模型（如 Qwen2.5-VL、Gemma 3、LLaVA）。',
   access: '请核对密钥和模型访问权限。',
   quota: '请检查余额、配额和请求频率，稍后重试。',
   service: '服务暂不可用，请稍后重试。',
@@ -449,6 +492,9 @@ const probeMessages = {
 export function probeMessage(code, provider) {
   if (provider === 'deepseek' && code === 'unavailableModel') {
     return t('当前项目无法调用 DeepSeek V4.1 Flash。请在 DeepSeek 开放平台核对模型权限。')
+  }
+  if ((provider === 'ollama' || provider === 'lmstudio') && (code === 'visionRequest' || code === 'notVision')) {
+    return t('该本机模型不支持图片输入或不是视觉模型。请改选视觉模型（如 Qwen2.5-VL、Gemma 3、LLaVA）。')
   }
   return t(probeMessages[code] ?? probeMessages.network)
 }
@@ -469,6 +515,9 @@ export function t(text) {
   const anthropic = /^Anthropic 请求失败 \(HTTP (\d+)\)/.exec(text)
   if (anthropic)
     return 'Anthropic request failed (HTTP ' + anthropic[1] + '). Check the API key, access and quota.'
+  const gemini = /^Gemini 请求失败 \(HTTP (\d+)\)/.exec(text)
+  if (gemini)
+    return 'Gemini request failed (HTTP ' + gemini[1] + '). Check the API key, access and quota.'
   const roundPause = /^已完成 (\d+) 轮操作，请确认进度后点「继续执行」$/.exec(text)
   if (roundPause)
     return 'Completed ' + roundPause[1] + ' rounds. Check progress and click Resume to continue.'

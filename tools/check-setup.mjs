@@ -37,7 +37,8 @@ try {
   assert(await $('launchDemo').isVisible())
   assert(await $('launchKey').isHidden())
   await $('welcomeDesktop').click()
-  for (const id of ['launchDeepSeek', 'launchOpenAI', 'launchCustom']) assert(await $(id).isVisible())
+  for (const id of ['launchDeepSeek', 'launchOpenAI', 'launchGemini', 'launchLocal', 'launchCustom'])
+    assert(await $(id).isVisible())
   assert.equal(await $('brainSingle').getAttribute('aria-pressed'), 'true')
   assert.equal(await $('launchPrelocate').isChecked(), false)
   if (!(await boot()).defaultVisionSlot) {
@@ -52,14 +53,25 @@ try {
       globalThis.testOriginalFetch = globalThis.fetch
       globalThis.testOriginalOpenExternal = shell.openExternal
       shell.openExternal = async (url) => { globalThis.testKeyUrl = url }
+      globalThis.testFetchCount = 0
       globalThis.fetch = async (url, init) => {
+        globalThis.testFetchCount++
         const body = JSON.parse(init.body)
         if (url.href === 'https://api.openai.com/v1/responses') {
           if (body.model !== 'gpt-6.1-terra' || !body.input[0]?.content[1]?.image_url ||
-              init.headers.Authorization !== 'Bearer local-openai-only') throw Error('Unexpected OpenAI request')
+              !['Bearer local-openai-only', 'Bearer sk-ambiguous-test-key'].includes(init.headers.Authorization))
+            throw Error('Unexpected OpenAI request')
           return Response.json({
             status: 'completed',
             output: [{ type: 'message', content: [{ type: 'output_text', text: '{"color":"blue"}' }] }],
+          })
+        }
+        if (url.href === 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent') {
+          if (init.headers['x-goog-api-key'] !== 'AIzaLocalGeminiTestKey123' ||
+              body.contents?.[0]?.parts?.[1]?.inlineData?.mimeType !== 'image/png')
+            throw Error('Expected Gemini visual request')
+          return Response.json({
+            candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"color":"blue"}' }] } }],
           })
         }
         if (url.href !== 'https://api.deepseek.com/chat/completions') throw Error('Unexpected host')
@@ -74,6 +86,44 @@ try {
     try {
       await $('launchCreateKey').click()
       assert.equal(await app.evaluate(() => globalThis.testKeyUrl), 'https://platform.openai.com/api-keys')
+      // Shared sk- prefix must require explicit provider confirmation before any probe is sent.
+      await $('launchKey').fill('sk-ambiguous-test-key')
+      assert(await $('launchKeyDetect').isVisible())
+      assert.match(await $('launchKeyDetect').innerText(), /api\.openai\.com/)
+      assert.match(await $('launchKeyDetect').innerText(), /api\.deepseek\.com/)
+      assert(await $('launchTest').isDisabled())
+      assert(await $('launchStart').isDisabled())
+      assert.equal(await app.evaluate(() => globalThis.testFetchCount), 0)
+      await $('launchKeyDetect').locator('button', { hasText: 'OpenAI' }).click()
+      assert(await $('launchTest').isEnabled())
+      // In-place replacing with another sk- key must immediately revoke prior confirmation.
+      await $('launchKey').fill('sk-second-ambiguous-key')
+      assert(await $('launchKeyDetect').isVisible())
+      assert(await $('launchTest').isDisabled())
+      assert(await $('launchStart').isDisabled())
+      assert.equal(await app.evaluate(() => globalThis.testFetchCount), 0)
+      await $('launchKey').fill('sk-ambiguous-test-key')
+      await $('launchKeyDetect').locator('button', { hasText: 'OpenAI' }).click()
+      assert(await $('launchTest').isEnabled())
+      await $('launchTest').click()
+      await p.waitForFunction(() => !document.querySelector('#launchTest').disabled)
+      assert.match(await $('launchTestResult').innerText(), /图片测试通过|Image test passed/)
+      // AIza prefix locally recommends Gemini without sending until user confirms and clicks Test.
+      const countBeforeGemini = await app.evaluate(() => globalThis.testFetchCount)
+      await $('launchKey').fill('AIzaLocalGeminiTestKey123')
+      assert(await $('launchKeyDetect').isVisible())
+      assert.match(await $('launchKeyDetect').innerText(), /generativelanguage\.googleapis\.com/)
+      assert(await $('launchTest').isDisabled())
+      assert.equal(await app.evaluate(() => globalThis.testFetchCount), countBeforeGemini)
+      await $('launchKeyDetect').locator('button', { hasText: 'Gemini' }).click()
+      assert.equal(await $('launchGemini').getAttribute('aria-pressed'), 'true')
+      await $('launchCreateKey').click()
+      assert.equal(await app.evaluate(() => globalThis.testKeyUrl), 'https://aistudio.google.com/apikey')
+      await $('launchTest').click()
+      await p.waitForFunction(() => !document.querySelector('#launchTest').disabled)
+      assert.match(await $('launchTestResult').innerText(), /图片测试通过|Image test passed/)
+      await $('launchOpenAI').click()
+      assert.equal(await $('launchKey').inputValue(), '')
       await $('launchKey').fill('local-openai-only')
       await $('launchTest').click()
       await p.waitForFunction(() => !document.querySelector('#launchTest').disabled)
@@ -102,6 +152,7 @@ try {
         delete globalThis.testOriginalFetch
         delete globalThis.testOriginalOpenExternal
         delete globalThis.testKeyUrl
+        delete globalThis.testFetchCount
       })
     }
     await $('launchOpenAI').click()
@@ -305,6 +356,84 @@ try {
     await $('clearConnection').click()
     await p.waitForFunction(() => document.querySelector('#mode').value === 'local')
   }
+  {
+    // Gemini Settings save -> disclosure -> switch to local Ollama (pure local + dual remote warning) -> clear.
+    await $('modelHelp').locator('summary').click()
+    await $('provider').selectOption('gemini')
+    assert.equal(await $('modelId').inputValue(), 'gemini-2.5-flash')
+    assert.equal(await $('baseUrl').isVisible(), false)
+    await $('apiKey').fill('AIzaSettingsGeminiTest99')
+    assert(await $('providerKeyDetect').isVisible())
+    await $('saveConnection').click()
+    await p.waitForFunction(() => document.getElementById('mode').value === 'gemini')
+    const gemState = await boot()
+    assert.equal(gemState.defaultVisionSlot, 'gemini')
+    assert.equal(gemState.gemini.model, 'gemini-2.5-flash')
+    assert(!JSON.stringify(gemState).includes('AIzaSettingsGeminiTest99'))
+    assert.equal(await $('apiKey').inputValue(), '')
+    assert.match(await $('notice').innerText(), /generativelanguage\.googleapis\.com/)
+    await $('modelHelp').locator('summary').click()
+    // Proxy sk- confirmation requires a valid non-empty baseUrl, survives model/persist edits, and resets on key replacement.
+    await $('provider').selectOption('proxy')
+    await $('modelId').fill('custom-vision')
+    await $('apiKey').fill('sk-proxy-first-key')
+    assert(await $('providerKeyDetect').isVisible())
+    assert(await $('testConnection').isDisabled())
+    assert(await $('saveConnection').isDisabled())
+    await $('providerKeyDetect').locator('button').last().click()
+    assert(await $('baseUrl').evaluate((node) => node === document.activeElement))
+    assert(await $('testConnection').isDisabled())
+    assert(await $('saveConnection').isDisabled())
+    await $('baseUrl').fill('https://custom.invalid/v1')
+    assert.equal(await $('apiKey').inputValue(), '')
+    await $('apiKey').fill('sk-proxy-first-key')
+    await $('providerKeyDetect').locator('button').last().click()
+    assert(await $('testConnection').isEnabled())
+    assert(await $('saveConnection').isEnabled())
+    await $('modelId').fill('custom-vision-2')
+    await $('persist').check()
+    assert(await $('testConnection').isEnabled())
+    assert(await $('saveConnection').isEnabled())
+    await $('persist').uncheck()
+    await $('apiKey').fill('sk-proxy-second-key')
+    assert(await $('testConnection').isDisabled())
+    assert(await $('saveConnection').isDisabled())
+    // Selecting a discovered local model under the same provider clears residual apiKey when baseUrl changes.
+    await $('provider').selectOption('ollama')
+    await $('baseUrl').fill('http://192.168.1.20:11434/v1')
+    await $('apiKey').fill('lan-ollama-secret')
+    await p.evaluate(() => {
+      const select = document.getElementById('localModelList')
+      select.hidden = false
+      select.replaceChildren(new Option('Discovered', ''))
+      const opt = new Option('Ollama · qwen2.5vl:7b', 'qwen2.5vl:7b')
+      opt.dataset.provider = 'ollama'
+      opt.dataset.baseUrl = 'http://127.0.0.1:11434/v1'
+      select.append(opt)
+      select.value = 'qwen2.5vl:7b'
+      select.dispatchEvent(new Event('change'))
+    })
+    assert.equal(await $('baseUrl').inputValue(), 'http://127.0.0.1:11434/v1')
+    assert.equal(await $('modelId').inputValue(), 'qwen2.5vl:7b')
+    assert.equal(await $('apiKey').inputValue(), '')
+    await $('saveConnection').click()
+    await p.waitForFunction(() => document.getElementById('mode').value === 'chat')
+    const localState = await boot()
+    assert.equal(localState.defaultVisionSlot, 'chat')
+    assert.equal(localState.chat.local, true)
+    assert.equal(localState.gemini, undefined)
+    assert(!JSON.stringify(localState).includes('AIzaSettingsGeminiTest99'))
+    await $('brain').selectOption('single')
+    assert.match(await $('notice').innerText(), /127\.0\.0\.1:11434/)
+    assert.match(await $('notice').innerText(), /不回退|never fall back/)
+    await $('brain').selectOption('dual')
+    if (localState.fastDecider) {
+      assert.match(await $('notice').innerText(), /远端核验|remote verifier/)
+    }
+    await $('modelHelp').locator('summary').click()
+    await $('clearConnection').click()
+    await p.waitForFunction(() => document.querySelector('#mode').value === 'local')
+  }
   await $('closeSettings').click()
   await $('home').click()
   await $('welcomeDesktop').click()
@@ -349,7 +478,13 @@ try {
   assert.equal(custom.settings.desktop, false)
   assert(!JSON.stringify(custom).includes(demo))
   await $('closeSettings').click()
-  for (const [id, provider] of [['launchDeepSeek', 'deepseek'], ['launchOpenAI', 'openai'], ['launchCustom', 'proxy']]) {
+  for (const [id, provider] of [
+    ['launchDeepSeek', 'deepseek'],
+    ['launchOpenAI', 'openai'],
+    ['launchGemini', 'gemini'],
+    ['launchLocal', 'ollama'],
+    ['launchCustom', 'proxy'],
+  ]) {
     await $(id).click()
     assert.equal(await $('provider').inputValue(), provider)
     await $('closeSettings').click()
