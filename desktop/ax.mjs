@@ -20,7 +20,6 @@ export function isEligibleAxPlan(task, provider) {
       cfg.brain === 'single' &&
       !cfg.prelocate &&
       !cfg.localOcr &&
-      (!task.flow || Boolean(task.flow.tail)) &&
       !task.reviewing &&
       !task.landmarks &&
       AX_VISION_SLOTS.has(cfg.modelSlot) &&

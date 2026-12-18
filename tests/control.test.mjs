@@ -1462,7 +1462,7 @@ test('Control.perform on macOS activates the clicked window before posting point
   }
 })
 
-test('streaming AX eligibility allows incremental, continuous, voice without landmarks flow, and flow tail while blocking prelocate, landmarks, and dual', () => {
+test('streaming AX remains enabled for voice steps and tails but excludes prelocate, landmarks and dual', () => {
   const baseCfg = {
     desktop: true,
     axTree: true,
@@ -1479,7 +1479,7 @@ test('streaming AX eligibility allows incremental, continuous, voice without lan
   assert.equal(isEligibleAxPlan({ config: { ...baseCfg, prelocate: true } }, { textOnly: false }), false)
   assert.equal(isEligibleAxPlan({ config: { ...baseCfg, brain: 'dual' } }, { textOnly: false }), false)
   assert.equal(isEligibleAxPlan({ config: baseCfg, landmarks: [{ x: 1, y: 1 }] }, { textOnly: false }), false)
-  assert.equal(isEligibleAxPlan({ config: baseCfg, flow: {} }, { textOnly: false }), false)
+  assert.equal(isEligibleAxPlan({ config: baseCfg, voice: true, flow: { started: true } }, { textOnly: false }), true)
 })
 
 test('Control.perform blocks drag crossing or ending inside protectedRects', async (t) => {

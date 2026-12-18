@@ -432,6 +432,20 @@ test('safety floor is unwaivable across always/smart/turbo and handles terminals
   assert.equal(smartUnlabeled.allowCountdown, false)
 })
 
+test('a low risk vote or Turbo cannot authorize Enter without a current search field', () => {
+  for (const [brain, askPolicy] of [['single', 'smart'], ['single', 'turbo'], ['dual', 'smart']]) {
+    const cfg = { desktop: true, brain, askPolicy, fastDecision: brain === 'dual' }
+    for (const axFocusedControl of [null, { role: 'textbox', name: 'Message' }, { role: 'button', name: 'Search' }]) {
+      const ctx = { focus: 'app', risk: 'low', axFocusedControl, verifiedTarget: { focus: 'app', label: 'Search' } }
+      for (const key of ['enter', 'shift+enter']) {
+        const press = action({ name: 'key', key })
+        assert.ok(evaluateApproval(press, cfg, ctx).requiresReview)
+        assert.equal(canAutoRunTurbo(press), false)
+      }
+    }
+  }
+})
+
 test('migrateAskPolicy and resolveAskPolicy preserve user intent and never restore Turbo from storage', () => {
   const mem = (obj) => ({ getItem: (k) => (Object.hasOwn(obj, k) ? obj[k] : null) })
   assert.deepEqual(migrateAskPolicy(mem({})), { policy: 'smart', migrated: false, source: 'default' })

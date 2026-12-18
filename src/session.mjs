@@ -1106,6 +1106,7 @@ export class Session {
       }
       const needsSingleLabel =
         !cfg.fastDecision &&
+        !cfg.axTree &&
         cfg.desktop &&
         !task.local &&
         !axClick &&

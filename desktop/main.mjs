@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { actionRisk, delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, toPoint } from '../src/actions.mjs'
 import { assessSafetyFloor } from '../src/safety-floor.mjs'
-import { checkReplan, checkRisk, confirmListSelection, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, matchObservedLabel, riskReview, routeSpeech } from './dual-brain.mjs'
+import { checkReplan, checkRisk, confirmListSelection, createLabelObserver, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, matchObservedLabel, riskReview, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
 import { DuplexPreview } from './duplex-preview.mjs'
 import { speechEvidence, SpeechTurns } from './duplex.mjs'
@@ -272,7 +272,7 @@ function recentImage(signal, compact = false, after = -Infinity) {
     : image(signal, compact)
 }
 function startStream(turn) {
-  if (control && session.config.continuous) stream.start(turn, !session.config.localOcr)
+  if (control && session.config.continuous && !session.config.axTree) stream.start(turn, !session.config.localOcr)
 }
 const fingerprint = (value) => digest(JSON.stringify(value))
 
@@ -297,7 +297,7 @@ async function textScene(signal, task) {
 
 function prepareSpeech(turn) {
   const settings = session.config
-  if (!settings.incremental || (control && settings.axTree)) return
+  if (!settings.incremental) return
   const provider = selectModel(config, settings.modelSlot)
   const route = speechRoute(settings, provider)
   if (!route) return
@@ -313,6 +313,15 @@ function prepareSpeech(turn) {
     stage: (stage) => send('voiceStage', stage),
     preview: (a) => (control ? mark(a) : send('voicePreview', a)),
     async read(signal, intent) {
+      // Partial speech only gets local feedback. The committed clause captures
+      // its own frame and AX bindings, even if the spoken label is unchanged.
+      if (settings.axTree) {
+        const result = await getAxCollector()?.snapshot(
+          { pid: focusToken(), area: control.area, panels: [win.getBounds()], display: control.display, budgetMs: 65 },
+          signal,
+        )
+        return result?.observation
+      }
       if (settings.prelocate && intent && !intent.desired) {
         const goal = (intent.gesture === 'mark' ? 'Mark ' : 'Click ') + intent.label
         if (targets.hasCandidate(goal)) {
@@ -444,7 +453,7 @@ async function unitPlan(task, frame, signal) {
   }
   if (unit.gesture === 'click') {
     const raw = frame
-    if (!indexed || task.config.brain === 'dual') frame = tagStep(step, unit, frame)
+    if (!task.config.axTree && (!indexed || task.config.brain === 'dual')) frame = tagStep(step, unit, frame)
     bindReview(step, task.config.fastDecision ? raw : frame, signal, frame)
   }
   if (indexed) return flow.issueWhenReady(unit, [indexed], signal)
@@ -614,17 +623,7 @@ const host = {
     }
     throw new StalePlan('target')
   },
-  async observeLabel(a, task, signal) {
-    if (!control || task.config.axTree || a.x == null || a[ocrTarget] || a[observedLabel] || isAxClick(a)) {
-      return null
-    }
-    const frame = observedFrames.get(task.activity)
-    if (!frame) return null
-    const readSignal = AbortSignal.any([signal, AbortSignal.timeout(700)])
-    const labels = await ocr.scan(frame, readSignal, config.ocrLang).catch(() => null)
-    signal.throwIfAborted()
-    return matchObservedLabel(a, labels)
-  },
+  observeLabel: createLabelObserver(observedFrames, (frame, signal) => ocr.scan(frame, signal, config.ocrLang)),
   async assessAction(a, task, signal, groupKeyboard) {
     let scene = decisionScenes.get(task.activity)
     if (!scene) throw Error('没有当前界面，已取消操作')
@@ -719,12 +718,10 @@ const host = {
       } else await flow.wait(signal)
       if (flow.finalText) task.useGoal(flow.finalText)
       if (flow.tail) {
-        task = {
-          ...task,
-          goal: flow.tail.goal,
-          history: task.history.slice(flow.tail.offset),
-          rounds: task.rounds - flow.tail.offset,
-        }
+        // Keep the live axContext getter until observeFrame registers this frame.
+        task.goal = flow.tail.goal
+        task.history = task.history.slice(flow.tail.offset)
+        task.rounds -= flow.tail.offset
       }
     }
     const started = performance.now()
@@ -1004,7 +1001,7 @@ const turns = new SpeechTurns({
   },
   createFlow(turn) {
     const settings = session.config
-    if (!settings.continuous || !turn.draft || (control && settings.axTree) || (settings.fastDecision && session.task)) return
+    if (!settings.continuous || !turn.draft || (settings.fastDecision && session.task)) return
     startStream(turn)
     return new VoiceFlow({
       config: settings,

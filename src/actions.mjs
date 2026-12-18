@@ -1,4 +1,4 @@
-import { assessSafetyFloor, hasMultilineText, isDangerousKey } from './safety-floor.mjs'
+import { assessSafetyFloor, hasMultilineText, isDangerousKey, isSubmitKey } from './safety-floor.mjs'
 
 // The planner speaks in thousandths of the visible viewport, including both edges.
 export const keys = new Set([
@@ -569,8 +569,7 @@ export function canAutoRunTurbo(a) {
   if (a.name === 'key' && isDangerousKey(a.key)) return false
   if (assessSafetyFloor(a, { observedLabel: a[observedLabel], ocrTarget: a[ocrTarget] }).blocked) return false
   if (canAutoRunOrdinary(a)) return true
-  if (a.name === 'drag' || a.name === 'key') return true
-  return false
+  return a.name === 'drag' || (a.name === 'key' && !isSubmitKey(a.key))
 }
 
 export function delay(ms, signal) {

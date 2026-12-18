@@ -216,7 +216,8 @@ export function isSearchControl(control) {
   if (!control) return false
   const role = String(control.role || '').trim().toLowerCase()
   if (role === 'searchbox' || role === 'axsearchfield') return true
-  const text = [control.name, control.label, control.context].filter(Boolean).join(' ')
+  if (!isEditableRole(role)) return false
+  const text = control.name || ''
   return Boolean(text && (SEARCH_LABEL_EN_RE.test(text) || SEARCH_LABEL_ZH_RE.test(text)))
 }
 
@@ -361,11 +362,13 @@ export function hasVerifiedEditableTarget(ctx = {}) {
   return false
 }
 
+export function isSubmitKey(key) {
+  return key === 'enter' || key === 'shift+enter'
+}
+
 export function isVerifiedSearchContext(ctx = {}) {
-  if (ctx.focus == null) return false
-  if (isSearchControl(ctx.axFocusedControl)) return true
-  if (ctx.verifiedTarget && ctx.verifiedTarget.focus === ctx.focus && isSearchControl(ctx.verifiedTarget)) return true
-  return false
+  // A previous click only identifies a window. Enter may now send a message in another field.
+  return ctx.focus != null && isSearchControl(ctx.axFocusedControl)
 }
 
 export function evaluateApproval(a, config, ctx = {}) {
@@ -482,6 +485,8 @@ export function evaluateApproval(a, config, ctx = {}) {
     }
   }
 
+  const safeKey = a.name === 'key' && ctx.focus != null && (!isSubmitKey(a.key) || isVerifiedSearchContext(ctx))
+
   // Smart policy: auto-run ONLY actions with sufficient verified evidence.
   if (policy === 'smart') {
     if (config.brain === 'dual') {
@@ -502,8 +507,7 @@ export function evaluateApproval(a, config, ctx = {}) {
       }
       const dualClickOk = a.name === 'click' && ctx.crossCheck && ctx.lowRiskClick && !ctx.ocrTarget && !ctx.axClick
       const dualTypeOk = a.name === 'type' && ctx.focus != null
-      const dualKeyOk = a.name === 'key' && ctx.focus != null && !isDangerousKey(a.key)
-      const ok = dualClickOk || dualTypeOk || dualKeyOk
+      const ok = dualClickOk || dualTypeOk || safeKey
       return {
         policy: 'smart',
         requiresReview: !ok,
@@ -524,10 +528,8 @@ export function evaluateApproval(a, config, ctx = {}) {
       ok = !ctx.axClick && hasLocalClickEvidence(a, ctx)
     } else if (a.name === 'type') {
       ok = hasVerifiedEditableTarget(ctx)
-    } else if (a.name === 'key') {
-      if (SAFE_NAV_KEYS.has(a.key)) ok = ctx.focus != null
-      else if (SAFE_EDIT_KEYS.has(a.key)) ok = hasVerifiedEditableTarget(ctx)
-      else if (a.key === 'enter') ok = isVerifiedSearchContext(ctx)
+    } else if (safeKey) {
+      ok = SAFE_NAV_KEYS.has(a.key) || a.key === 'enter' || (SAFE_EDIT_KEYS.has(a.key) && hasVerifiedEditableTarget(ctx))
     }
     return {
       policy: 'smart',
@@ -553,7 +555,7 @@ export function evaluateApproval(a, config, ctx = {}) {
       } else if (a.name === 'type') {
         ok = ctx.focus != null
       } else if (a.name === 'key') {
-        ok = ctx.focus != null && !isDangerousKey(a.key)
+        ok = safeKey
       } else if (a.name === 'drag') {
         // Non-sensitive drag within verified focus/scope and clear of protectedRects.
         ok = ctx.focus != null

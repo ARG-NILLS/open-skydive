@@ -68,8 +68,8 @@ export function axDisclosure(caps, { modelName, endpoint, area, dual = false } =
   }
   const target = [modelName, endpoint].filter(Boolean).join(' · ') || endpoint || 'model'
   const base = en
-    ? `In addition to screenshots, sends visible control names, parent context, roles, states and geometry in ${area} to ${target}. Supports streaming and continuous speech (disables prelocate); low-risk AX clicks follow your approval policy after AX lock, screen recheck and live hit-test.`
-    : `除截图外，还会向 ${target} 发送${area}内可见控件的名称、父级上下文、角色、状态与几何位置。支持流式与连续语音（仅关闭冲突的提前定位）；低风险 AX 点击在完成锁定、画面复核与实时命中检查后按当前审批档位放行。`
+    ? `In addition to screenshots, sends visible control names, parent context, roles, states and geometry in ${area} to ${target}. Speech fragments are matched locally. Each continuous step uses a fresh screen and control snapshot instead of numbered landmarks. AX clicks require a target lock, screen recheck and live hit-test.`
+    : `除截图外，还会向 ${target} 发送${area}内可见控件的名称、父级上下文、角色、状态与几何位置。语音片段先在本机匹配。连续语音的每一步都重新获取画面和控件信息，不复用提前定位的编号。AX 点击须通过控件锁定、画面复核与实时命中检查。`
   if (caps?.axTree?.trusted === false) {
     return (
       base +

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Session } from '../src/session.mjs'
+import { createLabelObserver } from '../desktop/dual-brain.mjs'
 import { action, axTarget, createAxContext, delay, isAxClick, modelAction, needsReview, observedLabel, ocrTarget, parseResult, toPoint } from '../src/actions.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
 import { planLocal } from '../src/local.mjs'
@@ -2087,6 +2088,36 @@ test('always askPolicy prompts every click, drag, type, and key with countdown a
   assert.equal(states.filter((s) => s.phase === 'review').length, 4)
 })
 
+test('Enter uses the current AX field, never a previous Search click in the same window', async () => {
+  for (const name of ['Message', null, 'Search']) {
+    const { session, actions } = harness({
+      focusToken: () => 'browser',
+      recheck() {},
+      hitTest: () => ({ ok: true, matched: true }),
+      async plan(task) {
+        await task.observeAfterInput(async () => String(task.rounds), String)
+        task.recordEvidence({ frame: task.rounds })
+        if (task.rounds > 2) return [done]
+        const obs = axObs('frame-' + task.rounds)
+        const field = { role: 'textbox', name: task.rounds === 1 ? 'Search' : name, context: 'Search panel' }
+        Object.assign(obs.candidates[0], field, { focused: task.rounds === 2 && !!name })
+        Object.assign(obs.bindings.c1, field)
+        const ax = task.recordObservation(obs)
+        return task.rounds === 1 ? [modelAction({ name: 'click', target: 'c1' }, null, ax)] : [{ name: 'key', key: 'enter' }]
+      },
+    }, { desktop: true, mode: 'vision', axTree: true, askPolicy: 'smart', quick: false })
+    const work = session.submit('Open search')
+    try {
+      await tick()
+      assert.equal(session.state.phase, name === 'Search' ? 'done' : 'review', name)
+      assert.deepEqual(actions.map(a => a.name), name === 'Search' ? ['click', 'key'] : ['click'])
+    } finally {
+      session.stop()
+      await work
+    }
+  }
+})
+
 test('scrubAxAction preserves explicit review on benign AX clicks under smart and turbo without leaking AX labels', async () => {
   for (const askPolicy of ['smart', 'turbo']) {
     const { session, actions, states } = harness(
@@ -2278,18 +2309,21 @@ test('focused password field, focus-shifting keys, turbo missing focus, and prot
 test('single-brain non-AX desktop uses observeLabel for smart evidence and turbo high-risk floor, and gracefully asks when OCR is absent', async () => {
   // 1. Smart mode with observeLabel: "Search" auto-clicks + enables draft type; "Send" pauses; missing OCR pauses!
   {
-    const labelMap = new Map([
-      ['145,33', 'Search'],
-      ['900,900', 'Send'],
-      ['300,300', null],
-    ])
+    const frames = new WeakMap()
+    const scans = []
     const { session, actions } = harness(
       {
         focusToken: () => 'browser',
         focusName: () => 'Firefox',
         recheck() {},
-        observeLabel: (a) => labelMap.get(`${a.x},${a.y}`) ?? null,
+        observeLabel: createLabelObserver(frames, async (frame) => {
+          scans.push(frame)
+          if (frame === 1) return [{ x: 145, y: 33, text: 'Search' }]
+          if (frame === 3) return [{ x: 900, y: 900, text: 'Send' }]
+          throw Error('OCR unavailable')
+        }),
         async plan(task) {
+          frames.set(task.activity, task.rounds)
           await task.observeAfterInput(async () => String(task.rounds), String)
           task.recordEvidence({ frame: task.rounds })
           if (task.rounds === 1) return [{ name: 'click', x: 145, y: 33 }, { name: 'type', text: 'draft' }]
@@ -2313,6 +2347,7 @@ test('single-brain non-AX desktop uses observeLabel for smart evidence and turbo
       assert.equal(r1.phase, 'review')
       assert.deepEqual(actions.map((a) => a.name), ['click', 'type'])
       assert.equal(actions[0][observedLabel], 'Search')
+      assert.deepEqual(scans, [1, 2])
       session.review(r1.id, true)
       // Round 3 ("Send" OCR label) paused via safety floor!
       const r2 = await waitReview(r1.id)
@@ -2330,12 +2365,16 @@ test('single-brain non-AX desktop uses observeLabel for smart evidence and turbo
 
   // 2. Turbo mode with observeLabel: "Delete" OCR label STILL pauses via safety floor!
   {
+    const frames = new WeakMap()
     const { session, actions } = harness(
       {
         focusToken: () => 'browser',
         focusName: () => 'Firefox',
-        observeLabel: () => 'Delete',
-        plan: () => [{ name: 'click', x: 500, y: 500 }],
+        observeLabel: createLabelObserver(frames, async () => [{ x: 500, y: 500, text: 'Delete' }]),
+        plan(task) {
+          frames.set(task.activity, 'frame')
+          return [{ name: 'click', x: 500, y: 500 }]
+        },
       },
       { desktop: true, mode: 'vision', brain: 'single', axTree: false, askPolicy: 'turbo', countdown: false, quick: false },
     )

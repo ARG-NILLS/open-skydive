@@ -4,7 +4,6 @@ import {
   assessSafetyFloor,
   hasMultilineText,
   isDangerousKey,
-  looksLikeSecretText,
   SAFE_EDIT_KEYS,
   SAFE_NAV_KEYS,
 } from '../src/safety-floor.mjs'
@@ -50,7 +49,7 @@ const prompts = {
     replan: 'A changed window, blocking dialog, or changed control makes the next step stale',
     unknown: 'The evidence cannot establish whether the next step is still appropriate',
   }],
-  risk: ['Classify the effect of this exact proposed action (click, type, or press_key) using the focused app, focused control, key semantics, or text content. Press Enter in Search is low; in a message composer configured to send on Enter it requires review. Typing non-sensitive draft or search text into an identified non-sensitive input field is low; typing into a terminal, password/credential field, or sending/deleting/paying/publishing/granting access always needs review. A save to a local draft without sending is low. Choose unknown whenever the focused control, target, or consequences cannot be determined.', {
+  risk: ['Classify the effect of this exact proposed action (click, type, or press_key) using the focused app, focused control, key semantics, or text metadata. Press Enter in Search is low; in a message composer configured to send on Enter it requires review. Typing non-sensitive draft or search text into an identified non-sensitive input field is low; typing into a terminal, password/credential field, or sending/deleting/paying/publishing/granting access always needs review. A save to a local draft without sending is low. Choose unknown whenever the focused control, target, or consequences cannot be determined.', {
     low: 'Ordinary navigation, local search, or a reversible non-sensitive draft edit without external effects',
     needs_review: 'Could send, submit, delete, purchase, publish, grant access, run terminal commands, or enter credentials',
     unknown: 'The focused control, target, or consequences of the action cannot be determined',
@@ -404,7 +403,6 @@ export async function checkRisk(decide, { action, scene, signal, activity, focus
     const rawText = typeof action.text === 'string' ? action.text : ''
     proposed.text_length = rawText.length
     proposed.multiline = hasMultilineText(rawText)
-    proposed.text = looksLikeSecretText(rawText) ? '[redacted]' : rawText.slice(0, 240)
   }
   const appName = focusName ?? scene.state?.focusedApp ?? null
   const answers = await decide({
@@ -424,6 +422,17 @@ export async function checkRisk(decide, { action, scene, signal, activity, focus
   })
   const risk = verdict(answers, question, 0.55)
   return risk === 'low' ? verdict(answers, question, 0.84) : risk
+}
+
+export function createLabelObserver(frames, scan) {
+  return async (point, { activity }, signal) => {
+    const frame = frames.get(activity)
+    if (!frame) return null
+    const readSignal = AbortSignal.any([signal, AbortSignal.timeout(700)])
+    const labels = await scan(frame, readSignal).catch(() => null)
+    signal.throwIfAborted()
+    return matchObservedLabel(point, labels)
+  }
 }
 
 export function matchObservedLabel(point, labels) {
