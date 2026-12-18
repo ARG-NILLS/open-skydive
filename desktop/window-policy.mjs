@@ -69,3 +69,21 @@ export function shouldMinimizeOnClose(platform, shortcut, voiceShortcut, trayEna
   if (trayEnabled) return false
   return platform !== 'darwin' && !shortcut && !voiceShortcut
 }
+
+export const POWER_STOP_EVENTS = Object.freeze(['suspend', 'lock-screen'])
+
+export function bindPowerStop(powerMonitor, onStop) {
+  if (!powerMonitor || typeof powerMonitor.on !== 'function' || typeof onStop !== 'function') return
+  for (const event of POWER_STOP_EVENTS) {
+    powerMonitor.on(event, onStop)
+  }
+}
+
+export function isScreenLocked(powerMonitor, driver) {
+  try {
+    if (typeof driver?.screenLocked === 'function' && driver.screenLocked()) return true
+    return typeof powerMonitor?.getSystemIdleState === 'function' && powerMonitor.getSystemIdleState(1) === 'locked'
+  } catch {
+    return false
+  }
+}

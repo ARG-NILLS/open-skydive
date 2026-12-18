@@ -62,6 +62,7 @@ function macApi({ systemPreferences }) {
   const held = cg.func('bool CGEventSourceButtonState(int, uint32_t)')
   const counter = cg.func('uint32_t CGEventSourceCounterForEventType(int, uint32_t)')
   const copyWindowInfo = cg.func('void *CGWindowListCopyWindowInfo(uint32_t, uint32_t)')
+  const copySession = cg.func('void *CGSessionCopyCurrentDictionary()')
   const rectFromDict = cg.func('bool CGRectMakeWithDictionaryRepresentation(void *, void *)')
   const arrayCount = cf.func('long CFArrayGetCount(void *)')
   const arrayValue = cf.func('void *CFArrayGetValueAtIndex(void *, long)')
@@ -69,12 +70,16 @@ function macApi({ systemPreferences }) {
   const cfString = cf.func('void *CFStringCreateWithCString(void *, str, uint32_t)')
   const cfStringChars = cf.func('bool CFStringGetCString(void *, void *, long, uint32_t)')
   const cfNumber = cf.func('bool CFNumberGetValue(void *, int, void *)')
+  const cfTypeId = cf.func('unsigned long CFGetTypeID(void *)')
+  const cfBoolTypeId = cf.func('unsigned long CFBooleanGetTypeID()')()
+  const cfBoolValue = cf.func('bool CFBooleanGetValue(void *)')
   const utf8Encoding = 0x08000100
   const kLayer = cfString(null, 'kCGWindowLayer', utf8Encoding)
   const kPid = cfString(null, 'kCGWindowOwnerPID', utf8Encoding)
   const kOwner = cfString(null, 'kCGWindowOwnerName', utf8Encoding)
   const kBounds = cfString(null, 'kCGWindowBounds', utf8Encoding)
   const kAlpha = cfString(null, 'kCGWindowAlpha', utf8Encoding)
+  const kScreenLocked = cfString(null, 'CGSSessionScreenIsLocked', utf8Encoding)
   const intBuf = Buffer.alloc(4)
   const doubleBuf = Buffer.alloc(8)
   const rectBuf = Buffer.alloc(32)
@@ -107,8 +112,18 @@ function macApi({ systemPreferences }) {
   return {
     close() {
       release(source)
-      for (const ref of [kLayer, kPid, kOwner, kBounds, kAlpha]) {
+      for (const ref of [kLayer, kPid, kOwner, kBounds, kAlpha, kScreenLocked]) {
         if (ref) release(ref)
+      }
+    },
+    screenLocked() {
+      const dict = copySession()
+      if (!dict) return false
+      try {
+        const val = kScreenLocked && dictValue(dict, kScreenLocked)
+        return Boolean(val && cfTypeId(val) === cfBoolTypeId && cfBoolValue(val))
+      } finally {
+        release(dict)
       }
     },
     windowOwnerAt(pos) {
@@ -230,6 +245,7 @@ export function openMac(platform, _display, api = macApi(platform)) {
 
   return {
     foreground,
+    screenLocked: () => (!closed && typeof api.screenLocked === 'function' ? Boolean(api.screenLocked()) : false),
     windowOwnerAt: (pos) => (!closed && typeof api.windowOwnerAt === 'function' ? api.windowOwnerAt(pos) : null),
     focusName: (id) => !closed && api.focusName?.(id),
     activate(id) {
@@ -275,7 +291,10 @@ export function openMac(platform, _display, api = macApi(platform)) {
       const code = codes[name.split('+').at(-1)]
       if (code == null) throw Error('不支持的 Mac 按键')
       guardFocus(foreground())
-      const flags = (name.includes('primary+') ? 1 << 20 : 0) | (name.includes('shift+') ? 1 << 17 : 0)
+      // On macOS, Cmd+Tab invokes the system App Switcher; browser and editor tab
+      // cycling uses Control+Tab / Control+Shift+Tab (kCGEventFlagMaskControl).
+      const primaryFlag = name === 'primary+tab' || name === 'primary+shift+tab' ? 1 << 18 : 1 << 20
+      const flags = (name.includes('primary+') ? primaryFlag : 0) | (name.includes('shift+') ? 1 << 17 : 0)
       try {
         api.key(code, true, flags)
       } finally {

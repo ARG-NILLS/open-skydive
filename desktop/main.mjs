@@ -53,7 +53,7 @@ import { LocalTts } from './tts.mjs'
 import { createBridgeController } from './bridge.mjs'
 import { createUpdater } from './updater.mjs'
 import { claimSingleInstance, revealWindow } from './single-instance.mjs'
-import { registerShortcuts, sameWindowUrl, shouldMinimizeOnClose } from './window-policy.mjs'
+import { isScreenLocked, registerShortcuts, sameWindowUrl, shouldMinimizeOnClose } from './window-policy.mjs'
 import { createTrayController } from './tray.mjs'
 import { PttSession } from './ptt.mjs'
 
@@ -181,6 +181,7 @@ function request(op, value, signal) {
 
 async function image(signal, compact = false) {
   if (control) {
+    if (isScreenLocked(electron.powerMonitor, control.driver)) throw Error('屏幕已锁定，已暂停桌面控制')
     control.assertDisplay()
     return snapshot(electron, control, win, session.config.region, signal, compact, { overlay: overlayCaptureGuard })
   }
@@ -242,6 +243,7 @@ async function observeFrame(task, signal, compact) {
           return frame
         },
         captureWithMeta: async (sig, cmp) => {
+          if (isScreenLocked(electron.powerMonitor, control.driver)) throw Error('屏幕已锁定，已暂停桌面控制')
           control.assertDisplay()
           const meta = await snapshotWithMeta(electron, control, win, session.config.region, sig, cmp, {
             overlay: overlayCaptureGuard,
@@ -1743,6 +1745,7 @@ async function configure(options, notify = true) {
   let pending
   try {
     if (settings.desktop) {
+      if (isScreenLocked(electron.powerMonitor)) throw Error('屏幕已锁定，请解锁后再开启桌面控制')
       if (process.platform === 'linux' && isWaylandSession()) {
         pendingPortal = pending = new AbortController()
         portal = await openWaylandPortal(electron, targetDisplay, {
@@ -1795,6 +1798,7 @@ async function configure(options, notify = true) {
           send('error', reason)
         },
       }, portal ? () => portal : undefined)
+      if (isScreenLocked(electron.powerMonitor, control.driver)) throw Error('屏幕已锁定，请解锁后再开启桌面控制')
       effectiveSettings = applyControlCapabilitiesToSettings(settings, control.capabilities)
       makePanel()
       if (!trayController?.isHidden()) bridge?.resumeDesktop?.()
@@ -2429,9 +2433,11 @@ else app.whenReady().then(async () => {
   }
   electron.powerMonitor.on('suspend', () => {
     trayController.handlePowerSuspend()
+    selecting?.destroy()
   })
   electron.powerMonitor.on('lock-screen', () => {
     trayController.handlePowerSuspend('lock')
+    selecting?.destroy()
   })
   electron.powerMonitor.on('resume', () => {
     trayController.handlePowerResume()
@@ -2459,6 +2465,7 @@ else app.whenReady().then(async () => {
       }),
       observe: (signal) => {
         if (!control) throw Error('请先开启桌面控制或桌面标注')
+        if (isScreenLocked(electron.powerMonitor, control.driver)) throw Error('屏幕已锁定，已暂停桌面控制')
         return snapshot(electron, control, win, session.config.region, signal, false, {
           overlay: overlayCaptureGuard,
         })

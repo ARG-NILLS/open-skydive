@@ -58,7 +58,7 @@ function fixture() {
 }
 
 test('macOS pointer actions track button state, support right-drag and release on close once', () => {
-  const { env, driver } = fixture()
+  const { env, driver, api } = fixture()
   driver.button('left', true, { x: 10, y: 15 }, 1)
   driver.move({ x: 50, y: 120 }, true)
   driver.button('left', false, { x: 50, y: 120 }, 1)
@@ -78,8 +78,12 @@ test('macOS pointer actions track button state, support right-drag and release o
     ['wheel', -0, -240],
   ])
   driver.button('left', true, { x: 30, y: 40 }, 1)
+  assert.equal(driver.screenLocked(), false)
+  api.screenLocked = () => true
+  assert.equal(driver.screenLocked(), true)
   driver.close()
   driver.close()
+  assert.equal(driver.screenLocked(), false)
   assert.equal(env.closed, 1)
   assert.deepEqual(env.events.at(-1), ['button', 2, 30, 40, 0, 1])
   assert.throws(() => driver.sample(), /Mac/)
@@ -121,11 +125,20 @@ test('macOS shortcuts enforce the allowlist and refuse delivery while modifiers 
   for (const key of keys) driver.key(key)
   driver.key('shift+enter')
   driver.key('primary+x')
-  assert.deepEqual(env.events.slice(-4), [
+  driver.key('primary+tab')
+  driver.key('primary+shift+tab')
+  driver.key('primary+t')
+  assert.deepEqual(env.events.slice(-10), [
     ['key', 36, true, 1 << 17],
     ['key', 36, false, 1 << 17],
     ['key', 7, true, 1 << 20],
     ['key', 7, false, 1 << 20],
+    ['key', 48, true, 1 << 18],
+    ['key', 48, false, 1 << 18],
+    ['key', 48, true, (1 << 18) | (1 << 17)],
+    ['key', 48, false, (1 << 18) | (1 << 17)],
+    ['key', 17, true, 1 << 20],
+    ['key', 17, false, 1 << 20],
   ])
 })
 
