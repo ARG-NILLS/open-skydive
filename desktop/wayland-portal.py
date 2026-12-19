@@ -3,7 +3,7 @@
 
 Speaks newline-delimited JSON over stdio so desktop/wayland.mjs can:
 1. Probe host Portal / PyGObject / PipeWire availability (`--probe`).
-2. Authorize a combined RemoteDesktop + ScreenCast session asynchronously.
+2. Authorize ScreenCast, adding RemoteDesktop only for pointer control.
 3. Capture frames directly from the authorized PipeWire stream node.
 4. Inject absolute pointer motion, buttons, discrete scroll, and keysyms.
 5. Immediately report Session.Closed revocations and exit cleanly without zombies.
@@ -193,10 +193,12 @@ class PortalError(Exception):
 class PipeWireGrabber:
   """Pulls fresh BGRA frames directly from an authorized PipeWire ScreenCast node."""
 
-  def __init__(self, Gst, pw_fd: int, node_id: int):
+  def __init__(self, Gst, pw_fd: int, node_id: int, serial=None):
     self._Gst = Gst
     self._pw_fd = pw_fd
     self._node_id = int(node_id)
+    # ScreenCast v6 provides a stable PipeWire serial. Older portals only return a reusable node ID.
+    self._target = f'target-object={int(serial)}' if serial is not None else f'path={self._node_id}'
     self._pipeline = None
     self._sink = None
     self._lock = threading.Lock()
@@ -209,7 +211,7 @@ class PipeWireGrabber:
       return
     Gst = self._Gst
     desc = (
-      f'pipewiresrc fd={self._pw_fd} path={self._node_id} do-timestamp=true keepalive-time=1000 '
+      f'pipewiresrc fd={self._pw_fd} {self._target} do-timestamp=true keepalive-time=1000 '
       '! videoconvert ! video/x-raw,format=BGRA '
       '! appsink name=sink emit-signals=false max-buffers=1 drop=true sync=false'
     )
@@ -227,6 +229,9 @@ class PipeWireGrabber:
 
   def capture(self, timeout_ms: int = 4000) -> dict:
     with self._lock:
+      if self._sink is not None:
+        # Drop the frame queued before the overlay was hidden.
+        self._sink.emit('try-pull-sample', 0)
       self._ensure_pipeline()
       Gst = self._Gst
       timeout_ns = max(500, int(timeout_ms)) * 1_000_000
@@ -380,7 +385,7 @@ class WaylandPortalHelper:
           pass
 
   def _on_session_closed(self, _conn, _sender, _path, _iface, _signal, params):
-    details = params.unpack()[0] if params is not None else {}
+    details = params.unpack() if params is not None else ()
     with self._state_lock:
       if self._revoked or self._closed:
         return
@@ -388,14 +393,14 @@ class WaylandPortalHelper:
       self._session_handle = None
       grabber = self._grabber
       self._grabber = None
-    if grabber is not None:
-      grabber.close()
     self._emit({
       'type': 'event',
       'event': 'revoked',
       'reason': 'portal_session_closed',
-      'details': details if isinstance(details, dict) else {},
+      'details': details[0] if details and isinstance(details[0], dict) else {},
     })
+    if grabber is not None:
+      grabber.close()
 
   def _require_active(self):
     with self._state_lock:
@@ -441,17 +446,20 @@ class WaylandPortalHelper:
     GLib = self._GLib
     Gio = self._Gio
 
-    rd_props = _get_props(self._bus, Gio, GLib, REMOTE_DESKTOP_IFACE)
+    requested_devices = int(req.get('devices', 0)) & DEVICE_POINTER
+    rd_props = _get_props(self._bus, Gio, GLib, REMOTE_DESKTOP_IFACE) if requested_devices else {}
     sc_props = _get_props(self._bus, Gio, GLib, SCREENCAST_IFACE)
-    rd_ver = int(rd_props.get('version', 1))
+    rd_ver = int(rd_props.get('version', 0))
     sc_ver = int(sc_props.get('version', 1))
     avail_devices = int(rd_props.get('AvailableDeviceTypes', 0))
     avail_sources = int(sc_props.get('AvailableSourceTypes', 0))
     avail_cursors = int(sc_props.get('AvailableCursorModes', 0))
 
+    device_mask = requested_devices & avail_devices
+    session_iface = REMOTE_DESKTOP_IFACE if device_mask else SCREENCAST_IFACE
     session_token = f'skydive_sess_{uuid.uuid4().hex}'
     code, res = self._call_portal_request(
-      REMOTE_DESKTOP_IFACE,
+      session_iface,
       'CreateSession',
       '(a{sv})',
       ({'session_handle_token': GLib.Variant('s', session_token)},),
@@ -476,33 +484,29 @@ class WaylandPortalHelper:
     )
 
     try:
-      requested_devices = int(req.get('devices', DEVICE_KEYBOARD | DEVICE_POINTER))
-      device_mask = requested_devices & (avail_devices or (DEVICE_KEYBOARD | DEVICE_POINTER))
-      if not device_mask:
-        raise PortalError('unsupported', 'Portal reports no supported input device types')
+      if device_mask:
+        dev_opts = {'types': GLib.Variant('u', device_mask)}
+        if rd_ver >= 2:
+          if req.get('persistMode') in (0, 1, 2):
+            dev_opts['persist_mode'] = GLib.Variant('u', int(req['persistMode']))
+          restore_token = req.get('restoreToken')
+          if isinstance(restore_token, str) and restore_token:
+            dev_opts['restore_token'] = GLib.Variant('s', restore_token)
 
-      dev_opts = {'types': GLib.Variant('u', device_mask)}
-      if rd_ver >= 2:
-        if req.get('persistMode') in (0, 1, 2):
-          dev_opts['persist_mode'] = GLib.Variant('u', int(req['persistMode']))
-        restore_token = req.get('restoreToken')
-        if isinstance(restore_token, str) and restore_token:
-          dev_opts['restore_token'] = GLib.Variant('s', restore_token)
-
-      code, _ = self._call_portal_request(
-        REMOTE_DESKTOP_IFACE,
-        'SelectDevices',
-        '(oa{sv})',
-        (session_handle, dev_opts),
-      )
-      if code == 1:
-        raise PortalError('user_denied', 'User cancelled RemoteDesktop device selection')
-      if code != 0:
-        raise PortalError('portal_error', f'SelectDevices failed with response {code}')
+        code, _ = self._call_portal_request(
+          REMOTE_DESKTOP_IFACE,
+          'SelectDevices',
+          '(oa{sv})',
+          (session_handle, dev_opts),
+        )
+        if code == 1:
+          raise PortalError('user_denied', 'User cancelled RemoteDesktop device selection')
+        if code != 0:
+          raise PortalError('portal_error', f'SelectDevices failed with response {code}')
 
       source_mask = int(req.get('sourceTypes', SOURCE_MONITOR)) & (avail_sources or SOURCE_MONITOR)
       if not source_mask:
-        source_mask = SOURCE_MONITOR
+        raise PortalError('unsupported', 'Portal cannot share a monitor')
       sc_opts = {
         'types': GLib.Variant('u', source_mask),
         'multiple': GLib.Variant('b', False),
@@ -526,7 +530,7 @@ class WaylandPortalHelper:
 
       parent_window = str(req.get('parentWindow', '') or '')
       code, start_res = self._call_portal_request(
-        REMOTE_DESKTOP_IFACE,
+        session_iface,
         'Start',
         '(osa{sv})',
         (session_handle, parent_window, {}),
@@ -537,10 +541,10 @@ class WaylandPortalHelper:
       if code != 0:
         raise PortalError('portal_error', f'Portal Start failed with response {code}')
 
-      granted_devices = int(start_res.get('devices', 0))
+      granted_devices = int(start_res.get('devices', 0)) & device_mask
       raw_streams = start_res.get('streams') or []
       streams = [parse_stream_entry(entry) for entry in raw_streams]
-      if not streams or streams[0]['width'] <= 0 or streams[0]['height'] <= 0:
+      if len(streams) != 1 or streams[0]['sourceType'] != SOURCE_MONITOR or streams[0]['width'] <= 0 or streams[0]['height'] <= 0:
         raise PortalError('portal_error', 'Portal Start returned no valid ScreenCast stream dimensions')
 
       pipewire_available = False
@@ -560,7 +564,8 @@ class WaylandPortalHelper:
           )
           fd_idx = int(ret.unpack()[0])
           pw_fd = fd_list.get(fd_idx)
-          self._grabber = PipeWireGrabber(self._Gst, pw_fd, streams[0]['nodeId'])
+          serial = raw_streams[0][1].get('pipewire-serial')
+          self._grabber = PipeWireGrabber(self._Gst, pw_fd, streams[0]['nodeId'], serial)
           pipewire_available = True
         except Exception:
           pipewire_available = False
@@ -599,9 +604,12 @@ class WaylandPortalHelper:
 
   def capture(self, req: dict) -> dict:
     self._require_active()
-    if self._grabber is None:
+    grabber = self._grabber
+    if grabber is None:
       raise PortalError('capture_unavailable', 'PipeWire stream capture is not available')
-    return self._grabber.capture(int(req.get('timeoutMs', 4000)))
+    frame = grabber.capture(int(req.get('timeoutMs', 4000)))
+    self._require_active()
+    return frame
 
   def pointer_motion_absolute(self, req: dict) -> dict:
     session_handle = self._require_active()

@@ -170,6 +170,7 @@ test('Wayland Portal authorization succeeds with honest capability grading, scal
 
   // Verify authorize sent persistMode/restoreToken cleanly.
   assert.equal(proc.requests[0].op, 'authorize')
+  assert.equal(proc.requests[0].devices, PORTAL_DEVICE_POINTER)
   assert.equal(proc.requests[0].persistMode, 2)
   assert.equal(proc.requests[0].restoreToken, 'prev-token')
 
@@ -253,6 +254,23 @@ test('Wayland Portal authorization succeeds with honest capability grading, scal
   const axis = proc.requests.find((r) => r.op === 'pointer_axis')
   assert.deepEqual({ dy: axis.dy, dx: axis.dx }, { dy: 2, dx: -1 })
 
+  const drag = { name: 'drag', x: 500, y: 500, x2: 800, y2: 900 }
+  await control.perform(drag, {}, new AbortController().signal)
+  assert.deepEqual(proc.requests.slice(-4).map((r) => [r.op, r.down]), [
+    ['pointer_motion_absolute', undefined],
+    ['pointer_button', true],
+    ['pointer_motion_absolute', undefined],
+    ['pointer_button', false],
+  ])
+  const count = proc.requests.length
+  await assert.rejects(control.perform(drag, {}, new AbortController().signal, null, null, {
+    checkProtectedDrag: () => true,
+  }), /受保护区域/)
+  const stop = new AbortController()
+  await assert.rejects(control.perform({ name: 'click', x: 500, y: 500 }, {}, stop.signal, null,
+    () => stop.abort(Error('cancelled before press'))), /cancelled before press/)
+  assert.equal(proc.requests.length, count)
+
   // Verify koffi was NEVER loaded during Wayland path.
   const loaded = Object.keys(createRequire(import.meta.url).cache)
   assert.equal(loaded.some((p) => /koffi/i.test(p)), false)
@@ -290,6 +308,7 @@ test('Wayland Portal without guaranteed emergency stop degrades to Guide-only (a
     spawnProcess: () => proc,
   })
   assert.equal(driver.capabilities.mode, 'guide-only')
+  assert.equal(proc.requests[0].devices, 0)
   assert.equal(driver.capabilities.pointerInject, false)
   assert.equal(driver.capabilities.keyboardInject, false)
   assert.ok(driver.capabilities.warnings.some((w) => /Guide-only/.test(w)))
@@ -329,6 +348,35 @@ test('Wayland Portal without guaranteed emergency stop degrades to Guide-only (a
     proc.requests.map((r) => r.op),
     ['authorize'],
   )
+})
+
+test('Wayland cancels pending authorization and capture verification without resurrecting control', async () => {
+  const display = { id: 1, scaleFactor: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }
+  for (const stage of ['authorize', 'verify']) {
+    const abort = new AbortController()
+    const proc = createFakePortalProcess((req) => {
+      if (req.op === 'authorize' && stage === 'authorize') {
+        queueMicrotask(() => abort.abort(Error('exited')))
+        return
+      }
+      return { ok: true, result: defaultAuthResult({ pipewireCaptureAvailable: false }) }
+    })
+    const desktopCapturer = {
+      getSources() {
+        queueMicrotask(() => abort.abort(Error('exited')))
+        return new Promise(() => {})
+      },
+    }
+    await assert.rejects(openWaylandPortal({ desktopCapturer }, display, {
+      env: { WAYLAND_DISPLAY: 'wayland-0' },
+      signal: abort.signal,
+      guide: true,
+      emergencyStopAvailable: true,
+      spawnProcess: () => proc,
+    }), /exited/)
+    assert.equal(proc.requests[0].devices, 0)
+    assert.equal(proc.killed, true)
+  }
 })
 
 test('Wayland Portal mid-session revocation immediately stops capture, cancels queued input, faults Control, and closes subprocess', async () => {
@@ -390,6 +438,11 @@ test('Wayland Portal capture consistency uses direct PipeWire stream frames and 
     height = 200
   const bgra = Buffer.alloc(width * height * 4, 66)
   let returnedNodeId = 77
+  const events = []
+  const overlay = {
+    hideForCapture() { events.push('hide'); return true },
+    restoreAfterCapture() { events.push('restore') },
+  }
   const proc = createFakePortalProcess((req) => {
     if (req.op === 'authorize') {
       return {
@@ -402,6 +455,7 @@ test('Wayland Portal capture consistency uses direct PipeWire stream frames and 
       }
     }
     if (req.op === 'capture') {
+      events.push('capture')
       return {
         ok: true,
         result: {
@@ -460,7 +514,10 @@ test('Wayland Portal capture consistency uses direct PipeWire stream frames and 
     { getBounds: () => ({ x: 0, y: 0, width: 80, height: 40 }) },
     null,
     new AbortController().signal,
+    false,
+    { overlay },
   )
+  assert.deepEqual(events, ['hide', 'capture', 'restore'])
   assert.equal(desktopCapturerCalled, false, 'PipeWire capture must not invoke Electron desktopCapturer')
   assert.equal(meta.frame, 'data:image/jpeg;base64,' + Buffer.from('pipewire-jpg').toString('base64'))
 
@@ -473,9 +530,12 @@ test('Wayland Portal capture consistency uses direct PipeWire stream frames and 
       { getBounds: () => ({ x: 0, y: 0, width: 80, height: 40 }) },
       null,
       new AbortController().signal,
+      false,
+      { overlay },
     ),
     /来源与 Wayland 授权流不一致/,
   )
+  assert.deepEqual(events.slice(-3), ['hide', 'capture', 'restore'])
   driver.close()
 
   // Without PipeWire capture AND with ambiguous multi-monitor setup, openWaylandPortal MUST refuse!
@@ -583,6 +643,30 @@ test('Wayland Portal helper subprocess abnormal exit faults Control and leaves z
   assert.throws(() => process.kill(pid, 0), /ESRCH/)
 })
 
+test('a failed Wayland button release ends the session before any queued move can drag', async () => {
+  const proc = createFakePortalProcess((req) => {
+    if (req.op === 'authorize') return { ok: true, result: defaultAuthResult() }
+    if (req.op === 'pointer_button' && !req.down) return { ok: false, code: 'internal_error', message: 'release failed' }
+    return { ok: true, result: {} }
+  })
+  const display = { id: 1, scaleFactor: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }
+  const driver = await openWaylandPortal({}, display, {
+    env: { WAYLAND_DISPLAY: 'wayland-0' },
+    emergencyStopAvailable: true,
+    spawnProcess: () => proc,
+  })
+  const faults = []
+  driver.onRevoked((reason) => faults.push(reason))
+  await driver.button('left', true)
+  const release = driver.button('left', false)
+  const move = driver.move({ x: 100, y: 100 })
+  await assert.rejects(release, /release failed/)
+  await assert.rejects(move, /已撤销|已断开/)
+  assert.equal(faults.length, 1)
+  assert.match(faults[0], /松开/)
+  assert.deepEqual(proc.requests.map((r) => r.op), ['authorize', 'pointer_button', 'pointer_button', 'close'])
+})
+
 test('Wayland Portal helper exits cleanly on close() without leaving lingering processes', async () => {
   const sleepingServer = `
     const readline = require('node:readline');
@@ -625,6 +709,7 @@ test('Wayland Portal helper exits cleanly on close() without leaving lingering p
     if (client.child.exitCode !== null || client.child.signalCode !== null) return resolve()
     client.child.once('exit', resolve)
   })
+  assert.equal(client.child.exitCode, 0, 'helper must finish close before shutdown')
   assert.throws(() => process.kill(pid, 0), /ESRCH/)
 })
 
@@ -658,9 +743,13 @@ test('Wayland session detection, opt-out rollback flag, coordinate mapping, and 
     /超出 Wayland 授权流范围/,
   )
 
-  // Source match: single monitor matches; multi-monitor requires unique position or explicit mappingId matching display.id.
+  // Portal IDs can collide with Electron IDs. Only a unique monitor position binds multiple displays.
   const d1 = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }
   const d2 = { id: 2, bounds: { x: 1920, y: 0, width: 1920, height: 1080 } }
+  const stream = { nodeId: 9, width: 1920, height: 1080, hasPosition: false, id: '1', mappingId: '1' }
+  assert.equal(resolveStreamDisplay(stream, d1, [d1, d2]), null)
+  assert.equal(resolveStreamDisplay({ ...stream, sourceType: 2 }, d1, [d1]), null)
+  assert.equal(verifyStreamCaptureMatch(stream, d1, { display_id: '' }, [d1]), false)
   assert.equal(
     verifyStreamCaptureMatch(
       { nodeId: 1, x: 0, y: 0, width: 1920, height: 1080, hasPosition: true, mappingId: '', id: '' },
@@ -886,6 +975,8 @@ test('Fix 2: XWayland globalShortcut does not forge Wayland emergency stop, and 
   assert.equal(downgraded.autoOrdinary, false)
   assert.equal(downgraded.turbo, false)
   assert.equal(downgraded.continuous, false)
+  assert.equal(downgraded.askPolicy, 'always')
+  assert.equal(downgraded.fastDecision, false)
   assert.equal(downgraded.desktop, true)
 
   // Non-guide-only modes preserve settings untouched.
@@ -969,6 +1060,9 @@ spec = importlib.util.spec_from_file_location('wp', sys.argv[1])
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
+assert mod.PipeWireGrabber(None, -1, 12)._target == 'path=12'
+assert mod.PipeWireGrabber(None, -1, 12, 9007199254740993)._target == 'target-object=9007199254740993'
+
 calls = []
 class FakeVariant:
   def __init__(self, sig, val): self.sig, self.val = sig, val
@@ -977,8 +1071,10 @@ class FakeGLib:
   VariantType = lambda s: s
 class FakeGio:
   class DBusCallFlags: NONE = 0
+  class DBusSignalFlags: NONE = 0
 class FakeBus:
   def __init__(self): self.unsubs = []
+  def signal_subscribe(self, *args): return 42
   def call_sync(self, bus, path, iface, method, params, *rest):
     calls.append((path, iface, method, getattr(params, 'val', None)))
   def signal_unsubscribe(self, sub_id):
@@ -1011,6 +1107,25 @@ h2._cleanup_session_only()
 assert h2._session_handle is None
 assert ('/sess/half-open', mod.SESSION_IFACE, 'Close', None) in calls
 assert 77 in h2._bus.unsubs
+
+def get_props(bus, gio, glib, iface):
+  assert iface == mod.SCREENCAST_IFACE
+  return {'version': 4, 'AvailableSourceTypes': 1}
+mod._get_props = get_props
+requests = []
+def request(iface, method, signature, args, **kwargs):
+  assert iface == mod.SCREENCAST_IFACE
+  requests.append((method, signature))
+  if method == 'CreateSession': return 0, {'session_handle': '/sess/guide'}
+  if method == 'Start': return 0, {'streams': [(12, {'size': (800, 600), 'source_type': 1})]}
+  return 0, {}
+h2._ensure_bus = lambda: None
+h2._gst_ok = False
+h2._call_portal_request = request
+auth = h2.authorize({'devices': 0})
+assert auth['devices'] == 0 and auth['streams'][0]['nodeId'] == 12
+assert requests == [('CreateSession', '(a{sv})'), ('SelectSources', '(oa{sv})'), ('Start', '(osa{sv})')]
+h2.close()
 print('PY_CLEANUP_OK')
 `,
         waylandPortalHelperPath(),

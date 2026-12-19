@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join, normalize } from 'node:path'
 import { manifest, root, stageApp } from '../tools/stage-app.mjs'
 import {
   appImageFilename,
@@ -54,21 +55,29 @@ test('Linux x64 AppImage AppDir packaging structure, staged runtime manifest, an
     const bundleDir = join(temp, 'bundle')
     const appDirInsideBundle = join(bundleDir, 'resources/app')
     mkdirSync(bundleDir, { recursive: true })
-    writeFileSync(join(bundleDir, 'open-skydive'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    writeFileSync(join(bundleDir, 'open-skydive'), '#!/bin/sh\nprintf "%s" "$LD_LIBRARY_PATH"\n', { mode: 0o755 })
     writeFileSync(join(bundleDir, 'install-voice'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
 
     process.env.SKYDIVE_NATIVE_MODULES = native
     const stagedFiles = stageApp('linux-x64', appDirInsideBundle)
-    assert.ok(stagedFiles.includes('desktop/wayland.mjs'))
-    assert.ok(stagedFiles.includes('desktop/wayland-portal.py'))
-    assert.ok(stagedFiles.includes('desktop/x11.mjs'))
-    assert.ok(stagedFiles.includes('assets/icon.png'))
+    for (const file of ['desktop/wayland.mjs', 'desktop/wayland-portal.py', 'desktop/x11.mjs', 'assets/icon.png'])
+      assert.ok(stagedFiles.includes(normalize(file)), file)
 
     // 3. Populate and verify AppDir structure.
     const appDir = join(temp, 'Open-Skydive.AppDir')
     populateAppDir({ appDir, bundleDir, version: manifest.version })
     assert.deepEqual(verifyAppDir(appDir, { version: manifest.version, expectedAppFiles: stagedFiles }), { ok: true })
-    assert.ok((statSync(join(appDir, 'AppRun')).mode & 0o111) !== 0)
+    if (process.platform !== 'win32') {
+      const appRun = join(appDir, 'AppRun')
+      assert.ok((statSync(appRun).mode & 0o111) !== 0)
+      for (const path of ['', '/usr/local/lib']) {
+        const output = execFileSync(appRun, { env: { PATH: process.env.PATH, LD_LIBRARY_PATH: path }, encoding: 'utf8' })
+        assert.equal(output, [join(appDir, 'usr/lib/open-skydive'), path].filter(Boolean).join(':'))
+      }
+      chmodSync(appRun, 0o644)
+      assert.throws(() => verifyAppDir(appDir), /not executable: AppRun/)
+      chmodSync(appRun, 0o755)
+    }
     assert.ok(existsSync(join(appDir, 'usr/lib/open-skydive/resources/app/desktop/wayland-portal.py')))
     assert.ok(existsSync(join(appDir, 'usr/lib/open-skydive/resources/app/node_modules/@koromix/koffi-linux-x64/linux_x64/koffi.node')))
     assert.ok(existsSync(join(appDir, 'usr/lib/open-skydive/resources/app/node_modules/sherpa-onnx-linux-x64/libonnxruntime.so.1')))
@@ -87,7 +96,7 @@ test('Linux x64 AppImage AppDir packaging structure, staged runtime manifest, an
       appDir,
       outDir,
       version: manifest.version,
-      env: { PATH: mockToolDir },
+      env: { PATH: [join(temp, 'empty'), mockToolDir].join(delimiter) },
       exec(cmd, args, opts) {
         seenCall = { cmd, args, arch: opts.env.ARCH }
         writeFileSync(args.at(-1), payload)
@@ -98,7 +107,7 @@ test('Linux x64 AppImage AppDir packaging structure, staged runtime manifest, an
     assert.equal(delivered.filename, appImageFilename(manifest.version))
     assert.equal(delivered.sha256, hexSha(payload))
     assert.ok(existsSync(join(outDir, delivered.filename)))
-    assert.ok((statSync(join(outDir, delivered.filename)).mode & 0o111) !== 0)
+    if (process.platform !== 'win32') assert.ok((statSync(join(outDir, delivered.filename)).mode & 0o111) !== 0)
     assert.equal(
       readFileSync(join(outDir, delivered.filename + '.sha256'), 'utf8'),
       `${hexSha(payload)}  ${delivered.filename}\n`,

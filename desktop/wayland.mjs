@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { keys } from '../src/actions.mjs'
+import { untilAbort } from '../src/planning-turn.mjs'
 
 export const PORTAL_DEVICE_KEYBOARD = 1
 export const PORTAL_DEVICE_POINTER = 2
@@ -9,25 +9,6 @@ export const PORTAL_SOURCE_MONITOR = 1
 
 export const LINUX_BTN_LEFT = 272
 export const LINUX_BTN_RIGHT = 273
-
-export const WAYLAND_KEYSYMS = Object.freeze({
-  primary: 0xffe3, // Control_L
-  shift: 0xffe1, // Shift_L
-  enter: 0xff0d, // Return
-  tab: 0xff09, // Tab
-  escape: 0xff1b, // Escape
-  space: 0x0020, // space
-  backspace: 0xff08, // BackSpace
-  delete: 0xffff, // Delete
-  home: 0xff50, // Home
-  end: 0xff57, // End
-  left: 0xff51, // Left
-  right: 0xff53, // Right
-  up: 0xff52, // Up
-  down: 0xff54, // Down
-  pageup: 0xff55, // Page_Up
-  pagedown: 0xff56, // Page_Down
-})
 
 const REVOKED_MESSAGE = 'Wayland Portal 授权已撤销或连接已断开，已停止采集与输入'
 const NO_FOCUS_KEYBOARD_MESSAGE = 'Wayland 会话无法确认目标窗口焦点归属，已禁用键盘输入与快捷键注入'
@@ -70,14 +51,6 @@ export function waylandProbeEnv(env = process.env) {
   return out
 }
 
-export function keyPartToKeysym(part) {
-  if (Object.hasOwn(WAYLAND_KEYSYMS, part)) return WAYLAND_KEYSYMS[part]
-  if (typeof part === 'string' && part.length === 1 && /^[a-z0-9]$/i.test(part)) {
-    return part.toLowerCase().charCodeAt(0)
-  }
-  return 0
-}
-
 export function mapPointToStream(pos, displayBounds, stream) {
   if (
     !pos ||
@@ -115,12 +88,6 @@ function positionMatches(stream, bounds) {
   return !stream.hasPosition || (stream.x === bounds.x && stream.y === bounds.y)
 }
 
-function displayMatchesStreamKey(stream, display) {
-  const streamKeys = [stream.mappingId, stream.id].filter((v) => typeof v === 'string' && v.trim().length > 0)
-  if (!streamKeys.length || display?.id == null) return false
-  return streamKeys.includes(String(display.id))
-}
-
 // Unambiguously map a Portal ScreenCast stream to an Electron Display (for both PipeWire and Electron capture).
 export function resolveStreamDisplay(stream, fallbackDisplay, allDisplays = [], { expectedDisplayId } = {}) {
   if (!stream || !(stream.width > 0 && stream.height > 0)) return null
@@ -132,23 +99,12 @@ export function resolveStreamDisplay(stream, fallbackDisplay, allDisplays = [], 
         : []
   if (!displays.length) return null
 
-  const compatible = displays.filter((d) => sameAspect(stream, d.bounds) && positionMatches(stream, d.bounds))
-  if (!compatible.length) return null
-
-  let matched = null
-  const byKey = compatible.filter((d) => displayMatchesStreamKey(stream, d))
-  if (byKey.length === 1) {
-    matched = byKey[0]
-  } else if (byKey.length > 1) {
-    return null
-  } else if (stream.hasPosition) {
-    const byPos = compatible.filter((d) => d.bounds.x === stream.x && d.bounds.y === stream.y)
-    if (byPos.length === 1) matched = byPos[0]
-  } else if (displays.length === 1 && compatible.length === 1) {
-    matched = compatible[0]
-  }
-
-  if (!matched) return null
+  // Portal id and mapping_id are opaque and unrelated to Electron display IDs.
+  if (stream.sourceType != null && stream.sourceType !== PORTAL_SOURCE_MONITOR) return null
+  if (!stream.hasPosition && displays.length !== 1) return null
+  const matches = displays.filter((d) => sameAspect(stream, d.bounds) && positionMatches(stream, d.bounds))
+  if (matches.length !== 1) return null
+  const [matched] = matches
   if (expectedDisplayId != null && String(matched.id) !== String(expectedDisplayId)) return null
   return matched
 }
@@ -156,26 +112,8 @@ export function resolveStreamDisplay(stream, fallbackDisplay, allDisplays = [], 
 // Reuse Electron desktopCapturer ONLY when 1:1 identity with BOTH the target display and the authorized Portal stream is proven.
 export function verifyStreamCaptureMatch(stream, display, source, allDisplays = []) {
   if (!stream || !display?.bounds || !source) return false
-  if (!sameAspect(stream, display.bounds) || !positionMatches(stream, display.bounds)) return false
-
-  const hasSourceDisplayId = source.display_id != null && String(source.display_id).trim() !== ''
-  if (hasSourceDisplayId) {
-    if (display.id == null || String(source.display_id) !== String(display.id)) return false
-  }
-
-  const displays = Array.isArray(allDisplays) && allDisplays.length ? allDisplays : [display]
-  if (displays.length > 1) {
-    if (!hasSourceDisplayId) return false
-    const resolved = resolveStreamDisplay(stream, display, displays, { expectedDisplayId: display.id })
-    return Boolean(resolved && String(resolved.id) === String(display.id))
-  }
-
-  const streamKeys = [stream.mappingId, stream.id].filter((v) => typeof v === 'string' && v.trim().length > 0)
-  if (streamKeys.length && display.id != null && hasSourceDisplayId) {
-    // Reject if a numeric/explicit stream mapping points to a different display ID.
-    if (streamKeys.includes(String(display.id))) return true
-  }
-  return true
+  if (display.id == null || String(source.display_id ?? '') !== String(display.id)) return false
+  return Boolean(resolveStreamDisplay(stream, display, allDisplays, { expectedDisplayId: display.id }))
 }
 
 // On Wayland with XWayland active, Electron's globalShortcut.register() uses X11 XGrabKey
@@ -189,18 +127,10 @@ export function hasVerifiedWaylandEmergencyStop(env = process.env, shortcutRegis
 // Grade capabilities strictly from proven runtime signals. Never assume X11 parity.
 export function evaluateWaylandCapabilities(
   auth,
-  { emergencyStopAvailable = false, verifiedElectronCapture = false, focusTrackingVerified = false } = {},
+  { emergencyStopAvailable = false, verifiedElectronCapture = false } = {},
 ) {
-  const reported = auth?.capabilities ?? {}
-  const pointerSample = reported.pointerSample === true
-  const pointerButtons = reported.pointerButtons === true
-  const keyState = reported.keyState === true
-  const focusTracking = Boolean(focusTrackingVerified && reported.focusTracking === true)
-  const windowActivation = Boolean(focusTracking && reported.windowActivation === true)
-  const emergencyStop = Boolean(emergencyStopAvailable || keyState)
-  const takeoverDetection = Boolean(pointerSample && keyState)
-  const pointerBorrowReturn = Boolean(pointerSample)
-
+  // The stdio driver cannot observe physical input or foreground ownership.
+  const emergencyStop = Boolean(emergencyStopAvailable)
   const stream = auth?.streams?.[0] ?? null
   const validStream = Boolean(stream && stream.width > 0 && stream.height > 0 && Number.isInteger(stream.nodeId))
   const captureSource = !validStream
@@ -218,12 +148,10 @@ export function evaluateWaylandCapabilities(
   let mode = 'unavailable'
   if (captureSource !== 'none') {
     if (!emergencyStop || !pointerGranted) mode = 'guide-only'
-    else if (!focusTracking || !keyboardGranted) mode = 'pointer-only'
-    else mode = 'full'
+    else mode = 'pointer-only'
   }
 
-  const pointerInject = mode === 'pointer-only' || mode === 'full'
-  const keyboardInject = mode === 'full'
+  const pointerInject = mode === 'pointer-only'
   const restoreTokenSupported = Number(auth?.portal?.remoteDesktopVersion ?? 0) >= 2
 
   const warnings = []
@@ -234,32 +162,26 @@ export function evaluateWaylandCapabilities(
         : 'Wayland Portal 未授予指针控制权限，已降级为仅查看与标注（Guide-only）模式',
     )
   } else if (mode === 'pointer-only') {
-    if (!pointerBorrowReturn) {
-      warnings.push('Wayland 无法读取全局物理指针位置，已禁用虚拟指针借还归位与移动接管检测')
-    }
-    if (!focusTracking) {
-      warnings.push('Wayland 无法确认目标窗口焦点归属，已禁用键盘输入与快捷键注入')
-    }
-  } else if (mode === 'full' && !pointerBorrowReturn) {
-    warnings.push('Wayland 无法读取全局物理指针位置，已禁用虚拟指针借还归位')
+    warnings.push('Wayland 无法读取全局物理指针位置，已禁用虚拟指针借还归位与移动接管检测')
+    warnings.push('Wayland 无法确认目标窗口焦点归属，已禁用键盘输入与快捷键注入')
   }
 
   return Object.freeze({
     backend: 'wayland-portal',
     mode,
     captureSource,
-    pointerSample,
-    pointerButtons,
-    keyState,
+    pointerSample: false,
+    pointerButtons: false,
+    keyState: false,
     emergencyStop,
-    takeoverDetection,
-    pointerBorrowReturn,
-    focusTracking,
-    windowActivation,
+    takeoverDetection: false,
+    pointerBorrowReturn: false,
+    focusTracking: false,
+    windowActivation: false,
     pointerGranted,
     keyboardGranted,
     pointerInject,
-    keyboardInject,
+    keyboardInject: false,
     restoreTokenSupported,
     warnings: Object.freeze(warnings),
   })
@@ -329,6 +251,12 @@ export function createPortalClient({
     }
   }
 
+  child.stdin.on('error', () => {
+    if (!closed) {
+      emitRevoked(REVOKED_MESSAGE)
+      terminate()
+    }
+  })
   const rl = createInterface({ input: child.stdout, crlfDelay: Infinity })
   rl.on('line', (line) => {
     const trimmed = line.trim()
@@ -389,7 +317,7 @@ export function createPortalClient({
     }
   })
 
-  function terminate() {
+  function terminate(graceful = false) {
     if (closed) return
     closed = true
     try {
@@ -402,10 +330,13 @@ export function createPortalClient({
     }
     const alive = child.exitCode === null && child.signalCode === null && !child.killed
     if (alive) {
-      try {
-        child.kill('SIGTERM')
-      } catch {
-        // Ignore ESRCH.
+      // A healthy helper releases held buttons on close. SIGTERM skips its cleanup.
+      if (!graceful || killGraceMs <= 0) {
+        try {
+          child.kill('SIGTERM')
+        } catch {
+          // Ignore ESRCH.
+        }
       }
       if (killGraceMs > 0) {
         killTimer = setTimeout(() => {
@@ -470,7 +401,7 @@ export function createPortalClient({
       revokedListeners.add(fn)
       return () => revokedListeners.delete(fn)
     },
-    close() {
+    close({ graceful = false } = {}) {
       const err = Error('Wayland Portal 会话已关闭')
       for (const entry of pending.values()) {
         clearTimeout(entry.timer)
@@ -478,7 +409,7 @@ export function createPortalClient({
         entry.reject(err)
       }
       pending.clear()
-      terminate()
+      terminate(graceful)
     },
   }
 }
@@ -505,7 +436,7 @@ export async function openWaylandPortal(platform, display, options = {}) {
   let auth
   try {
     const authReq = {
-      devices: options.devices ?? (PORTAL_DEVICE_KEYBOARD | PORTAL_DEVICE_POINTER),
+      devices: options.emergencyStopAvailable && !options.guide ? PORTAL_DEVICE_POINTER : 0,
       sourceTypes: options.sourceTypes ?? PORTAL_SOURCE_MONITOR,
       cursorMode: options.cursorMode ?? 1,
       parentWindow: options.parentWindow ?? '',
@@ -523,7 +454,7 @@ export async function openWaylandPortal(platform, display, options = {}) {
   }
 
   const stream = auth?.streams?.[0]
-  if (!stream || !(stream.width > 0 && stream.height > 0)) {
+  if (auth?.streams?.length !== 1 || !(stream.width > 0 && stream.height > 0)) {
     client.close()
     throw Error('Wayland Portal 未返回有效的授权屏幕流')
   }
@@ -551,26 +482,29 @@ export async function openWaylandPortal(platform, display, options = {}) {
   let verifiedElectronCapture = false
   if (!auth.pipewireCaptureAvailable && platform?.desktopCapturer?.getSources) {
     try {
-      const sources = await platform.desktopCapturer.getSources({
+      const capture = platform.desktopCapturer.getSources({
         types: ['screen'],
         thumbnailSize: { width: 1, height: 1 },
         fetchWindowIcons: false,
       })
+      const sources = await (options.signal ? untilAbort(capture, options.signal) : capture)
       const matches = sources.filter((s) => verifyStreamCaptureMatch(stream, matchedDisplay, s, allDisplays))
       verifiedElectronCapture = matches.length === 1
     } catch {
       verifiedElectronCapture = false
     }
-  } else if (!auth.pipewireCaptureAvailable && options.verifiedElectronCapture === true) {
-    verifiedElectronCapture = true
   }
 
   const capabilities = evaluateWaylandCapabilities(auth, {
-    emergencyStopAvailable: Boolean(options.emergencyStopAvailable),
+    emergencyStopAvailable: Boolean(options.emergencyStopAvailable && !options.guide),
     verifiedElectronCapture,
-    focusTrackingVerified: Boolean(options.focusTrackingVerified),
   })
 
+  if (options.signal?.aborted || !client.isActive()) {
+    client.close()
+    options.signal?.throwIfAborted()
+    throw Error(REVOKED_MESSAGE)
+  }
   if (capabilities.captureSource === 'none') {
     client.close()
     throw Error('无法从 Wayland Portal 授权流获取一致画面（缺少 PipeWire 抓帧且无法证实屏幕源一致），已停止控制')
@@ -631,7 +565,7 @@ export async function openWaylandPortal(platform, display, options = {}) {
   const assertKeyboardControl = () => {
     assertActive()
     if (capabilities.mode === 'guide-only') throw Error(GUIDE_ONLY_MESSAGE)
-    if (!capabilities.focusTracking || !capabilities.keyboardInject) throw Error(NO_FOCUS_KEYBOARD_MESSAGE)
+    throw Error(NO_FOCUS_KEYBOARD_MESSAGE)
   }
 
   const driver = {
@@ -658,8 +592,7 @@ export async function openWaylandPortal(platform, display, options = {}) {
       }
     },
     foreground() {
-      if (closed || revoked || !capabilities.focusTracking) return null
-      return options.readFocus?.() ?? null
+      return null
     },
     activate() {
       assertActive()
@@ -678,7 +611,7 @@ export async function openWaylandPortal(platform, display, options = {}) {
               throw Error('捕获帧来源与 Wayland 授权流不一致，已停止控制')
             }
             const bitmap = Buffer.from(frame.dataBase64, 'base64')
-            if (bitmap.length !== frame.width * frame.height * 4) {
+            if (!sameAspect(frame, stream) || bitmap.length !== frame.width * frame.height * 4) {
               throw Error('Wayland PipeWire 画面尺寸无效')
             }
             return { width: frame.width, height: frame.height, bitmap, nodeId: frame.nodeId }
@@ -706,9 +639,19 @@ export async function openWaylandPortal(platform, display, options = {}) {
         return enqueue(() => client.request('pointer_button', { button: code, down: true }))
       }
       if (held === kind) {
-        held = null
         if (closed || revoked || !client.isActive()) return
-        return enqueue(() => client.request('pointer_button', { button: code, down: false }))
+        return enqueue(async () => {
+          try {
+            await client.request('pointer_button', { button: code, down: false })
+            held = null
+          } catch (err) {
+            if (!closed) {
+              handleRevoked('Wayland 无法确认鼠标按键已松开，已停止控制')
+              driver.close()
+            }
+            throw err
+          }
+        })
       }
     },
     wheel(dy, dx = 0) {
@@ -718,37 +661,17 @@ export async function openWaylandPortal(platform, display, options = {}) {
       if (!stepsY && !stepsX) return
       return enqueue(() => client.request('pointer_axis', { dy: stepsY, dx: stepsX }))
     },
-    key(name) {
+    key() {
       assertKeyboardControl()
-      if (!keys.has(name)) throw Error('不支持这个按键组合')
-      const syms = name.split('+').map(keyPartToKeysym)
-      if (syms.some((s) => !s)) throw Error('当前键盘布局不支持此快捷键')
-      return enqueue(async () => {
-        const pressed = []
-        try {
-          for (const keysym of syms) {
-            assertActive()
-            await client.request('keyboard_keysym', { keysym, down: true })
-            pressed.push(keysym)
-          }
-        } finally {
-          for (const keysym of pressed.reverse()) {
-            if (client.isActive()) {
-              await client.request('keyboard_keysym', { keysym, down: false }).catch(() => {})
-            }
-          }
-        }
-      })
     },
     async type() {
       assertKeyboardControl()
-      throw Error(NO_FOCUS_KEYBOARD_MESSAGE)
     },
     close() {
       if (closed) return
       closed = true
       held = null
-      client.close()
+      client.close({ graceful: client.isActive() })
     },
   }
 

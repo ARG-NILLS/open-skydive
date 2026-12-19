@@ -1,5 +1,6 @@
 import { isAxClick } from '../src/actions.mjs'
 import { frameLayout, maskScreenRect, viewport } from '../src/viewport.mjs'
+import { withOverlayHidden } from './virtual-pointer.mjs'
 
 // Evidence belongs to one local comparison. Keep its quantized thumbnail out
 // of enumerable task data, provider prompts, logs and saved activity reports.
@@ -268,23 +269,29 @@ function captureThumbnailSize(display) {
   }
 }
 
-function selectDisplaySource(sources, display, getDisplays) {
-  if (display.id == null) return null
+export function selectDisplaySource(sources, display, getDisplays) {
+  if (display?.id == null || !Array.isArray(sources)) return null
   const id = String(display.id)
-  const matches = sources.filter((s) => s?.display_id === id)
+  const matches = sources.filter(
+    (s) => s && s.display_id != null && String(s.display_id) !== '' && String(s.display_id) === id,
+  )
   if (matches.length) return matches.length === 1 ? matches[0] : null
 
-  // Screen and capture sources can arrive in different orders. Only infer
-  // the primary by elimination when every other display is uniquely matched.
+  // Screen and capture sources can arrive in different orders. Only infer an
+  // unidentified source by elimination when every other display is uniquely
+  // matched. Same-size or multi-unidentified displays must fail closed.
   const unidentified = sources.filter((s) => s && (s.display_id === '' || s.display_id == null))
   if (unidentified.length !== 1) return null
 
   const displays = getDisplays()
-  if (sources.length !== displays.length || displays.some((d) => d?.id == null)) return null
+  if (!Array.isArray(displays) || sources.length !== displays.length || displays.some((d) => d?.id == null))
+    return null
   const remaining = new Set(displays.map((d) => String(d.id)))
   if (remaining.size !== displays.length || !remaining.delete(id)) return null
   for (const source of sources) {
-    if (source !== unidentified[0] && !remaining.delete(source?.display_id)) return null
+    if (source === unidentified[0]) continue
+    const sid = source?.display_id != null ? String(source.display_id) : ''
+    if (!sid || !remaining.delete(sid)) return null
   }
   return remaining.size === 0 ? unidentified[0] : null
 }
@@ -293,47 +300,41 @@ function sameBounds(a, b) {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 }
 
-// One-shot capture keeps the pointer out of the OCR input on X11. Only the
-// primary display (or a proven 1:1 Wayland Portal stream) can be captured.
-export async function snapshotWithMeta(platform, control, panel, region, signal, compact = false) {
+// One-shot capture keeps the pointer out of the OCR input on X11 and binds
+// strictly to control.display. Never silently fall back to the primary display.
+export async function snapshotWithMeta(platform, control, panel, region, signal, compact = false, options = {}) {
   const { desktopCapturer, nativeImage, screen } = platform
   const display = control.display
   const startBounds = { ...panel.getBounds() }
   if (control.capabilities?.captureSource === 'none') {
     throw Error('无法从 Wayland Portal 授权流获取一致画面，已停止控制')
   }
+  const portal = control.driver?.captureFrame
+  const captured = await withOverlayHidden(
+    options?.overlay,
+    () => portal
+      ? control.driver.captureFrame(signal)
+      : desktopCapturer.getSources({
+          types: ['screen'],
+          thumbnailSize: captureThumbnailSize(display),
+          fetchWindowIcons: false,
+        }),
+    signal,
+  )
+  signal.throwIfAborted()
+  control.assertDisplay()
   let frame
-  if (typeof control.driver?.captureFrame === 'function') {
-    const captured = await control.driver.captureFrame(signal)
-    signal.throwIfAborted()
-    control.assertDisplay()
-    if (!captured) throw Error('无法从 Wayland Portal 授权流获取画面')
-    frame =
-      typeof captured.getSize === 'function'
-        ? captured
-        : captured.bitmap
-          ? nativeImage.createFromBitmap(captured.bitmap, { width: captured.width, height: captured.height })
-          : captured.dataUrl
-            ? nativeImage.createFromDataURL(captured.dataUrl)
-            : null
-    if (!frame || frame.isEmpty()) throw Error('无法从 Wayland Portal 授权流获取画面')
+  if (portal) {
+    const { bitmap, width, height } = captured
+    frame = nativeImage.createFromBitmap(bitmap, { width, height })
+    if (frame.isEmpty()) throw Error('无法从 Wayland Portal 授权流获取画面')
   } else {
-    const sources = await desktopCapturer.getSources({
-      types: ['screen'],
-      thumbnailSize: captureThumbnailSize(display),
-      fetchWindowIcons: false,
-    })
-    signal.throwIfAborted()
-    control.assertDisplay()
-    const allDisplays = screen.getAllDisplays()
-    const source = selectDisplaySource(sources, display, () => allDisplays)
-    if (
-      typeof control.driver?.verifyCaptureSource === 'function' &&
-      (!source || !control.driver.verifyCaptureSource(source, display, allDisplays))
-    ) {
+    const source = selectDisplaySource(captured, display, () => screen.getAllDisplays())
+    if (!source) throw Error('无法唯一确定所选显示器画面，请重新选择屏幕（不会回退到主屏）')
+    if (control.driver?.verifyCaptureSource && !control.driver.verifyCaptureSource(source, display, screen.getAllDisplays()))
       throw Error('无法确认捕获画面与 Wayland 授权流来源一致，已停止控制')
-    }
-    if (!source?.thumbnail || source.thumbnail.isEmpty()) throw Error('无法获取主屏画面，请检查录屏权限')
+    if (!source.thumbnail || source.thumbnail.isEmpty())
+      throw Error('无法获取所选显示器画面，请检查录屏权限或重新选择屏幕（不会回退到主屏）')
     frame = source.thumbnail
   }
   const size = frame.getSize()
@@ -395,7 +396,7 @@ export async function snapshotWithMeta(platform, control, panel, region, signal,
   }
 }
 
-export async function snapshot(platform, control, panel, region, signal, compact = false) {
-  const { frame } = await snapshotWithMeta(platform, control, panel, region, signal, compact)
+export async function snapshot(platform, control, panel, region, signal, compact = false, options) {
+  const { frame } = await snapshotWithMeta(platform, control, panel, region, signal, compact, options)
   return frame
 }

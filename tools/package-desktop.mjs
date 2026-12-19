@@ -20,7 +20,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { modelName } from '../desktop/speech.mjs'
@@ -53,8 +53,8 @@ export function renderAppRun() {
     'set -eu',
     'HERE=$(CDPATH="" cd -- "$(dirname -- "$0")" && pwd)',
     'APP_DIR="$HERE/usr/lib/open-skydive"',
-    'export LD_LIBRARY_PATH="$APP_DIR:${LD_LIBRARY_PATH:-}"',
-    'export PATH="$APP_DIR:${PATH:-}"',
+    'export LD_LIBRARY_PATH="$APP_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"',
+    'export PATH="$APP_DIR${PATH:+:$PATH}"',
     'if [ "${1:-}" = "--install-voice" ]; then',
     '  shift',
     '  exec "$APP_DIR/install-voice" "$@"',
@@ -88,7 +88,7 @@ export function findExecutable(name, env = process.env) {
     return override
   }
   const pathEnv = env.PATH || ''
-  for (const dir of pathEnv.split(':')) {
+  for (const dir of pathEnv.split(delimiter)) {
     if (!dir) continue
     const candidate = join(dir, name)
     try {
@@ -149,7 +149,7 @@ export function verifyAppDir(appDir, { version = manifest.version, expectedAppFi
       issues.push(`not a regular file: ${rel}`)
       return null
     }
-    if (executable && (st.mode & 0o111) === 0) {
+    if (executable && process.platform !== 'win32' && (st.mode & 0o111) === 0) {
       issues.push(`not executable: ${rel}`)
     }
     if (png) {
