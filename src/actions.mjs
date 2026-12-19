@@ -78,8 +78,13 @@ function number(n, min = 0, max = 1000) {
   if (!Number.isFinite(n) || n < min || n > max) throw Error('动作坐标或数值超出范围')
   return Math.round(n)
 }
-function string(s, max) {
-  if (typeof s !== 'string' || !s.length || s.length > max || /[\u0000-\u001f\u007f]/.test(s)) {
+function string(s, max, { multiline = false, nonblank = false } = {}) {
+  if (multiline && typeof s === 'string') s = s.replace(/\r\n?/g, '\n')
+  if (
+    typeof s !== 'string' || !s.length || s.length > max ||
+    (nonblank && !s.trim()) || (!multiline && s.includes('\n')) ||
+    /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/.test(s)
+  ) {
     throw Error('文字为空、过长或含有控制字符')
   }
   return s
@@ -410,7 +415,10 @@ export function action(input) {
   if (input.messageReview !== undefined) {
     if (a.name !== 'click' && !(a.name === 'key' && a.key === 'enter')) throw Error('无效的消息发送动作')
     const { recipient, text } = input.messageReview ?? {}
-    a.messageReview = { recipient: string(recipient, 160), text: string(text, 2500) }
+    a.messageReview = {
+      recipient: string(recipient, 160, { nonblank: true }),
+      text: string(text, 2500, { multiline: true, nonblank: true }),
+    }
   }
   if (input[ocrTarget]) a[ocrTarget] = input[ocrTarget]
   if (input[observedLabel]) a[observedLabel] = input[observedLabel]

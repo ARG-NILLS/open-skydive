@@ -698,6 +698,21 @@ export async function checkIncrementalUI(browser, origin, lang) {
     if (override.desktop) {
       const height = () => $('dock').evaluate((node) => node.offsetHeight)
       const idle = await height()
+      const text = ['Hello', '', '<em>literal</em>', 'X'.repeat(350), ...Array(15).fill('line')].join('\n')
+      const send = { phase: 'review', text: '确认发送消息', messageReview: { recipient: 'Alex', text } }
+      await emit('state', { ...send, id: 60 })
+      assert.equal(await $('why').textContent(), text)
+      assert(await $('why').evaluate((el) => {
+        el.scrollTop = el.scrollHeight
+        return getComputedStyle(el).whiteSpace === 'pre-wrap' && el.scrollTop > 0 && el.scrollWidth <= el.clientWidth
+      }))
+      assert.equal(await $('messageRecipient').innerText(), (lang === 'en' ? 'Recipient' : '收件人') + ' · Alex')
+      assert.equal(await $('allow').innerText(), lang === 'en' ? 'Send message' : '确认发送')
+      await emit('state', { ...send, id: 61 })
+      assert.equal(await $('why').evaluate((el) => el.scrollTop), 0)
+      await emit('state', { phase: 'review', id: 62, text: 'Check action', review: 'Confirm?' })
+      assert(await $('messageRecipient').isHidden())
+      assert.equal(await $('why').innerText(), 'Confirm?')
       await emit('state', { phase: 'running', text: 'test' })
       await $('pause').click()
       assert(await page.evaluate(() => window.calls.includes('pause')))

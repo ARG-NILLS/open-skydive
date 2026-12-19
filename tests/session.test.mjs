@@ -2827,3 +2827,93 @@ test('step checkpoints pause cleanly without replaying stale pending actions and
   assert.equal(actions[2].text, 'fresh-after-resume')
   assert.equal(calls, 3)
 })
+
+const sendMessage = (text) => ({ name: 'click', x: 967, y: 967, messageReview: { recipient: 'Team', text } })
+const typeDraft = (text) => ({ name: 'type', text })
+
+async function runClickSequence(steps, { recover, approve = () => true } = {}) {
+  const reviews = []
+  const feedback = []
+  const { session, actions } = harness({
+    focusToken: () => 'chat',
+    async plan(task) {
+      await task.observeAfterInput(async () => 'frame-' + task.history.length, String)
+      if (task.validationFeedback) {
+        feedback.push(task.validationFeedback.reason)
+        if (recover) return [recover]
+      }
+      return [steps[task.history.length] ?? done]
+    },
+  }, { desktop: true, mode: 'vision', askPolicy: 'turbo', quick: false })
+  session.publish = (state) => {
+    if (state.phase !== 'review') return
+    reviews.push(state)
+    queueMicrotask(() => session.review(state.id, approve(state)))
+  }
+  await session.submit('Reply to messages')
+  return { actions, reviews, feedback, state: session.state }
+}
+
+test('each new draft at the same Send button gets its own manual review, including multiline replies', async () => {
+  const first = sendMessage('Reply 1')
+  const second = sendMessage('Hello\r\nTeam')
+  const third = sendMessage('Reply 3')
+  const { state, actions, reviews, feedback } = await runClickSequence([
+    typeDraft('Reply 1'), first,
+    { ...click, y: 310 }, typeDraft('Hello'), { name: 'key', key: 'shift+enter' }, typeDraft('Team'), second,
+    { ...click, y: 420 }, typeDraft('Reply 3'), third,
+  ])
+  assert.equal(state.phase, 'done')
+  assert.deepEqual(feedback, [])
+  const sends = reviews.filter((s) => s.messageReview)
+  assert.deepEqual(sends.map((s) => s.messageReview.text), ['Reply 1', 'Hello\nTeam', 'Reply 3'])
+  assert.ok(sends.every((s) => s.countdownMs === 0 && !s.taskReview))
+  assert.deepEqual(actions.filter((a) => a.messageReview).map((a) => a.messageReview), sends.map((s) => s.messageReview))
+})
+
+test('denying the next send leaves the first message sent only once', async () => {
+  const first = sendMessage('First')
+  const { actions, reviews } = await runClickSequence(
+    [first, typeDraft('Second'), sendMessage('Second')],
+    { approve: (state) => state.messageReview?.text !== 'Second' },
+  )
+  assert.equal(reviews.filter((s) => s.messageReview).length, 2)
+  assert.deepEqual(actions, [first, typeDraft('Second')])
+})
+
+test('a review reason, unrelated typing or an intervening send cannot authorize a duplicate Send', async () => {
+  const send = sendMessage('Same draft')
+  const sequences = [
+    [send, send],
+    [send, { ...send, review: 'Try again' }],
+    [send, { name: 'click', x: send.x, y: send.y, review: 'Next' }],
+    [send, typeDraft('unrelated search'), send],
+    [send, typeDraft('draft'), send],
+    [send, typeDraft(' '), send],
+    [send, typeDraft('Same draft'), { name: 'key', key: 'enter', messageReview: send.messageReview }, send],
+    [{ name: 'click', x: send.x, y: send.y }, typeDraft('Same draft'), send],
+  ]
+  for (const steps of sequences) {
+    const { actions, feedback, state } = await runClickSequence(steps)
+    assert.equal(state.phase, 'error', JSON.stringify(steps))
+    assert.match(state.text, /重复/)
+    assert.deepEqual(actions, steps.slice(0, -1))
+    assert.equal(feedback.length, 1)
+    assert.doesNotMatch(feedback[0], /include a short "review" reason|arrow keys or Enter/)
+  }
+})
+
+test('repeat feedback suggests manual pagination review only for eligible consecutive clicks', async () => {
+  const other = { ...click, x: 460 }
+  const right = { ...click, name: 'rightClick' }
+  const recover = { name: 'key', key: 'down' }
+  for (const steps of [[click, other, click], [right, right], [click, { ...click, name: 'doubleClick' }]]) {
+    const { state, feedback } = await runClickSequence(steps, { recover })
+    assert.equal(state.phase, 'done')
+    assert.equal(feedback.length, 1)
+    assert.doesNotMatch(feedback[0], /include a short "review" reason/)
+    assert.match(feedback[0], /different control/)
+  }
+  const { feedback } = await runClickSequence([click, click], { recover })
+  assert.match(feedback[0], /include a short "review" reason/)
+})
