@@ -91,6 +91,33 @@ test('only a send click or Enter can carry a message review', () => {
   assert.throws(() => action({ name: 'key', key: 'enter', messageReview: { text: 'Draft' } }), /文字为空/)
 })
 
+test('only message drafts accept line breaks and preserve their normalized text for review', () => {
+  const draft = '  first\r\n\rsecond\nthird  '
+  const text = '  first\n\nsecond\nthird  '
+  for (const send of [{ name: 'click', x: 8, y: 4 }, { name: 'key', key: 'enter' }]) {
+    const review = (body, recipient = 'Team') => action({ ...send, messageReview: { recipient, text: body } })
+    const multi = review(draft)
+    assert.deepEqual(multi.messageReview, { recipient: 'Team', text })
+    assert.equal(canCountdown(multi, { desktop: true, countdown: true }), false)
+    assert.equal(canAutoRunTurbo(multi), false)
+    assert.equal(canShareTaskApproval(multi), false)
+    assert.equal(review('a'.repeat(2498) + '\r\nb').messageReview.text.length, 2500)
+    for (const body of [' \n ', 'a'.repeat(2501), 'a\tb', 'a\x00b', 'a\x7fb', 'a\x85b', null])
+      assert.throws(() => review(body), /文字为空/)
+    for (const recipient of ['  ', 'a\nb', 'a\rb', 'a\u2028b', 'a\u2029b'])
+      assert.throws(() => review('Draft', recipient), /文字为空/)
+  }
+  for (const a of [
+    { name: 'type', text: draft },
+    { name: 'done', text: draft },
+    { name: 'click', x: 1, y: 2, note: draft },
+    { name: 'click', x: 1, y: 2, review: draft },
+  ]) assert.throws(() => action(a), /控制字符/)
+  const newline = action({ name: 'key', key: 'shift+enter' })
+  assert.equal(canAutoRunOrdinary(newline), false)
+  assert.equal(canAutoRunTurbo(newline), false)
+})
+
 test('scroll, mark, needsReview, describe and toPoint handle boundary values', () => {
   assert.throws(() => action({ name: 'scroll', dy: 0 }), /为零/)
   assert.deepEqual(action({ name: 'scroll', dy: -200 }), { name: 'scroll', dy: -200 })
@@ -131,6 +158,12 @@ test('scroll, mark, needsReview, describe and toPoint handle boundary values', (
   assert.equal(describe({ name: 'scroll', dy: 100, dx: 200 }), '向下向右滚动')
   assert.deepEqual(action({ name: 'key', key: 'shift+enter' }), { name: 'key', key: 'shift+enter' })
   assert.deepEqual(action({ name: 'key', key: 'primary+x' }), { name: 'key', key: 'primary+x' })
+  assert.deepEqual(action({ name: 'movePanel' }), { name: 'movePanel' })
+  assert.deepEqual(action({ name: 'movePanel', corner: 'bottom-left' }), { name: 'movePanel', corner: 'bottom-left' })
+  assert.throws(() => action({ name: 'movePanel', corner: 'center' }), /动作格式无效/)
+  assert.equal(describe({ name: 'movePanel' }), '移动控制条')
+  assert.equal(describe({ name: 'movePanel', corner: 'bottom-left' }), '移动控制条到左下角')
+  assert.equal(needsReview({ name: 'movePanel', corner: 'bottom-left' }, { desktop: true }), false)
   assert.equal(canShareTaskApproval(action({ name: 'key', key: 'shift+enter' })), false)
   assert.equal(canShareTaskApproval(action({ name: 'key', key: 'primary+x' })), false)
   assert.deepEqual(toPoint({ x: 500, y: 500 }, { x: 100, y: 200, width: 1001, height: 501 }), {

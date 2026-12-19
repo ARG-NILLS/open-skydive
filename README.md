@@ -108,7 +108,7 @@ With local speech recognition, microphone audio stays on your device. Vision req
 
 ## Try the offline practice canvas in a minute
 
-No API key, account or desktop permissions needed. Click **Try the demo** in the app, open the [online canvas](https://valen-team.github.io/open-skydive/demo/), or download the [standalone HTML](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.1/open-skydive.html).
+No API key, account or desktop permissions needed. Click **Try the demo** in the app, open the [online canvas](https://valen-team.github.io/open-skydive/demo/), or download the [latest standalone HTML](https://github.com/Valen-Team/open-skydive/releases/latest/download/open-skydive.html) and open it in your browser.
 
 1. **Poster.** Open **♫ Moon Beat → Poster**, paste the line below and press **Enter**:
 
@@ -206,5 +206,6 @@ Thanks to everyone who writes code, improves the docs and tests desktop workflow
     <td align="center"><a href="https://github.com/brixtonpham"><img src="https://github.com/brixtonpham.png?size=128" width="64" height="64" alt="brixtonpham"><br><sub><b>brixtonpham</b></sub></a></td>
     <td align="center"><a href="https://github.com/Aaryanxvi"><img src="https://github.com/Aaryanxvi.png?size=128" width="64" height="64" alt="Aaryanxvi"><br><sub><b>Aaryanxvi</b></sub></a></td>
     <td align="center"><a href="https://github.com/yumestk"><img src="https://github.com/yumestk.png?size=128" width="64" height="64" alt="yumestk"><br><sub><b>yumestk</b></sub></a></td>
+    <td align="center"><a href="https://github.com/hailong-oki"><img src="https://github.com/hailong-oki.png?size=128" width="64" height="64" alt="hailong-oki"><br><sub><b>hailong-oki</b></sub></a></td>
   </tr>
 </table>

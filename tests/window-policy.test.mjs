@@ -1,9 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  POWER_STOP_EVENTS,
-  bindPowerStop,
-  isScreenLocked,
+  assertScreenUnlocked,
   sameWindowUrl,
   shortcutCandidates,
   shouldMinimizeOnClose,
@@ -51,32 +49,22 @@ test('shouldMinimizeOnClose only minimizes on non-macOS when no global shortcut 
   assert.equal(shouldMinimizeOnClose('darwin', '', ''), false)
 })
 
-test('bindPowerStop registers both suspend and lock-screen handlers and isScreenLocked fails safe', () => {
-  const listeners = new Map()
+test('screen lock checks honor either source and fail closed on probe errors', () => {
   const monitor = {
-    on(event, fn) {
-      listeners.set(event, fn)
-    },
+    state: 'idle',
     getSystemIdleState(threshold) {
       assert.equal(threshold, 1)
       return this.state
     },
-    state: 'active',
   }
-  let stopped = 0
-  bindPowerStop(monitor, () => stopped++)
-  assert.deepEqual([...listeners.keys()], [...POWER_STOP_EVENTS])
-  assert.deepEqual([...POWER_STOP_EVENTS], ['suspend', 'lock-screen'])
-  listeners.get('suspend')()
-  listeners.get('lock-screen')()
-  assert.equal(stopped, 2)
-
-  assert.equal(isScreenLocked(monitor), false)
-  assert.equal(isScreenLocked(monitor, { screenLocked: () => true }), true)
-  assert.equal(isScreenLocked(monitor, { screenLocked: () => false }), false)
+  const unavailable = () => { throw Error('unavailable') }
+  assert.doesNotThrow(() => assertScreenUnlocked(monitor, () => false))
+  assert.throws(() => assertScreenUnlocked(monitor, () => true), /屏幕已锁定/)
+  assert.throws(() => assertScreenUnlocked(monitor, unavailable), /无法确认屏幕状态/)
   monitor.state = 'locked'
-  assert.equal(isScreenLocked(monitor), true)
-  assert.equal(isScreenLocked({ getSystemIdleState() { throw Error('unsupported') } }), false)
-  assert.equal(isScreenLocked(null, { screenLocked() { throw Error('boom') } }), false)
-  assert.equal(isScreenLocked(null), false)
+  assert.throws(() => assertScreenUnlocked(monitor, unavailable), /屏幕已锁定/)
+  assert.throws(() => assertScreenUnlocked({ getSystemIdleState: unavailable }), /无法确认屏幕状态/)
+  // A platform without a lock sensor can still report an unsupported idle state.
+  monitor.state = 'unknown'
+  assert.doesNotThrow(() => assertScreenUnlocked(monitor))
 })

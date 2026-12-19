@@ -70,20 +70,13 @@ export function shouldMinimizeOnClose(platform, shortcut, voiceShortcut, trayEna
   return platform !== 'darwin' && !shortcut && !voiceShortcut
 }
 
-export const POWER_STOP_EVENTS = Object.freeze(['suspend', 'lock-screen'])
-
-export function bindPowerStop(powerMonitor, onStop) {
-  if (!powerMonitor || typeof powerMonitor.on !== 'function' || typeof onStop !== 'function') return
-  for (const event of POWER_STOP_EVENTS) {
-    powerMonitor.on(event, onStop)
-  }
-}
-
-export function isScreenLocked(powerMonitor, driver) {
+// An app started while locked may only see "idle" and miss the lock event.
+export function assertScreenUnlocked(powerMonitor, nativeLocked) {
+  let locked
   try {
-    if (typeof driver?.screenLocked === 'function' && driver.screenLocked()) return true
-    return typeof powerMonitor?.getSystemIdleState === 'function' && powerMonitor.getSystemIdleState(1) === 'locked'
+    locked = powerMonitor?.getSystemIdleState(1) === 'locked' || nativeLocked?.()
   } catch {
-    return false
+    throw Error('无法确认屏幕状态，已暂停桌面控制')
   }
+  if (locked) throw Error('屏幕已锁定，请解锁后再开启桌面控制')
 }

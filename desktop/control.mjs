@@ -1,7 +1,7 @@
 import { delay, isAxClick, ocrTarget, toPoint, tween, visibleOnly } from '../src/actions.mjs'
 import { untilAbort } from '../src/planning-turn.mjs'
 import { verifyOcrClick } from './ocr.mjs'
-import { viewport } from '../src/viewport.mjs'
+import { clearPanelPosition, panelCornerPosition, panelPointsFor, viewport } from '../src/viewport.mjs'
 import {
   JitterFilter,
   findDisplayById,
@@ -14,6 +14,7 @@ import {
 import { openX11 } from './x11.mjs'
 import { openMac } from './macos.mjs'
 import { openWindows } from './windows.mjs'
+import { assertScreenUnlocked } from './window-policy.mjs'
 
 function contains(rect, p) {
   return (
@@ -105,6 +106,7 @@ export class Control {
     this.events = callbacks
     this.os = os
     this.screen = platform.screen
+    this.powerMonitor = platform.powerMonitor
     const resolved = resolveDisplay(platform.screen, callbacks.displayId ?? callbacks.region?.displayId ?? null)
     this.display = {
       ...resolved,
@@ -129,6 +131,7 @@ export class Control {
       this.area = viewport(this.display.bounds, callbacks.region)
     }
     try {
+      this.assertUnlocked()
       this.sample = this.driver.sample()
       this.target = this.capabilities.focusTracking ? this.driver.foreground() : null
     } catch (e) {
@@ -216,7 +219,12 @@ export class Control {
     }
   }
 
+  assertUnlocked() {
+    assertScreenUnlocked(this.powerMonitor, this.driver.screenLocked)
+  }
+
   assertDisplay() {
+    this.assertUnlocked()
     this.driver.assertActive?.()
     if (!this.isDisplayValid()) {
       throw Error('显示器已变化，请重新打开电脑控制')
@@ -283,12 +291,29 @@ export class Control {
     }
   }
 
+  async dodgePanelFor(a, signal, padding = 10) {
+    if (isAxClick(a) || this.panel.isDestroyed()) return
+    if (a.name === 'scroll' && a.x == null) this.observe()
+    const points = panelPointsFor(a, this.area, this.sample)
+    if (!points.length && a.name !== 'movePanel') return
+    const bounds = this.panel.getBounds()
+    const { workArea } = this.display
+    const next = a.name === 'movePanel'
+      ? panelCornerPosition(bounds, workArea, a.corner)
+      : clearPanelPosition(bounds, points, workArea, padding)
+    if (!next) return
+    signal.throwIfAborted()
+    this.assertDisplay()
+    this.panel.setPosition(next.x, next.y)
+    await delay(70, signal)
+  }
+
   async perform(a, cfg, parentSignal, assertFocus, beforePress, verifyAx) {
     const signal = parentSignal ? AbortSignal.any([parentSignal, this.abortController.signal]) : this.abortController.signal
     signal.throwIfAborted()
     this.assertDisplay()
     if (visibleOnly.has(a.name)) {
-      this.events.overlay(a)
+      if (['mark', 'arrow', 'draw', 'clear'].includes(a.name)) this.events.overlay(a)
       return
     }
     if (cfg.guide) throw Error('仅标注模式不能控制鼠标和键盘')
@@ -301,6 +326,7 @@ export class Control {
       }
       await this.restore(signal)
       signal.throwIfAborted()
+      this.assertUnlocked()
       if (this.panel.isFocused() || !this.driver.foreground()) throw Error('无法确认输入焦点')
       assertFocus?.()
       if (a.name === 'key') {

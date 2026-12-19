@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { delay, keys } from '../src/actions.mjs'
+import { assertScreenUnlocked } from './window-policy.mjs'
 
 const codes = {
   a: 0,
@@ -33,6 +34,41 @@ const codes = {
 const modifiers = [54, 55, 56, 58, 59, 60, 61, 62]
 const inputError = 'Mac 未接受输入，请检查窗口和权限'
 
+// Check the session before opening a picker or requesting accessibility access.
+// Load native symbols only on first use and read a fresh dictionary each time.
+let readLock
+export function macScreenLocked() {
+  if (!readLock) {
+    const koffi = createRequire(import.meta.url)('koffi')
+    const cg = koffi.load('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+    const cf = koffi.load('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+    const copySession = cg.func('void *CGSessionCopyCurrentDictionary()')
+    const string = cf.func('void *CFStringCreateWithCString(void *, str, uint32_t)')
+    const get = cf.func('void *CFDictionaryGetValue(void *, void *)')
+    const typeId = cf.func('unsigned long CFGetTypeID(void *)')
+    const boolType = cf.func('unsigned long CFBooleanGetTypeID()')()
+    const boolValue = cf.func('bool CFBooleanGetValue(void *)')
+    const release = cf.func('void CFRelease(void *)')
+    readLock = () => {
+      const session = copySession()
+      if (!session) throw Error('No Quartz session')
+      let key
+      try {
+        key = string(null, 'CGSSessionScreenIsLocked', 0x08000100)
+        if (!key) throw Error('Cannot create session key')
+        const value = get(session, key)
+        if (!value) return false
+        if (typeId(value) !== boolType) throw Error('Invalid session lock flag')
+        return boolValue(value)
+      } finally {
+        if (key) release(key)
+        release(session)
+      }
+    }
+  }
+  return readLock()
+}
+
 // Use private synthetic events at the session tap. The HID activity poll sees
 // only input presence, pointer position and Esc. No persistent global key hook.
 function macApi({ systemPreferences }) {
@@ -62,7 +98,6 @@ function macApi({ systemPreferences }) {
   const held = cg.func('bool CGEventSourceButtonState(int, uint32_t)')
   const counter = cg.func('uint32_t CGEventSourceCounterForEventType(int, uint32_t)')
   const copyWindowInfo = cg.func('void *CGWindowListCopyWindowInfo(uint32_t, uint32_t)')
-  const copySession = cg.func('void *CGSessionCopyCurrentDictionary()')
   const rectFromDict = cg.func('bool CGRectMakeWithDictionaryRepresentation(void *, void *)')
   const arrayCount = cf.func('long CFArrayGetCount(void *)')
   const arrayValue = cf.func('void *CFArrayGetValueAtIndex(void *, long)')
@@ -70,16 +105,12 @@ function macApi({ systemPreferences }) {
   const cfString = cf.func('void *CFStringCreateWithCString(void *, str, uint32_t)')
   const cfStringChars = cf.func('bool CFStringGetCString(void *, void *, long, uint32_t)')
   const cfNumber = cf.func('bool CFNumberGetValue(void *, int, void *)')
-  const cfTypeId = cf.func('unsigned long CFGetTypeID(void *)')
-  const cfBoolTypeId = cf.func('unsigned long CFBooleanGetTypeID()')()
-  const cfBoolValue = cf.func('bool CFBooleanGetValue(void *)')
   const utf8Encoding = 0x08000100
   const kLayer = cfString(null, 'kCGWindowLayer', utf8Encoding)
   const kPid = cfString(null, 'kCGWindowOwnerPID', utf8Encoding)
   const kOwner = cfString(null, 'kCGWindowOwnerName', utf8Encoding)
   const kBounds = cfString(null, 'kCGWindowBounds', utf8Encoding)
   const kAlpha = cfString(null, 'kCGWindowAlpha', utf8Encoding)
-  const kScreenLocked = cfString(null, 'CGSSessionScreenIsLocked', utf8Encoding)
   const intBuf = Buffer.alloc(4)
   const doubleBuf = Buffer.alloc(8)
   const rectBuf = Buffer.alloc(32)
@@ -112,20 +143,11 @@ function macApi({ systemPreferences }) {
   return {
     close() {
       release(source)
-      for (const ref of [kLayer, kPid, kOwner, kBounds, kAlpha, kScreenLocked]) {
+      for (const ref of [kLayer, kPid, kOwner, kBounds, kAlpha]) {
         if (ref) release(ref)
       }
     },
-    screenLocked() {
-      const dict = copySession()
-      if (!dict) return false
-      try {
-        const val = kScreenLocked && dictValue(dict, kScreenLocked)
-        return Boolean(val && cfTypeId(val) === cfBoolTypeId && cfBoolValue(val))
-      } finally {
-        release(dict)
-      }
-    },
+    screenLocked: macScreenLocked,
     windowOwnerAt(pos) {
       if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return null
       // kCGWindowListOptionOnScreenOnly (1) | kCGWindowListExcludeDesktopElements (16)
@@ -214,6 +236,7 @@ export function openMac(platform, _display, api = macApi(platform)) {
   let held = null
   let keysCounter = api.counter()
   const available = () => {
+    assertScreenUnlocked(platform.powerMonitor, api.screenLocked)
     if (closed || modifiers.some((c) => api.pressed(c)) || api.pressed(codes.escape)) throw Error(inputError)
   }
   const foreground = () => {
@@ -245,10 +268,11 @@ export function openMac(platform, _display, api = macApi(platform)) {
 
   return {
     foreground,
-    screenLocked: () => (!closed && typeof api.screenLocked === 'function' ? Boolean(api.screenLocked()) : false),
+    screenLocked: () => !closed && Boolean(api.screenLocked?.()),
     windowOwnerAt: (pos) => (!closed && typeof api.windowOwnerAt === 'function' ? api.windowOwnerAt(pos) : null),
     focusName: (id) => !closed && api.focusName?.(id),
     activate(id) {
+      assertScreenUnlocked(platform.powerMonitor, api.screenLocked)
       if (
         closed ||
         !Number.isInteger(id) ||

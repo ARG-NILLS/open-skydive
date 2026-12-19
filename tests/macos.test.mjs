@@ -57,6 +57,27 @@ function fixture() {
   return { env, monitor, driver, api }
 }
 
+test('macOS lock blocks new input and activation but permits releasing a held button', async () => {
+  const { driver, env, api } = fixture()
+  driver.button('left', true)
+  api.screenLocked = () => true
+  assert.throws(() => driver.move({ x: 80, y: 40 }, true), /屏幕已锁定/)
+  assert.throws(() => driver.key('primary+tab'), /屏幕已锁定/)
+  assert.throws(() => driver.wheel(100), /屏幕已锁定/)
+  assert.throws(() => driver.activate(process.pid + 2), /屏幕已锁定/)
+  await assert.rejects(driver.type('hello', new AbortController().signal), /屏幕已锁定/)
+  driver.close()
+  assert.deepEqual(env.events.map((e) => e.slice(0, 2)), [['button', 1], ['button', 2]])
+})
+
+test('macOS lock between unicode chunks stops further typing without dropping key-up', async () => {
+  const { driver, env, api } = fixture()
+  api.screenLocked = () => env.events.length > 0
+  await assert.rejects(driver.type('abcdefghijk', new AbortController().signal), /屏幕已锁定/)
+  assert.deepEqual(env.events, [['unicode', 'abcdefghij', 10, true], ['unicode', 'abcdefghij', 10, false]])
+  driver.close()
+})
+
 test('macOS pointer actions track button state, support right-drag and release on close once', () => {
   const { env, driver, api } = fixture()
   driver.button('left', true, { x: 10, y: 15 }, 1)

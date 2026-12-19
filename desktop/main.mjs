@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { actionRisk, delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, toPoint, visibleOnly } from '../src/actions.mjs'
+import { actionRisk, delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, visibleOnly } from '../src/actions.mjs'
 import { assessSafetyFloor } from '../src/safety-floor.mjs'
 import { checkReplan, checkRisk, confirmListSelection, createLabelObserver, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, matchObservedLabel, riskReview, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
@@ -19,12 +19,13 @@ import { cancelCodexLogin, closeCodexRuntime, readCodexStatus, startCodexLogin }
 import { discoverLocalModels } from './local-discovery.mjs'
 import { SpeechPool } from './speech-pool.mjs'
 import electron from 'electron'
-import { clearPanelPosition, viewport } from '../src/viewport.mjs'
+import { viewport } from '../src/viewport.mjs'
+import { createVoiceTest } from '../src/voice-test.mjs'
 import { canvasGoal, canvasGoalMet, paletteNames } from '../src/canvas-state.mjs'
 import { Session, defaults } from '../src/session.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
-import { snapshot, snapshotWithMeta, visualEvidence, compareEvidence, inspectTarget, isTargetStable, selectionPanels, revalidateAction } from './capture.mjs'
-import { captureDesktopSample, createAxCollector, observeDesktopFrame } from './ax.mjs'
+import { snapshot, snapshotWithMeta, visualEvidence, compareEvidence, inspectTarget, isTargetStable, selectionPanels, revalidateAction, targetPadding } from './capture.mjs'
+import { captureAxPreview, captureDesktopSample, createAxCollector, observeDesktopFrame } from './ax.mjs'
 import { VisualStream } from './visual-stream.mjs'
 import { watchPlanning } from './planning-watch.mjs'
 import { VoiceFlow, awaitingReplacement, literalClicks } from './voice-flow.mjs'
@@ -53,7 +54,8 @@ import { LocalTts } from './tts.mjs'
 import { createBridgeController } from './bridge.mjs'
 import { createUpdater } from './updater.mjs'
 import { claimSingleInstance, revealWindow } from './single-instance.mjs'
-import { isScreenLocked, registerShortcuts, sameWindowUrl, shouldMinimizeOnClose } from './window-policy.mjs'
+import { assertScreenUnlocked, registerShortcuts, sameWindowUrl, shouldMinimizeOnClose } from './window-policy.mjs'
+import { macScreenLocked } from './macos.mjs'
 import { createTrayController } from './tray.mjs'
 import { PttSession } from './ptt.mjs'
 
@@ -153,6 +155,14 @@ const executedActions = new WeakMap()
 const send = (op, value) => {
   if (win && !win.isDestroyed()) win.webContents.send('event', op, value)
 }
+const voiceTest = createVoiceTest({
+  speech,
+  audio,
+  send,
+  busy: () => testingMic || mic || ptt.isActive() || control || pendingPortal || session.controller,
+  allowMic: () => process.platform !== 'darwin' || systemPreferences.askForMediaAccess('microphone'),
+  getConfig: () => ({ path: config.voicePath, speed: session.config.speed }),
+})
 function restrict(w) {
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   w.webContents.on('will-navigate', (e) => e.preventDefault())
@@ -181,7 +191,6 @@ function request(op, value, signal) {
 
 async function image(signal, compact = false) {
   if (control) {
-    if (isScreenLocked(electron.powerMonitor, control.driver)) throw Error('屏幕已锁定，已暂停桌面控制')
     control.assertDisplay()
     return snapshot(electron, control, win, session.config.region, signal, compact, { overlay: overlayCaptureGuard })
   }
@@ -199,6 +208,7 @@ function timing(stage, start) {
 
 function getAxCollector() {
   if (!control || !session.config.axTree || !supportsAxTree()) return null
+  control.assertUnlocked()
   if (!axCollector) axCollector = createAxCollector()
   return axCollector
 }
@@ -243,7 +253,6 @@ async function observeFrame(task, signal, compact) {
           return frame
         },
         captureWithMeta: async (sig, cmp) => {
-          if (isScreenLocked(electron.powerMonitor, control.driver)) throw Error('屏幕已锁定，已暂停桌面控制')
           control.assertDisplay()
           const meta = await snapshotWithMeta(electron, control, win, session.config.region, sig, cmp, {
             overlay: overlayCaptureGuard,
@@ -309,13 +318,11 @@ const stream = new VisualStream({
   capture: image,
   digest,
   focus: focusToken,
-  wants: () =>
-    !!(
-      control &&
-      session.config.continuous &&
-      session.state.phase !== 'review' &&
-      ((session.controller && session.task?.flow) || (mic && turns.current && !turns.current.committed))
-    ),
+  wants() {
+    if (!control || !session.config.continuous || session.state.phase === 'review') return false
+    control.assertUnlocked()
+    return !!((session.controller && session.task?.flow) || (mic && turns.current && !turns.current.committed))
+  },
 })
 function recentImage(signal, compact = false, after = -Infinity) {
   return stream.active
@@ -367,11 +374,9 @@ function prepareSpeech(turn) {
       // Partial speech only gets local feedback. The committed clause captures
       // its own frame and AX bindings, even if the spoken label is unchanged.
       if (settings.axTree) {
-        const result = await getAxCollector()?.snapshot(
-          { pid: focusToken(), area: control.area, panels: [win.getBounds()], display: control.display, budgetMs: 65 },
-          signal,
-        )
-        return result?.observation
+        const collector = getAxCollector()
+        if (collector) return captureAxPreview(control, collector, focusToken(), signal)
+        return
       }
       if (settings.prelocate && intent && !intent.desired) {
         const goal = (intent.gesture === 'mark' ? 'Mark ' : 'Click ') + intent.label
@@ -665,7 +670,7 @@ const host = {
   },
   async recheck(before, a, signal, compact) {
     mark({ name: 'clearPreview' })
-    await dodgePanelFor(a, signal)
+    await control?.dodgePanelFor(a, signal, targetPadding(control.area, before))
     // Approval may have been open for minutes. Clear the overlay, acquire
     // a fresh frame after approval, and fail closed if the target moved.
     // Do not start a new video stream underneath the approval marker.
@@ -739,6 +744,7 @@ const host = {
     if (!planned?.evidence) return false
     const verifyTarget = !!control && ['click', 'doubleClick', 'rightClick'].includes(a.name)
     mark({ name: 'clearPreview' })
+    if (verifyTarget) await control.dodgePanelFor(a, signal, targetPadding(control.area, planned.evidence))
     return revalidateAction({
       planned, action: a, signal, verifyTarget,
       settle: verifyTarget ? [40, 115, 160] : [0],
@@ -956,7 +962,7 @@ const host = {
     if (cfg.desktop) {
       if (!control) throw Error('桌面控制已退出')
       mark({ name: 'clearPreview' })
-      await dodgePanelFor(a, signal)
+      await control.dodgePanelFor(a, signal)
       await control.perform(a, cfg, signal, assertFocus, beforePress, verifyAx)
       if (cfg.mode === 'vision' && !cfg.guide && !session.task?.voice && !session.task?.flow) {
         const settleMs =
@@ -1025,6 +1031,7 @@ function warmSpeech(speed = preferredWarmSpeed()) {
     !speechWarmupEnabled ||
     mic ||
     testingMic ||
+    voiceTest.active ||
     !win ||
     win.isDestroyed() ||
     !win.isVisible() ||
@@ -1496,6 +1503,7 @@ function setLiveScreenShare(options = {}) {
 }
 
 function stopMic(reason = 'mic-stop') {
+  voiceTest.stop()
   testingMic = false
   stopSpeaking(reason)
   audio.releaseInput('local-mic')
@@ -1581,8 +1589,13 @@ function fault(reason) {
   send('error', reason)
 }
 
+function checkDesktopStart() {
+  assertScreenUnlocked(electron.powerMonitor, process.platform === 'darwin' ? macScreenLocked : undefined)
+}
+
 async function chooseRegion(options) {
   if (selecting) return
+  checkDesktopStart()
   stopMic()
   session.takeOver()
   const request = typeof options === 'string' ? { language: options } : (options ?? {})
@@ -1636,6 +1649,7 @@ async function chooseRegion(options) {
     const query = { lang, ...(request.label ? { display: String(request.label).slice(0, 80) } : {}) }
     await picker.loadFile(join(root, 'ui/select.html'), { query })
     if (!picker.isDestroyed()) {
+      checkDesktopStart()
       win.hide()
       picker.setBounds(display.bounds)
       picker.show()
@@ -1645,16 +1659,6 @@ async function chooseRegion(options) {
   } finally {
     if (!picker.isDestroyed()) picker.destroy()
   }
-}
-
-async function dodgePanelFor(a, signal) {
-  if (!control || !win || win.isDestroyed() || a.x == null || isAxClick(a)) return
-  const points = [toPoint(a, control.area)]
-  if (a.x2 != null) points.push(toPoint({ x: a.x2, y: a.y2 }, control.area))
-  const next = clearPanelPosition(win.getBounds(), points, control.display.workArea)
-  if (!next) return
-  win.setPosition(next.x, next.y)
-  await delay(70, signal)
 }
 
 function positionPanel(height, display = control?.display ?? screen.getPrimaryDisplay()) {
@@ -1745,7 +1749,7 @@ async function configure(options, notify = true) {
   let pending
   try {
     if (settings.desktop) {
-      if (isScreenLocked(electron.powerMonitor)) throw Error('屏幕已锁定，请解锁后再开启桌面控制')
+      checkDesktopStart()
       if (process.platform === 'linux' && isWaylandSession()) {
         pendingPortal = pending = new AbortController()
         portal = await openWaylandPortal(electron, targetDisplay, {
@@ -1798,7 +1802,6 @@ async function configure(options, notify = true) {
           send('error', reason)
         },
       }, portal ? () => portal : undefined)
-      if (isScreenLocked(electron.powerMonitor, control.driver)) throw Error('屏幕已锁定，请解锁后再开启桌面控制')
       effectiveSettings = applyControlCapabilitiesToSettings(settings, control.capabilities)
       makePanel()
       if (!trayController?.isHidden()) bridge?.resumeDesktop?.()
@@ -1912,7 +1915,7 @@ async function commitPttMic(pttId) {
 function permissionHandlers() {
   const profile = win.webContents.session
   const audioOnly = (wc, permission, _origin, details) =>
-    wc === win.webContents && permission === 'media' && (mic || liveMic || testingMic) && details?.mediaType !== 'video'
+    wc === win.webContents && permission === 'media' && (mic || liveMic || testingMic || voiceTest.active) && details?.mediaType !== 'video'
   profile.setPermissionCheckHandler(audioOnly)
   profile.setPermissionRequestHandler((wc, permission, callback, details) => {
     callback(!!(audioOnly(wc, permission) && details.mediaTypes?.every((t) => t === 'audio')))
@@ -1976,8 +1979,10 @@ function register() {
   ipcMain.on('reply', (e, id, value) => {
     if (valid(e)) requests.get(id)?.(value)
   })
-  ipcMain.on('pcm', (e, chunk) => {
+  ipcMain.on('pcm', (e, chunk, testId) => {
     if (!valid(e) || !(chunk instanceof Float32Array) || chunk.length > 2400) return
+    // A late test packet must never reach Live or the command recognizer.
+    if (testId !== undefined) return voiceTest.push(testId, chunk)
     if (tts.isGatingMic()) return
     if (liveMic && geminiLive?.ready && audio.inputOwner?.id === 'gemini-live') {
       geminiLive.pushAudio(chunk)
@@ -2004,6 +2009,7 @@ function register() {
     try {
       if (trayController?.captureBlocked() && (
         ['configure', 'submit', 'selectRegion', 'liveStart', 'liveScreenShare', 'resume'].includes(op) ||
+        (op === 'voiceTest' && !data?.stop) ||
         (op === 'testMic' && data) || (op === 'mic' && data && data.action !== 'cancel')
       )) throw Error('应用已暂停，请先唤出窗口')
       switch (op) {
@@ -2016,8 +2022,13 @@ function register() {
         case 'testMic':
           // The volume meter runs locally. Keep the PCM / speech planner gate closed.
           if (data === true) stopSpeaking('test-mic')
-          testingMic = data === true && !mic && !liveMic && !control
+          testingMic = data === true && !mic && !audio.inputOwner && !control
           return testingMic
+        case 'voiceTest':
+          if (!Number.isSafeInteger(data?.id)) return false
+          if (data.stop) return voiceTest.stop(data.id)
+          if (!modelFiles(config.voicePath)) return 'missing'
+          return await voiceTest.start(data.id)
         case 'stopTts':
           return stopSpeaking('ui-stop')
         case 'setSpeechPrefs': {
@@ -2026,7 +2037,7 @@ function register() {
             if (typeof data.ttsHeadphones === 'boolean') tts.setHeadphones(data.ttsHeadphones)
             if (typeof data.speechWarmup === 'boolean' && process.env.SKYDIVE_SPEECH_WARMUP !== '0') {
               speechWarmupEnabled = data.speechWarmup
-              if (!speechWarmupEnabled && !mic) speech.close()
+              if (!speechWarmupEnabled && !mic && !voiceTest.active) speech.close()
               else if (speechWarmupEnabled && (standby || control || practiceReady)) warmSpeech()
             }
             if (typeof data.ttsEnabled === 'boolean') tts.setEnabled(data.ttsEnabled)
@@ -2404,10 +2415,12 @@ else app.whenReady().then(async () => {
     dispose()
   })
   win.on('hide', () => {
+    voiceTest.stop(undefined, { cancelled: true })
     stopSpeaking('window-hide')
     if (!mic) speech.close()
   })
   win.on('minimize', () => {
+    voiceTest.stop(undefined, { cancelled: true })
     stopSpeaking('window-minimize')
     if (!mic) speech.close()
   })
@@ -2433,11 +2446,9 @@ else app.whenReady().then(async () => {
   }
   electron.powerMonitor.on('suspend', () => {
     trayController.handlePowerSuspend()
-    selecting?.destroy()
   })
   electron.powerMonitor.on('lock-screen', () => {
     trayController.handlePowerSuspend('lock')
-    selecting?.destroy()
   })
   electron.powerMonitor.on('resume', () => {
     trayController.handlePowerResume()
@@ -2465,22 +2476,25 @@ else app.whenReady().then(async () => {
       }),
       observe: (signal) => {
         if (!control) throw Error('请先开启桌面控制或桌面标注')
-        if (isScreenLocked(electron.powerMonitor, control.driver)) throw Error('屏幕已锁定，已暂停桌面控制')
+        control.assertDisplay()
         return snapshot(electron, control, win, session.config.region, signal, false, {
           overlay: overlayCaptureGuard,
         })
       },
       annotate: (a) => {
         if (!control || !overlay || overlay.isDestroyed()) throw Error('请先开启桌面控制或桌面标注')
+        control.assertUnlocked()
         mark(a)
       },
       act: (actions, goal) => {
         if (!control) throw Error('请先开启桌面控制或桌面标注')
+        control.assertUnlocked()
         session.submitActions(actions, goal, { onAccepted: supersedeSpeech })
         return session.state
       },
       submit: (command) => {
         if (!control) throw Error('请先开启桌面控制或桌面标注')
+        control.assertUnlocked()
         session.submitLocalCommand(command, { onAccepted: supersedeSpeech })
         return session.state
       },
