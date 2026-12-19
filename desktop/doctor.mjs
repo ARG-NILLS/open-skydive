@@ -152,6 +152,7 @@ function checkPlatformPermissions(platform, env, systemPreferences, arch) {
 function checkModels(config) {
   const ready = []
   if (config?.deepseekKey) ready.push('DeepSeek Vision')
+  if (config?.geminiKey) ready.push(`Gemini (${config.geminiModel || 'gemini-2.5-flash'})`)
   if (config?.anthropicKey) ready.push(`Anthropic (${config.anthropicModel || 'claude-sonnet-4-5'})`)
   if (config?.chatUrl && (config.chatKey || isLoopbackUrl(config.chatUrl) || isPrivateNetworkUrl(config.chatUrl)))
     ready.push(`Chat (${config.chatModel || 'local'} @ ${config.chatUrl.origin})`)
@@ -199,7 +200,7 @@ async function checkLocalTts(checkTts, platform, env) {
       : platform === 'win32'
         ? 'Optional: install an offline Windows speech voice; screen text works without TTS.'
         : platform === 'linux'
-          ? 'Optional: install speech-dispatcher (spd-say) or espeak-ng for offline speech output; screen text works without TTS.'
+          ? 'Optional: install espeak-ng or espeak for offline speech output. Screen text works without TTS.'
           : 'Optional: screen text works without offline speech output.'
   return {
     id: 'tts',

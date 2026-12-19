@@ -34,10 +34,6 @@ export function runSpeechWorker(port, { path, speed, active }, Decoder = Speech)
       return
     }
     if (!generation || generation !== Atomics.load(active, 0)) return
-    if (type === 'flush') {
-      if (generation === current) speech.reset()
-      return
-    }
     if (type === 'start') {
       current = generation
       speech.setLookahead?.(lookahead)

@@ -511,6 +511,24 @@ test('AudioCoordinator enforces one input owner and one output source with unifi
   assert.equal(audio.stopAll('again'), false)
 })
 
+test('a final echo retires an onset hold or a misheard partial without submitting a command', async () => {
+  for (const partial of [false, true]) {
+    const { session, turns, clicks, run, approve } = await reviewing(() => 'background')
+    turns.isEcho = (text) => text === 'Please confirm the action.'
+    assert.equal(reserve(turns, session), true)
+    if (partial) turns.local('please confirm another detail', false)
+    assert.ok(session.voiceHold)
+    turns.local('Please confirm the action.', true)
+    assert.equal(session.voiceHold, null)
+    assert.ok(!turns.current)
+    assert.equal(session.state.phase, 'review')
+    assert.deepEqual(clicks, [])
+    approve()
+    await run
+    assert.deepEqual(clicks, ['click'])
+  }
+})
+
 test('SpeechTurns triggers barge-in on onset/speech and drops echoed TTS transcripts without triggering commands', () => {
   const events = []
   const turns = new SpeechTurns({

@@ -53,11 +53,11 @@ const SECRET_TOKEN_RE =
   /(?:\bsk-[A-Za-z0-9_-]{8,}\b|\b(?:ghp|gho|ghu|ghs|ghr|github_pat|xoxb|xoxp|AKIA|AIza)[A-Za-z0-9_-]{6,}\b|\bBearer\s+[A-Za-z0-9._-]{8,}\b|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|-----BEGIN [A-Z ]+ PRIVATE KEY-----)/i
 
 const SENSITIVE_FIELD_RE =
-  /(?:密码|口令|密钥|验证码|令牌|私钥|卡号|身份证|手机号|银行卡|\b(?:password|passcode|passwd|secret|api[_ -]?key|access[_ -]?token|auth[_ -]?token|private[_ -]?key|otp|cvv|ssn|verification code)\b)/i
+  /(?:密码|口令|密钥|验证码|令牌|私钥|卡号|身份证|手机号|银行卡|\b(?:password|passcode|passwd|pin|secret|api[_ -]?key|access[_ -]?token|auth[_ -]?token|private[_ -]?key|otp|cvv|ssn|verification code)\b)/i
 
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/
-const LONG_DIGITS_RE = /(?<!\d)\d{6,}(?!\d)/
-const URL_CRED_OR_QUERY_RE = /https?:\/\/[^\s]*(?:@|\?[^\s]*(?:key|token|secret|auth|sig|pass))/i
+const LONG_DIGITS_RE = /(?:\d[ -]?){6}/
+const URL_OR_PATH_RE = /(?:\b(?:https?|file|ftp):\/\/|\bwww\.|[a-z]:[\\/]|\\\\|(?:^|[\s=])(?:~|\.{1,2})?\/[^\s])/i
 const TYPED_ECHO_RE = /^(?:输入|填入|写入|粘贴|键入|(?:type|enter|paste)\b)/i
 const OCR_DUMP_RE = /(?:\bocrRows\b|"\s*x\s*"\s*:\s*\d+|(?:\[\s*\d+\s*,\s*\d+\s*\].*){3,})/i
 
@@ -251,42 +251,20 @@ export async function probeLocalTts({
   }
 
   if (platform === 'linux') {
-    try {
-      await exec('spd-say', ['--version'], { timeout: 2500, windowsHide: true, env: cleanEnv })
-      return {
-        available: true,
-        platform,
-        engine: 'spd-say',
-        command: 'spd-say',
-        voices: [
-          { name: 'zh', locale: 'zh', lang: 'zh', novelty: false },
-          { name: 'en', locale: 'en', lang: 'en', novelty: false },
-        ],
-      }
-    } catch {
-      // Fall through to espeak-ng / espeak.
-    }
+    // Speech Dispatcher may use a remote module and cannot cancel just our
+    // message via spd-say. Use an offline synthesizer we can stop by PID.
+    let reason = 'missing_engine'
     for (const bin of ['espeak-ng', 'espeak']) {
       try {
         const { stdout } = await exec(bin, ['--voices'], { timeout: 2500, windowsHide: true, env: cleanEnv })
         const voices = parseEspeakVoices(stdout)
-        return {
-          available: true,
-          platform,
-          engine: bin,
-          command: bin,
-          voices: voices.length
-            ? voices
-            : [
-                { name: 'zh', locale: 'zh', lang: 'zh', novelty: false },
-                { name: 'en', locale: 'en', lang: 'en', novelty: false },
-              ],
-        }
+        if (voices.length) return { available: true, platform, engine: bin, command: bin, voices }
+        reason = 'no_voices'
       } catch {
         // Try next engine.
       }
     }
-    return { available: false, platform, engine: null, voices: [], reason: 'missing_engine' }
+    return { available: false, platform, engine: null, voices: [], reason }
   }
 
   return { available: false, platform, engine: null, voices: [], reason: 'unsupported' }
@@ -314,7 +292,7 @@ export function prepareSpeechText(raw, { typedTexts = [], maxChars = MAX_SPOKEN_
   if (SENSITIVE_FIELD_RE.test(trimmed)) return ''
   if (EMAIL_RE.test(trimmed)) return ''
   if (LONG_DIGITS_RE.test(trimmed)) return ''
-  if (URL_CRED_OR_QUERY_RE.test(trimmed)) return ''
+  if (URL_OR_PATH_RE.test(trimmed)) return ''
 
   // Never repeat text the user or assistant recently typed into a form/app.
   if (Array.isArray(typedTexts) && typedTexts.length) {
@@ -322,7 +300,7 @@ export function prepareSpeechText(raw, { typedTexts = [], maxChars = MAX_SPOKEN_
     for (const typed of typedTexts) {
       if (typeof typed !== 'string') continue
       const needle = typed.trim().toLowerCase()
-      if (needle.length >= 3 && lower.includes(needle)) return ''
+      if (needle && lower.includes(needle)) return ''
     }
   }
 
@@ -352,9 +330,9 @@ export function prepareSpeechText(raw, { typedTexts = [], maxChars = MAX_SPOKEN_
   return clean
 }
 
-// Convert a Session state update into a concise, privacy-safe spoken summary.
-// Only final completions, brief errors, and generic review cues are spoken.
-export function summarizeStateForSpeech(state, { lang = 'zh', typedTexts = [] } = {}) {
+// Model replies and error messages can contain screen or user data.
+// Only speak app-owned phrases, never state.text or review payloads.
+export function summarizeStateForSpeech(state, { lang = 'zh' } = {}) {
   if (!state || typeof state !== 'object') return ''
   const en = String(lang || 'zh').toLowerCase().startsWith('en')
   if (state.phase === 'review') {
@@ -362,8 +340,9 @@ export function summarizeStateForSpeech(state, { lang = 'zh', typedTexts = [] } 
     if (state.taskReview) return en ? 'Please confirm typing.' : '请确认连续输入'
     return en ? 'Please confirm the action.' : '请确认操作'
   }
-  if (state.phase !== 'done' && state.phase !== 'error') return ''
-  return prepareSpeechText(state.text || '', { typedTexts })
+  if (state.phase === 'done') return en ? 'Done.' : '已完成'
+  if (state.phase === 'error') return en ? 'The task stopped. Please try again.' : '操作已中断，请重新下令'
+  return ''
 }
 
 function normalizeEchoUnits(text) {
@@ -464,12 +443,12 @@ export class EchoGuard {
 
     const heard = normalizeEchoUnits(trimmed)
     if (!heard.length) return false
+    const normalized = heard.join(' ')
 
     for (const entry of this.recent) {
-      if (!entry.units.length) continue
+      // A whole cue can be a single word (e.g. "Done.") even after playback stops.
+      if (entry.raw === normalized || (heard.length >= 2 && entry.raw.includes(normalized))) return true
       const spokenSet = new Set(entry.units)
-      // Direct substring match on normalized units catches partial echoes reliably.
-      if (heard.length >= 2 && entry.raw.includes(heard.join(' '))) return true
       let matched = 0
       for (const unit of heard) {
         if (spokenSet.has(unit)) matched++
@@ -494,6 +473,7 @@ export class LocalTts {
     language = 'zh',
     killEscalationMs = DEFAULT_KILL_ESCALATION_MS,
     now = () => performance.now(),
+    onStart = null,
     onState = null,
     onStopLatency = null,
   } = {}) {
@@ -506,6 +486,7 @@ export class LocalTts {
     this.language = language
     this.killEscalationMs = killEscalationMs
     this.now = now
+    this.onStart = onStart
     this.onState = onState
     this.onStopLatency = onStopLatency
     this.echo = new EchoGuard({ headphones, now })
@@ -524,8 +505,16 @@ export class LocalTts {
 
   setEnabled(enabled) {
     this.enabled = Boolean(enabled)
-    if (!this.enabled) this.stop('disabled')
-    else this.emitState()
+    if (!this.enabled) {
+      this.stop('disabled')
+      return
+    }
+    // Restoring preferences must not block the renderer on OS voice discovery.
+    if (!this.probeResult?.available) {
+      this.probeResult = null
+      void this.probe()
+    }
+    this.emitState()
   }
 
   setHeadphones(enabled) {
@@ -579,6 +568,15 @@ export class LocalTts {
     return job
   }
 
+  // Only current, visible notifications can start playback. Never queue a
+  // notification behind a slow voice probe or replay it when the window opens.
+  async speakStatus(state, win) {
+    if (!this.enabled || !this.probeResult?.available) return false
+    if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return false
+    const text = summarizeStateForSpeech(state, { lang: this.language })
+    return this.speak(text, { replace: true })
+  }
+
   // Enqueue and speak a concise sanitized string. Returns true if accepted for playback.
   async speak(rawText, { lang, typedTexts = [], replace = false } = {}) {
     if (!this.enabled) return false
@@ -602,7 +600,9 @@ export class LocalTts {
       this.queue.push(item)
       return true
     }
-    return this.startItem(item, info)
+    const started = this.startItem(item, info)
+    if (!started && replaced) this.emitState()
+    return started
   }
 
   buildInvocation(item, info) {
@@ -626,17 +626,6 @@ export class LocalTts {
         args: ['-NoProfile', '-NonInteractive', '-Command', WIN_SPEAK_SCRIPT],
         stdin: item.text,
         env,
-      }
-    }
-
-    if (info.engine === 'spd-say') {
-      const langCode = item.lang === 'zh' ? 'zh' : 'en'
-      // `--` terminates options; spawn executes without a shell.
-      return {
-        command: info.command || 'spd-say',
-        args: ['-w', '-l', langCode, '--', item.text],
-        stdin: null,
-        env: cleanEnv,
       }
     }
 
@@ -671,9 +660,15 @@ export class LocalTts {
     }
 
     this.child = child
-    this.speaking = true
-    this.echo.onStart(item.text)
-    this.emitState()
+    // A missing executable emits error without spawn. Only interrupt input
+    // after the OS has actually started the playback process.
+    child.once('spawn', () => {
+      if (this.child !== child) return
+      this.speaking = true
+      this.echo.onStart(item.text)
+      this.emitState()
+      this.onStart?.()
+    })
 
     const finish = () => {
       if (child.__skydiveKillTimer) {
@@ -750,16 +745,6 @@ export class LocalTts {
         }, this.killEscalationMs)
         timer.unref?.()
         child.__skydiveKillTimer = timer
-      }
-
-      if (this.probeResult?.engine === 'spd-say') {
-        void Promise.resolve(
-          this.exec(this.probeResult.command || 'spd-say', ['-C'], {
-            timeout: 1000,
-            windowsHide: true,
-            env: ttsSubprocessEnv(this.env, this.platform),
-          }),
-        ).catch(() => {})
       }
     }
 

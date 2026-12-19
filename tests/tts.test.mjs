@@ -42,6 +42,8 @@ function makeFakeChild({ autoExitOnKill = true } = {}) {
     child.emit('exit', code, null)
     child.emit('close', code, null)
   }
+  // Node emits spawn only after it has created the child successfully.
+  queueMicrotask(() => child.emit('spawn'))
   return child
 }
 
@@ -101,6 +103,11 @@ test('prepareSpeechText and summarizeStateForSpeech block secrets, typed input, 
     '你的密码是 hunter2',
     'Password: my-secret-pass',
     '验证码 482910',
+    'Your PIN is 1234',
+    'Code: 42 18 09',
+    'Saved /Users/demo/Payroll.csv',
+    'Saved C:\\private\\Payroll.csv',
+    'Visit https://example.org/private',
     'Contact alice@example.com',
     'https://user:pass@example.com/path',
     'https://api.example.com/v1?token=abcdef123456',
@@ -115,6 +122,7 @@ test('prepareSpeechText and summarizeStateForSpeech block secrets, typed input, 
   // Recently typed strings are never echoed aloud.
   assert.equal(prepareSpeechText('已输入 quarterly-revenue-draft', { typedTexts: ['quarterly-revenue-draft'] }), '')
   assert.equal(prepareSpeechText('Updated quarterly-revenue-draft', { typedTexts: ['quarterly-revenue-draft'] }), '')
+  assert.equal(prepareSpeechText('已填入 42', { typedTexts: ['42'] }), '')
   assert.equal(prepareSpeechText('已完成', { typedTexts: ['quarterly-revenue-draft'] }), '已完成')
 
   // Long safe replies are bounded.
@@ -149,7 +157,7 @@ test('prepareSpeechText and summarizeStateForSpeech block secrets, typed input, 
 })
 
 test('LocalTts is off by default and prevents shell/argument injection across macOS, Windows and Linux', async () => {
-  const payload = '-v BadNews --output-file=/tmp/pwned $(whoami) `id; rm -rf /'
+  const payload = '-v BadNews --output-file=pwned $(whoami) `id; rm -rf /'
 
   // 1. Default OFF never spawns.
   let spawns = 0
@@ -214,37 +222,28 @@ test('LocalTts is off by default and prevents shell/argument injection across ma
   assert.equal(winCalls[0].child.stdinData, payload)
   winCalls[0].child.finish()
 
-  // 4. Linux spd-say: uses `--` end-of-options with shell: false, and stop() sends `spd-say -C`.
+  // Linux never talks to a shared dispatcher, even when it is installed.
   const linuxExecs = []
-  const linuxSpawns = []
   const linuxSpd = new LocalTts({
     platform: 'linux',
     enabled: true,
     exec: async (cmd, args) => {
       linuxExecs.push([cmd, args])
-      return { stdout: 'spd-say 0.11\n' }
+      if (cmd === 'spd-say') return { stdout: 'spd-say 0.11\n' }
+      throw Error('ENOENT')
     },
-    spawnImpl(cmd, args, opts) {
-      const child = makeFakeChild()
-      linuxSpawns.push({ cmd, args, opts, child })
-      return child
-    },
+    spawnImpl: () => assert.fail('A dispatcher alone is not an offline voice'),
   })
-  assert.equal(await linuxSpd.speak(payload), true)
-  assert.equal(linuxSpawns[0].cmd, 'spd-say')
-  assert.equal(linuxSpawns[0].opts.shell, false)
-  assert.deepEqual(linuxSpawns[0].args, ['-w', '-l', 'en', '--', payload])
-  assert.equal(linuxSpd.stop('escape'), true)
-  assert.ok(linuxSpawns[0].child.kills.includes('SIGTERM'))
-  assert.ok(linuxExecs.some(([cmd, args]) => cmd === 'spd-say' && args[0] === '-C'))
+  assert.equal(await linuxSpd.speak(payload), false)
+  assert.equal(linuxSpd.stop('escape'), false)
+  assert.deepEqual(linuxExecs, [['espeak-ng', ['--voices']], ['espeak', ['--voices']]])
 
-  // 5. Linux espeak-ng fallback when spd-say is missing: uses `--stdin`.
   const espeakSpawns = []
   const linuxEspeak = new LocalTts({
     platform: 'linux',
     enabled: true,
     exec: async (cmd) => {
-      if (cmd === 'spd-say') throw Error('ENOENT')
+      linuxExecs.push([cmd])
       return { stdout: 'Pty Language Age/Gender VoiceName File\n 5 cmn --/M Chinese sit/cmn\n 5 en-us --/M English gmw/en-US\n' }
     },
     spawnImpl(cmd, args, opts) {
@@ -258,7 +257,89 @@ test('LocalTts is off by default and prevents shell/argument injection across ma
   assert.equal(espeakSpawns[0].opts.shell, false)
   assert.deepEqual(espeakSpawns[0].args, ['--stdin', '-v', 'cmn'])
   assert.equal(espeakSpawns[0].child.stdinData, '已完成')
-  espeakSpawns[0].child.finish()
+  assert.equal(linuxEspeak.stop('escape'), true)
+  assert.deepEqual(espeakSpawns[0].child.kills, ['SIGTERM'])
+  assert.equal(linuxExecs.some(([cmd]) => cmd === 'spd-say'), false)
+  assert.equal(await linuxEspeak.speak(payload), true)
+  assert.equal(espeakSpawns[1].child.stdinData, payload)
+  assert.deepEqual(espeakSpawns[1].args, ['--stdin', '-v', 'en-us'])
+  espeakSpawns[1].child.finish()
+})
+
+test('status playback uses only localized cues and ignores hidden, minimized or closed windows', async () => {
+  let visible = true, minimized = false, destroyed = false
+  const win = { isVisible: () => visible, isMinimized: () => minimized, isDestroyed: () => destroyed }
+  const children = []
+  const tts = new LocalTts({
+    platform: 'darwin',
+    enabled: true,
+    language: 'en',
+    exec: async () => ({ stdout: 'Samantha en_US # Hi\n' }),
+    spawnImpl() {
+      const child = makeFakeChild()
+      children.push(child)
+      return child
+    },
+  })
+  await tts.probe()
+  const done = { phase: 'done', text: 'Your PIN is 1234' }
+  visible = false
+  assert.equal(await tts.speakStatus(done, win), false)
+  visible = true
+  minimized = true
+  assert.equal(await tts.speakStatus(done, win), false)
+  minimized = false
+  destroyed = true
+  assert.equal(await tts.speakStatus(done, win), false)
+  destroyed = false
+  assert.equal(children.length, 0)
+  assert.equal(await tts.speakStatus(done, win), true)
+  assert.equal(children[0].stdinData, 'Done.')
+  tts.setLanguage('zh')
+  assert.equal(await tts.speakStatus({ phase: 'error', text: '收入明细 /Users/demo/Payroll.csv' }, win), true)
+  assert.equal(children[1].stdinData, '操作已中断，请重新下令')
+  assert.equal(summarizeStateForSpeech({ phase: 'done', text: '未公开的无特征文本' }), '已完成')
+  tts.dispose()
+})
+
+test('a pending or missing voice never interrupts input, and only a successful spawn starts the mic gate', async () => {
+  const probe = Promise.withResolvers()
+  const win = { isVisible: () => true, isMinimized: () => false, isDestroyed: () => false }
+  const state = { phase: 'review' }
+  let starts = 0, attempts = 0
+  const tts = new LocalTts({
+    platform: 'darwin',
+    exec: () => probe.promise,
+    onStart: () => starts++,
+    spawnImpl() {
+      if (++attempts === 1) throw Error('ENOENT')
+      if (attempts === 2) {
+        const failed = new EventEmitter()
+        queueMicrotask(() => failed.emit('error', Error('ENOENT')))
+        return failed
+      }
+      return makeFakeChild()
+    },
+  })
+  tts.setEnabled(true)
+  assert.equal(tts.status().available, null)
+  assert.equal(await tts.speakStatus(state, win), false)
+  probe.resolve({ stdout: '' })
+  await tts.probe()
+  assert.equal(tts.status().available, false)
+  assert.equal(await tts.speakStatus(state, win), false)
+  assert.equal(attempts, 0)
+  tts.exec = async () => ({ stdout: 'Samantha en_US # Hi\n' })
+  tts.setEnabled(true)
+  await tts.probe()
+  assert.equal(await tts.speakStatus(state, win), false)
+  await tts.speakStatus(state, win)
+  assert.equal(starts, 0)
+  assert.equal(tts.isGatingMic(), false)
+  assert.equal(await tts.speakStatus(state, win), true)
+  assert.equal(starts, 1)
+  assert.equal(tts.isGatingMic(), true)
+  tts.dispose()
 })
 
 test('LocalTts stop() terminates active process, escalates to SIGKILL if stubborn, and clears queue', async (t) => {
@@ -367,6 +448,19 @@ test('EchoGuard gates speaker mode during playback + tail and blocks echoed tran
   assert.equal(guard.isEcho('switched to sunset palette'), true)
   assert.equal(guard.isEcho('click favorite button'), false)
   assert.equal(guard.isEcho('stop'), false)
+})
+
+test('a one-word completion echo stays blocked after headphone barge-in until the echo window expires', () => {
+  let clock = 0
+  const guard = new EchoGuard({ headphones: true, windowMs: 1800, now: () => clock })
+  guard.onStart(summarizeStateForSpeech({ phase: 'done' }, { lang: 'en' }))
+  guard.onStop()
+  clock += 300
+  assert.equal(guard.isEcho('done'), true)
+  assert.equal(guard.isEcho('Stop!'), false)
+  assert.equal(guard.isEcho('click done'), false)
+  clock += 1501
+  assert.equal(guard.isEcho('done'), false)
 })
 
 test('real host probeLocalTts runs silently without leaking credentials', async () => {

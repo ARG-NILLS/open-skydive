@@ -200,6 +200,13 @@ export class SpeechTurns {
     this.discardSegment = missingFinal
   }
 
+  // An echo is not a new command. Release an onset-only hold, discard a
+  // provisional draft and leave the last committed command alone.
+  discardPending() {
+    this.takeGuard()?.release?.()
+    if (this.current && !this.current.committed) this.reset(true)
+  }
+
   begin() {
     const guard = this.takeGuard()
     this.reset(true)
@@ -228,7 +235,7 @@ export class SpeechTurns {
       return
     }
     if (this.isEcho?.(text, final)) {
-      if (final && this.current && !this.current.committed && !this.current.prefix) this.reset()
+      if (final) this.discardPending()
       return
     }
     this.onBargeIn?.('speech')

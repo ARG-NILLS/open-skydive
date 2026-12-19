@@ -54,7 +54,9 @@ export class SpeechPool {
         this.warmed = true
         this.warming = false
         for (const waiter of this.warmWaiters.splice(0)) waiter.onWarm?.()
-        run.onReady?.()
+        const ready = run.onReady
+        run.onReady = null
+        ready?.()
       } else {
         run.onText(data.text, data.final)
       }
@@ -104,7 +106,7 @@ export class SpeechPool {
     else this.stop()
     clearTimeout(this.timer)
     const generation = (this.generation = (this.generation + 1) >>> 0 || 1)
-    this.run = { generation, onText, onReady, onError }
+    this.run = { generation, onText, onReady, onError, lookahead }
     try {
       if (!this.worker) this.spawnWorker(path, speed)
       Atomics.store(this.active, 0, generation)
@@ -123,15 +125,10 @@ export class SpeechPool {
     }
   }
 
-  // Reset the active decoder stream in place (e.g., when speaker TTS starts)
-  // without ending the microphone session or re-initializing model weights.
+  // Rotate the generation on the same worker. This revokes both queued PCM
+  // and transcripts already in transit, without reopening the microphone.
   flush() {
-    if (!this.run || !this.worker) return
-    try {
-      this.worker.postMessage({ type: 'flush', generation: this.run.generation })
-    } catch (error) {
-      this.fail(this.worker, error)
-    }
+    if (this.run) this.start({ path: this.path, speed: this.speed, ...this.run })
   }
 
   stop() {

@@ -178,6 +178,7 @@ test('doctor CLI --json prints only summary fields, hides credentials and keeps 
   const secrets = {
     ANTHROPIC_API_KEY: 'top-secret-anthropic-key',
     DEEPSEEK_API_KEY: 'top-secret-deepseek-key',
+    GEMINI_API_KEY: 'AIzaTopSecretGeminiKey999',
     OPENAI_API_KEY: 'top-secret-openai-key',
     VALEN_API_KEY: 'top-secret-valen-key',
   }
@@ -245,7 +246,8 @@ test('runDoctor reports optional offline TTS status across platforms without fai
   })
   const linuxTts = linuxMissing.checks.find((c) => c.id === 'tts')
   assert.equal(linuxTts.status, 'warn')
-  assert.match(linuxTts.fix, /spd-say|espeak-ng/)
+  assert.match(linuxTts.fix, /espeak-ng/)
+  assert.doesNotMatch(linuxTts.fix, /spd-say|speech-dispatcher/)
   assert.equal(linuxMissing.ok, true)
 
   const winNoVoices = await runDoctor({

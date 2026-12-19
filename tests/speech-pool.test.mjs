@@ -240,6 +240,28 @@ test('capture-free warmup preloads once without accepting PCM and hands off seam
   pool.close()
 })
 
+test('speaker flush revokes queued audio and in-flight transcripts but keeps the warm recognizer', () => {
+  for (const beforeReady of [true, false]) {
+    const { pool, start, push, events, workers } = fixture()
+    start('mic', 'fast')
+    const [worker] = workers
+    if (!beforeReady) worker.flush()
+    push(1)
+    push(2)
+    worker.decode() // Both transcripts are already in transit.
+    push(3) // PCM still queued for decoding.
+    pool.flush()
+    pool.flush()
+    push(4)
+    worker.flush()
+    assert.equal(workers.length, 1)
+    assert.equal(worker.decoded, 3)
+    assert.deepEqual(events, [['mic', 'ready'], ['mic', '4', true]])
+    assert.equal(pool.state, 'running')
+    pool.close()
+  }
+})
+
 test('clicking mic while warmup is still in flight shares the same worker cleanly', () => {
   const { pool, start, push, workers, events } = fixture()
   let warmed = 0
