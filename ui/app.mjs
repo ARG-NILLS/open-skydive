@@ -2,7 +2,7 @@ import { installStudio } from './studio.mjs'
 import { DEFAULT_OPENAI_MODEL, OPENAI_MODELS } from '../src/openai-models.mjs'
 import { inspectApiKey, providerHost, requiresProviderConfirmation } from '../src/key-detect.mjs'
 import { downloadPoster } from './poster-file.mjs'
-import { en, t, localize, connectionMessage, probeMessage } from './language.mjs'
+import { en, lang, t, localize, connectionMessage, probeMessage } from './language.mjs'
 import { defaults, Session } from '../src/session.mjs'
 import { showReport } from './activity.mjs'
 import { icons } from './icons.mjs'
@@ -1317,7 +1317,7 @@ if (native) {
   document.body.classList.add('native', 'starting')
   document.querySelector('.traffic').hidden = false
   native.listen(event)
-  caps = await call('boot', en ? 'en' : 'zh')
+  caps = await call('boot', lang)
   speechWarmup = caps.speechWarmup !== false && !caps.speechWarmupDisabledByEnv
   if (caps.tts) ttsState = { ...ttsState, ...caps.tts }
   const savedTts = localStorage.getItem('ttsEnabled') === 'on'
@@ -1329,7 +1329,7 @@ if (native) {
       speechWarmup,
       ttsEnabled: savedTts,
       ttsHeadphones: savedHeadphones,
-      language: en ? 'en' : 'zh',
+      language: lang,
     })
     if (synced?.tts) ttsState = { ...ttsState, ...synced.tts }
     if (typeof synced?.speechWarmup === 'boolean') speechWarmup = synced.speechWarmup
@@ -2893,7 +2893,7 @@ if (native) {
         speechWarmup,
         ttsEnabled,
         ttsHeadphones,
-        language: en ? 'en' : 'zh',
+        language: lang,
       })
       if (updated?.tts) ttsState = { ...ttsState, ...updated.tts }
       if (typeof updated?.speechWarmup === 'boolean') speechWarmup = updated.speechWarmup
@@ -3104,7 +3104,7 @@ $('crop').onclick = async () => {
   try {
     const label = displayShortName(caps.displays, selectedDisplayId)
     const selected = await call('selectRegion', {
-      language: en ? 'en' : 'zh',
+      language: lang,
       displayId: selectedDisplayId,
       label,
     })

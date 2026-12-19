@@ -1742,7 +1742,7 @@ async function chooseRegion(options) {
   restrict(picker)
   picker.setBounds(display.bounds)
   picker.setAlwaysOnTop(true, 'screen-saver')
-  const lang = request.language === 'zh' ? 'zh' : 'en'
+  const lang = request.language === 'zh' ? 'zh' : request.language === 'es' ? 'es' : 'en'
   const result = Promise.withResolvers()
   function onSelect(event, region) {
     if (event.sender !== picker.webContents || event.senderFrame !== picker.webContents.mainFrame) return
@@ -2249,7 +2249,7 @@ function register() {
       )) throw Error('应用已暂停，请先唤出窗口')
       switch (op) {
         case 'boot':
-          trayController?.setLanguage(data === 'en')
+          trayController?.setLanguage(data)
           return capabilities()
         case 'expand':
           if (standby) makeStudio()

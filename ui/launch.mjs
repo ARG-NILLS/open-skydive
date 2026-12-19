@@ -1,4 +1,4 @@
-import { en, t, connectionMessage, probeMessage } from './language.mjs'
+import { en, lang, t, connectionMessage, probeMessage } from './language.mjs'
 import { createDesktopTrial } from './desktop-trial.mjs'
 import { defaults } from '../src/session.mjs'
 import { phraseMatch, testPhrase } from '../src/voice-test.mjs'
@@ -1707,7 +1707,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
     try {
       const label = displayShortName(caps?.displays, selectedDisplayId)
       const selected = await call('selectRegion', {
-        language: en ? 'en' : 'zh',
+        language: lang,
         displayId: selectedDisplayId,
         label,
       })
