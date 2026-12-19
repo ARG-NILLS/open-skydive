@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import fs, { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { devNull, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -120,6 +121,7 @@ function createFakeCodexSpawn(handler, { ignoreSigterm = false } = {}) {
       binary,
       args,
       cwd: options?.cwd,
+      env: options?.env,
       child,
       signals,
       received,
@@ -147,6 +149,8 @@ function createFakeCodexSpawn(handler, { ignoreSigterm = false } = {}) {
 }
 
 function defaultRpcHandler({
+  config = {},
+  thread = {},
   mcpServers = {},
   mcpTools = {},
   features = {},
@@ -205,6 +209,7 @@ function defaultRpcHandler({
             developer_instructions: developerInstructions,
             mcp_servers: effectiveMcp,
             features: isolatedFeatures(features),
+            ...config,
           },
           origins: {},
         },
@@ -229,7 +234,13 @@ function defaultRpcHandler({
     }
     if (msg.method === 'thread/start') {
       const id = `thread-${++threadCounter}`
-      ctx.send({ jsonrpc: '2.0', id: msg.id, result: { thread: { id } } })
+      ctx.send({
+        jsonrpc: '2.0', id: msg.id,
+        result: {
+          thread: { id }, modelProvider: msg.params.modelProvider, approvalPolicy: 'on-request',
+          sandbox: { type: 'readOnly', networkAccess: false }, ...thread,
+        },
+      })
       return
     }
     if (msg.method === 'thread/unsubscribe') {
@@ -335,6 +346,7 @@ test('verifyIsolation enforces read-only sandbox, code_mode/js_repl/MCP/instruct
   const validCfg = {
     config: {
       sandbox_mode: 'read-only',
+      approval_policy: 'on-request',
       web_search: 'disabled',
       history: { persistence: 'none' },
       project_doc_max_bytes: 0,
@@ -567,7 +579,7 @@ test('SIGKILL escalates when child ignores SIGTERM, concurrent callers survive f
   assert.deepEqual(stuck.spawns[0].signals, ['SIGTERM', 'SIGKILL'])
   assert.equal(existsSync(cwd), false)
 
-  // 2) Concurrent caller 2 succeeds even when caller 1 aborts during shared ensureReady handshake
+  // 2) Concurrent caller 2 succeeds even when caller 1 aborts during the shared handshake.
   let releaseInit
   const concurrent = createFakeCodexSpawn(
     defaultRpcHandler({
@@ -854,7 +866,208 @@ test('config, setup, probe, native-route, doctor, and Session approval rules int
   assert.match(doc.checks.find((c) => c.id === 'models').detail, /Codex \(gpt-6\.3-astra\)/)
 })
 
+test('Codex blocks non-OpenAI routes, non-ChatGPT auth and changed thread settings before sending an image', async () => {
+  for (const options of [
+    { config: { model_provider: 'local' } },
+    { config: { model_providers: { openai: { base_url: 'https://example.invalid' } } } },
+    { config: { chatgpt_base_url: 'https://chatgpt.com.example.invalid/backend-api' } },
+    { config: { openai_base_url: 'http://127.0.0.1/v1' } },
+    { config: { approval_policy: 'never' } },
+    { account: null, requiresOpenaiAuth: false },
+    { account: { type: 'apiKey' } },
+    { thread: { modelProvider: 'local' } },
+    { thread: { approvalPolicy: 'never' } },
+    { thread: { sandbox: { type: 'readOnly', networkAccess: true } } },
+  ]) {
+    const fake = createFakeCodexSpawn(defaultRpcHandler(options))
+    const result = await probeCodex({ binary: 'mock', image: BLUE_PNG, spawn: fake.spawn })
+    assert.equal(result, options.account?.type === 'apiKey' ? 'codexAccountUnavailable' : 'codexIsolation')
+    assert.equal(fake.spawns[0].received.some((m) => m.method === 'turn/start'), false)
+  }
+  const fake = createFakeCodexSpawn(defaultRpcHandler({
+    config: { model_provider: 'openai', chatgpt_base_url: 'https://chatgpt.com/backend-api/' },
+  }))
+  const env = { CODEX_HOME: 'temp', PATH: 'bin', OPENAI_BASE_URL: 'http://127.0.0.1', OPENAI_API_KEY: 'fake', NODE_OPTIONS: 'fake' }
+  assert.equal(await probeCodex({ binary: 'mock', image: BLUE_PNG, spawn: fake.spawn, env }), 'vision')
+  assert.deepEqual(fake.spawns[0].env, { CODEX_HOME: 'temp', PATH: 'bin' })
+  assert.equal(fake.spawns[0].received.find((m) => m.method === 'thread/start').params.modelProvider, 'openai')
+})
+
+test('Codex checks every MCP page, rejects broken pagination and refuses malformed tool lists', async () => {
+  for (const secondPage of [
+    { data: [{ name: 'late', tools: { click: {} } }] },
+    { data: [{ name: 'unknown', tools: null }] },
+    { data: [], nextCursor: 'second' },
+    { data: [], nextCursor: null },
+  ]) {
+    const rpc = defaultRpcHandler()
+    const cursors = []
+    const fake = createFakeCodexSpawn((msg, ctx) => {
+      if (msg.method !== 'mcpServerStatus/list') return rpc(msg, ctx)
+      cursors.push(msg.params.cursor)
+      ctx.send({ id: msg.id, result: cursors.length === 1 ? { data: [], nextCursor: 'second' } : secondPage })
+    })
+    const result = await probeCodex({ binary: 'mock', image: BLUE_PNG, spawn: fake.spawn })
+    assert.deepEqual(cursors, [undefined, 'second'])
+    assert.equal(result, secondPage.nextCursor === null ? 'vision' : 'codexIsolation')
+  }
+})
+
+function testPlanner(t, onTurnStart) {
+  const fake = createFakeCodexSpawn(defaultRpcHandler({ onTurnStart }))
+  const runtime = createCodexRuntime({ binary: 'mock', spawn: fake.spawn })
+  t.after(() => runtime.close())
+  const plan = (signal) => runtime.plan(
+    { model: 'codex', codex: true },
+    { goal: 'Type', history: [], memory: [], rounds: 1, config: {} },
+    BLUE_PNG, signal,
+  )
+  return { plan, spawns: fake.spawns }
+}
+
+function completedTurn(msg, id) {
+  return {
+    method: 'turn/completed',
+    params: {
+      threadId: msg.params.threadId,
+      turn: { id, status: 'completed', items: [{ type: 'agentMessage', text: '{"actions":[{"name":"type","text":"确认🎉"}]}' }] },
+    },
+  }
+}
+
+test('Codex rejects tool items reported only in a turn snapshot and retires that process', async (t) => {
+  for (const source of ['turn/start', 'turn/started', 'turn/completed']) {
+    const { plan, spawns } = testPlanner(t, (msg, ctx, id) => {
+      const start = { id, status: 'inProgress', items: [] }
+      const done = completedTurn(msg, id)
+      const blocked = { type: 'mcpToolCall', id: 'hidden-tool' }
+      if (source === 'turn/start') start.items.push(blocked)
+      ctx.send({ id: msg.id, result: { turn: start } })
+      if (source === 'turn/started') {
+        ctx.send({ method: source, params: { threadId: msg.params.threadId, turn: { ...start, items: [blocked] } } })
+      }
+      if (source === 'turn/completed') done.params.turn.items.unshift(blocked)
+      ctx.send(done)
+    })
+    await assert.rejects(plan(), { code: 'codexToolBlocked' })
+    assert.equal(spawns[0].child.killed, true)
+    assert.ok(spawns[0].received.some((m) => m.method === 'turn/interrupt'))
+  }
+})
+
+test('Codex decodes split UTF-8 actions and reconnects after the idle CLI exits or a pipe fails', async (t) => {
+  const { plan, spawns } = testPlanner(t, (msg, ctx, id) => {
+    ctx.send({ id: msg.id, result: { turn: { id, items: [] } } })
+    const bytes = Buffer.from(JSON.stringify(completedTurn(msg, id)) + '\n')
+    const offset = bytes.indexOf('确') + 1
+    ctx.sendRaw(bytes.subarray(0, offset))
+    ctx.sendRaw(bytes.subarray(offset))
+  })
+  assert.equal((await plan())[0].text, '确认🎉')
+  const first = spawns[0].child
+  first.exitCode = 1
+  first.emit('exit', 1, null)
+  assert.equal((await plan())[0].text, '确认🎉')
+  spawns[1].child.stdin.emit('error', Error('EPIPE'))
+  assert.equal((await plan())[0].text, '确认🎉')
+  assert.equal(spawns.length, 3)
+})
+
+test('cancelling before turn/start replies leaves no active request and the next plan starts fresh', async (t) => {
+  const controller = new AbortController()
+  const { plan, spawns } = testPlanner(t, (msg, ctx, id) => {
+    if (!ctx.index) return controller.abort()
+    ctx.send({ id: msg.id, result: { turn: { id, items: [] } } })
+    ctx.send(completedTurn(msg, id))
+  })
+  await assert.rejects(plan(controller.signal), { name: 'AbortError' })
+  assert.equal(spawns[0].child.killed, true)
+  assert.equal((await plan())[0].text, '确认🎉')
+  assert.equal(spawns.length, 2)
+})
+
+test('cancelling one unacknowledged turn leaves an overlapping plan and its warm session intact', async (t) => {
+  const controller = new AbortController()
+  const firstStarted = Promise.withResolvers()
+  let starts = 0
+  const { plan, spawns } = testPlanner(t, (msg, ctx, id) => {
+    if (++starts === 1) return firstStarted.resolve()
+    if (starts === 2) controller.abort()
+    ctx.send({ id: msg.id, result: { turn: { id, items: [] } } })
+    ctx.send(completedTurn(msg, id))
+  })
+  const cancelled = assert.rejects(plan(controller.signal), { name: 'AbortError' })
+  await firstStarted.promise
+  const [, actions] = await Promise.all([cancelled, plan()])
+  assert.equal(actions[0].text, '确认🎉')
+  assert.equal(spawns[0].child.killed, true)
+  assert.equal(spawns[1].child.killed, false)
+  assert.equal((await plan())[0].text, '确认🎉')
+  assert.equal(spawns.length, 2)
+})
+
+test('Codex retries cleanup after exit if Windows held the working directory open', async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'skydive-locked-'))
+  const fake = createFakeCodexSpawn(() => {})
+  const server = new CodexAppServer({ binary: 'mock', args: [], cwd, spawn: fake.spawn })
+  const remove = fs.rmSync
+  let locked = true
+  const removal = t.mock.method(fs, 'rmSync', (dir, options) => {
+    if (dir === cwd && locked) throw Object.assign(Error('directory in use'), { code: 'EBUSY' })
+    return remove(dir, options)
+  })
+  syncBuiltinESMExports()
+  try {
+    server.close()
+    assert.ok(existsSync(cwd))
+    locked = false
+    await new Promise((resolve) => fake.spawns[0].child.once('exit', resolve))
+    assert.equal(existsSync(cwd), false)
+  } finally {
+    removal.mock.restore()
+    syncBuiltinESMExports()
+    remove(cwd, { recursive: true, force: true })
+  }
+})
+
+test('a failed Codex handshake is not an isolated, signed-out session', async () => {
+  const fake = createFakeCodexSpawn(defaultRpcHandler({
+    onInitialize: (msg, ctx) => ctx.send({ id: msg.id, error: { message: 'connection failed' } }),
+  }))
+  const status = await readCodexStatus({ binary: 'mock', spawn: fake.spawn, execFile: async () => ({ stdout: 'codex-cli 0.172.0' }) })
+  assert.equal(status.installed, true)
+  assert.equal(status.isolated, false)
+  assert.equal(status.loggedIn, false)
+  assert.equal(status.code, 'network')
+})
+
+test('Codex login checks the OAuth host and confirms the account after a success notification', async () => {
+  for (const [authUrl, account, code] of [
+    ['https://auth.openai.com.example.invalid/', null, 'invalid'],
+    ['https://auth.openai.com/oauth/authorize', null, 'codexUnauthenticated'],
+    ['https://auth.openai.com/oauth/authorize', { type: 'apiKey' }, 'codexAccountUnavailable'],
+    ['https://auth.openai.com/oauth/authorize', { type: 'chatgpt' }, 'ready'],
+  ]) {
+    const fake = createFakeCodexSpawn(defaultRpcHandler({
+      account,
+      onLoginStart: (msg, ctx) => ctx.send({ id: msg.id, result: { loginId: 'test', authUrl } }),
+    }))
+    let opened = false
+    const outcome = await startCodexLogin({
+      binary: 'mock', spawn: fake.spawn,
+      onAuthUrl: () => {
+        opened = true
+        fake.spawns[0].send({ method: 'account/login/completed', params: { loginId: 'test', success: true } })
+      },
+    })
+    assert.equal(opened, code !== 'invalid')
+    assert.equal(outcome.code, code)
+    assert.equal(outcome.ok, code === 'ready')
+  }
+})
+
 test('controlled live Codex CLI handshake, isolation, image probe, and full ACTION_OUTPUT_SCHEMA plan()', async (t) => {
+  if (process.env.SKYDIVE_TEST_LIVE_CODEX !== '1') return t.skip('Set SKYDIVE_TEST_LIVE_CODEX=1 to use Codex account quota')
   const cli = await detectCodexCli()
   if (!cli) {
     t.skip('Codex CLI not installed in this environment')

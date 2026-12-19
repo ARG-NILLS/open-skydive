@@ -186,7 +186,7 @@ const CODE_MESSAGES = Object.freeze({
   codexAccountUnavailable: '当前 Codex 账号或套餐不可用，请检查账号状态',
   codexQuota: 'Codex 账号已达到用量或频率限制，请稍后重试',
   codexNoVision: '所选 Codex 模型不支持图片输入，请更换支持视觉的模型',
-  codexIsolation: '当前 Codex CLI 版本未通过安全隔离校验，已阻止连接',
+  codexIsolation: 'Codex CLI 的服务地址或只读隔离校验失败，已阻止连接',
   codexToolBlocked: 'Codex 规划会话尝试调用外部工具，已拦截并中止本轮规划',
   unavailableModel: '所选 Codex 模型不可用，请检查模型名称',
   timeout: 'Codex 规划超时，请稍后重试',
@@ -241,6 +241,15 @@ export function verifyIsolation(configResponse, mcpStatusResponse) {
   const reasons = []
   const cfg = configResponse?.config
   if (!cfg || typeof cfg !== 'object') return { ok: false, reasons: ['missing config'] }
+  if (cfg.model_provider != null && cfg.model_provider !== 'openai') reasons.push('custom_provider')
+  if (cfg.model_providers?.openai != null) reasons.push('provider_override')
+  if (cfg.openai_base_url != null && !['https://api.openai.com/v1', 'https://api.openai.com/v1/'].includes(cfg.openai_base_url)) {
+    reasons.push('custom_openai_endpoint')
+  }
+  if (cfg.chatgpt_base_url != null && !['https://chatgpt.com/backend-api', 'https://chatgpt.com/backend-api/'].includes(cfg.chatgpt_base_url)) {
+    reasons.push('custom_chatgpt_endpoint')
+  }
+  if (cfg.approval_policy !== 'on-request') reasons.push('approval_policy')
   if (cfg.sandbox_mode !== 'read-only') reasons.push('sandbox_mode:' + String(cfg.sandbox_mode))
   if (cfg.web_search !== 'disabled') reasons.push('web_search:' + String(cfg.web_search))
   if (cfg.history?.persistence !== 'none') reasons.push('history:' + String(cfg.history?.persistence))
@@ -258,8 +267,10 @@ export function verifyIsolation(configResponse, mcpStatusResponse) {
     reasons.push('mcp_status_missing')
   } else {
     for (const server of statuses) {
-      const tools = server?.tools && typeof server.tools === 'object' ? Object.keys(server.tools) : []
-      if (tools.length > 0) reasons.push('mcp_tools:' + String(server?.name || 'unknown'))
+      const tools = server?.tools
+      if (!tools || typeof tools !== 'object' || Array.isArray(tools) || Object.keys(tools).length) {
+        reasons.push('mcp_tools:' + String(server?.name || 'unknown'))
+      }
     }
   }
 
@@ -386,6 +397,12 @@ export function resolveCodexCandidates({ env = process.env, platform = process.p
   return [...new Set(candidates)]
 }
 
+// Keep the CLI's own profile and OS paths without inheriting API keys or endpoint overrides.
+function cliEnvironment(env) {
+  const allowed = /^(HOME|USER|USERPROFILE|CODEX_HOME|PATH|PATHEXT|TMPDIR|TEMP|TMP|LANG|LC_ALL|SYSTEMROOT|WINDIR|APPDATA|LOCALAPPDATA|PROGRAMFILES|PROGRAMDATA|HOMEDRIVE|HOMEPATH|COMSPEC)$/i
+  return Object.fromEntries(Object.entries(env).filter(([name]) => allowed.test(name)))
+}
+
 export async function detectCodexCli({
   binary,
   env = process.env,
@@ -396,7 +413,7 @@ export async function detectCodexCli({
   for (const candidate of candidates) {
     if (candidate.includes('/') && !existsSync(candidate)) continue
     try {
-      const { stdout } = await execFile(candidate, ['--version'], { timeout: 3000, windowsHide: true, env })
+      const { stdout } = await execFile(candidate, ['--version'], { timeout: 3000, windowsHide: true, env: cliEnvironment(env) })
       const line = String(stdout || '').trim().split(/\r?\n/)[0] || ''
       const version = line.replace(/^codex(?:-cli)?\s+/i, '').trim() || line
       if (version) return { binary: candidate, version }
@@ -407,11 +424,7 @@ export async function detectCodexCli({
 
 function createIsolatedDir() {
   const dir = mkdtempSync(join(tmpdir(), 'open-skydive-codex-'))
-  if (process.platform !== 'win32') {
-    try {
-      chmodSync(dir, 0o700)
-    } catch {}
-  }
+  if (process.platform !== 'win32') chmodSync(dir, 0o500)
   return dir
 }
 
@@ -425,7 +438,8 @@ function validateImageDataUrl(image) {
 function validateAuthUrl(url) {
   try {
     const parsed = new URL(String(url || ''))
-    return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? parsed.href : null
+    return parsed.origin === 'https://auth.openai.com' && parsed.protocol === 'https:' &&
+      !parsed.username && !parsed.password ? parsed.href : null
   } catch {
     return null
   }
@@ -468,29 +482,28 @@ export class CodexAppServer {
     activeServers.add(this)
     this.#child = spawn(binary, args, {
       cwd,
-      env,
+      env: cliEnvironment(env),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
 
     this.#child.on('error', (err) => {
-      activeServers.delete(this)
-      this.#clearKillTimer()
-      this.#failAll(err?.code === 'ENOENT' ? codedError('codexMissing') : codedError('network'))
-      this.#cleanupCwd()
+      this.close(err?.code === 'ENOENT' ? codedError('codexMissing') : codedError('network'))
     })
 
     this.#child.on('exit', (code, signal) => {
-      activeServers.delete(this)
+      this.close(codedError('network', `exit:${code}:${signal}`))
       this.#clearKillTimer()
-      if (!this.#closed) this.#failAll(codedError('network', `exit:${code}:${signal}`))
+      // Windows can keep the working directory locked until the process exits.
       this.#cleanupCwd()
     })
 
-    this.#child.stdout?.on('data', (chunk) => this.#handleStdout(chunk.toString('utf8')))
-    this.#child.stdout?.on('end', () => {
-      if (!this.#closed) this.#failAll(codedError('network', 'stdout-ended'))
-    })
+    const disconnected = () => this.close(codedError('network'))
+    this.#child.stdin.on('error', disconnected)
+    this.#child.stdout.on('error', disconnected)
+    this.#child.stdout.setEncoding('utf8')
+    this.#child.stdout.on('data', (text) => this.#handleStdout(text))
+    this.#child.stdout.on('end', disconnected)
     this.#child.stderr?.on('data', () => {})
   }
 
@@ -502,9 +515,10 @@ export class CodexAppServer {
     return this.#closed
   }
 
-  subscribe(fn) {
-    this.#listeners.add(fn)
-    return () => this.#listeners.delete(fn)
+  subscribe(onMessage, onDisconnect) {
+    const listener = { onMessage, onDisconnect }
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
   }
 
   #isAlive() {
@@ -522,6 +536,7 @@ export class CodexAppServer {
     if (!this.#cwd) return
     try {
       rmSync(this.#cwd, { recursive: true, force: true })
+      this.#cwd = null
     } catch {}
   }
 
@@ -586,11 +601,11 @@ export class CodexAppServer {
       try {
         msg = JSON.parse(line)
       } catch {
-        this.#failAll(codedError('invalid', 'malformed-jsonrpc'))
-        this.close()
+        this.close(codedError('invalid', 'malformed-jsonrpc'))
         return
       }
       this.#dispatch(msg)
+      if (this.#closed) return
     }
   }
 
@@ -610,6 +625,7 @@ export class CodexAppServer {
       for (const turn of [...this.#turns.values()]) {
         turn.onSecurityViolation?.('codexToolBlocked', msg.params?.turnId)
       }
+      this.close(codedError('codexToolBlocked'))
       return
     }
 
@@ -629,7 +645,7 @@ export class CodexAppServer {
     if (typeof msg.method === 'string') {
       for (const listener of this.#listeners) {
         try {
-          listener(msg)
+          listener.onMessage(msg)
         } catch {}
       }
       const threadId = msg.params?.threadId
@@ -651,11 +667,12 @@ export class CodexAppServer {
     this.#turns.clear()
   }
 
-  close() {
+  close(reason = codedError('cancelled')) {
     if (this.#closed) return
     this.#closed = true
     activeServers.delete(this)
-    this.#failAll(codedError('cancelled'))
+    this.#failAll(reason)
+    for (const listener of this.#listeners) listener.onDisconnect?.(reason)
     this.#listeners.clear()
     try {
       this.#child?.stdin?.end()
@@ -721,9 +738,17 @@ async function openIsolatedServer({ binary, spawn = spawnChild, env = process.en
   }
 
   try {
-    const mcpStatus = await server.request('mcpServerStatus/list', {}, { signal, timeoutMs })
-    const isolation = verifyIsolation(cfg, mcpStatus)
-    if (!isolation.ok) throw codedError('codexIsolation', isolation.reasons.join(','))
+    const seen = new Set()
+    let cursor
+    do {
+      const page = await server.request('mcpServerStatus/list', cursor ? { cursor } : {}, { signal, timeoutMs })
+      const isolation = verifyIsolation(cfg, page)
+      if (!isolation.ok) throw codedError('codexIsolation', isolation.reasons.join(','))
+      cursor = page.nextCursor
+      if (cursor == null) break
+      if (typeof cursor !== 'string' || !cursor || seen.has(cursor)) throw codedError('codexIsolation', 'invalid-mcp-cursor')
+      seen.add(cursor)
+    } while (cursor)
     return server
   } catch (err) {
     server.close()
@@ -731,7 +756,14 @@ async function openIsolatedServer({ binary, spawn = spawnChild, env = process.en
   }
 }
 
-// Unified bootstrap shared by ensureReady, readCodexStatus, and probeCodex.
+async function readChatGptAccount(server, options) {
+  const result = await server.request('account/read', { refreshToken: false }, options)
+  if (result?.requiresOpenaiAuth !== true) throw codedError('codexIsolation')
+  if (result.account && result.account.type !== 'chatgpt') throw codedError('codexAccountUnavailable')
+  return result.account
+}
+
+// Unified bootstrap shared by planning, status checks and probes.
 async function bootstrapCodexSession({
   binary,
   spawn = spawnChild,
@@ -746,9 +778,8 @@ async function bootstrapCodexSession({
   if (!cli) throw codedError('codexMissing')
   const server = await openIsolatedServer({ binary: cli.binary, spawn, env, signal, timeoutMs })
   try {
-    const accountRes = await server.request('account/read', { refreshToken: false }, { signal, timeoutMs })
-    const account = accountRes?.account || null
-    const loggedIn = Boolean(account || accountRes?.requiresOpenaiAuth === false)
+    const account = await readChatGptAccount(server, { signal, timeoutMs })
+    const loggedIn = Boolean(account)
     if (requireAuth && !loggedIn) throw codedError('codexUnauthenticated')
     let models = []
     if (loggedIn) {
@@ -800,6 +831,7 @@ async function runIsolatedTurn(
       {
         cwd: server.cwd,
         ephemeral: true,
+        modelProvider: 'openai',
         approvalPolicy: 'on-request',
         approvalsReviewer: 'user',
         sandbox: 'read-only',
@@ -810,6 +842,12 @@ async function runIsolatedTurn(
     )
     threadId = threadRes?.thread?.id
     if (!threadId) throw codedError('invalid', 'missing-thread-id')
+    if (threadRes.modelProvider !== 'openai' || threadRes.approvalPolicy !== 'on-request' ||
+        threadRes.sandbox?.type !== 'readOnly' || threadRes.sandbox.networkAccess !== false) {
+      server.close()
+      throw codedError('codexIsolation')
+    }
+    combined.throwIfAborted()
 
     let finalText = ''
     let deltaText = ''
@@ -837,8 +875,18 @@ async function runIsolatedTurn(
       const onAbort = () => {
         interruptBestEffort()
         finish(reject, signal?.aborted ? signal.reason || codedError('cancelled') : codedError('timeout'))
+        server.close()
       }
       combined.addEventListener('abort', onAbort, { once: true })
+
+      const checkItems = (items, id) => {
+        if (Array.isArray(items) && items.every((item) => ALLOWED_ITEM_TYPES.has(item?.type))) return true
+        interruptBestEffort(id)
+        const err = codedError('codexToolBlocked')
+        finish(reject, err)
+        server.close(err)
+        return false
+      }
 
       const processNotification = (msg) => {
         if (settled) return
@@ -846,21 +894,15 @@ async function runIsolatedTurn(
         if (params?.threadId && params.threadId !== threadId) return
         const msgTurnId = params?.turnId || params?.turn?.id
         if (turnId && msgTurnId && msgTurnId !== turnId) return
+        if ((method === 'turn/started' || method === 'turn/completed') && !checkItems(params?.turn?.items, msgTurnId)) return
+        if ((method === 'item/started' || method === 'item/completed') && !checkItems([params?.item], msgTurnId)) return
         if (!turnId) {
           bufferedNotifications.push(msg)
           return
         }
 
-        if (method === 'item/started' || method === 'item/completed') {
-          const item = params?.item
-          if (!item?.type || !ALLOWED_ITEM_TYPES.has(item.type)) {
-            interruptBestEffort()
-            finish(reject, codedError('codexToolBlocked', item?.type || 'unknown'))
-            return
-          }
-          if (method === 'item/completed' && item.type === 'agentMessage' && typeof item.text === 'string') {
-            finalText = item.text
-          }
+        if (method === 'item/completed' && params.item.type === 'agentMessage' && typeof params.item.text === 'string') {
+          finalText = params.item.text
           return
         }
 
@@ -877,8 +919,7 @@ async function runIsolatedTurn(
         if (method === 'turn/completed') {
           const turn = params?.turn
           if (turn?.status === 'completed') {
-            const items = Array.isArray(turn.items) ? turn.items : []
-            const fromTurn = items
+            const fromTurn = turn.items
               .filter((i) => i?.type === 'agentMessage' && typeof i.text === 'string' && i.text.trim())
               .at(-1)?.text
             finish(resolve, fromTurn || finalText || deltaText)
@@ -924,13 +965,17 @@ async function runIsolatedTurn(
             if (id && !turnId) interruptBestEffort(id)
             return
           }
-          if (!id) return finish(reject, codedError('invalid', 'missing-turn-id'))
+          if (!id) return server.close(codedError('invalid', 'missing-turn-id'))
           turnId = id
+          if (!checkItems(turnRes.turn.items, id)) return
           const replay = bufferedNotifications
           bufferedNotifications = []
           for (const msg of replay) processNotification(msg)
         })
-        .catch((err) => finish(reject, err))
+        .catch((err) => {
+          finish(reject, err)
+          if (err.code === 'timeout') server.close()
+        })
     })
   } finally {
     unregister?.()
@@ -947,57 +992,40 @@ export function createCodexRuntime({
   env = process.env,
   platform = process.platform,
 } = {}) {
-  let server = null
+  // Keep one warm CLI, but never share a process between overlapping turns.
+  // An unacknowledged turn can only be cancelled by stopping its CLI.
+  let idle = null
+  const busy = new Set()
   let starting = null
   let initController = null
   let generation = 0
-  let cachedModels = null
 
   function close() {
     generation++
-    cachedModels = null
-    if (initController) {
-      initController.abort(codedError('cancelled'))
-      initController = null
-    }
-    if (server) {
-      server.close()
-      server = null
-    }
-    starting = null
+    initController?.abort(codedError('cancelled'))
+    initController = starting = null
+    idle?.server.close()
+    idle = null
+    for (const server of busy) server.close()
+    busy.clear()
   }
 
-  async function ensureReady(callerSignal) {
+  function startSession() {
+    if (starting) return starting
     const myGen = generation
-    if (server && !server.closed) return { server, models: cachedModels }
-    if (!starting) {
-      const controller = (initController = new AbortController())
-      starting = bootstrapCodexSession({
-        binary,
-        spawn,
-        execFile,
-        env,
-        platform,
-        signal: controller.signal,
-        requireAuth: true,
+    initController = new AbortController()
+    starting = bootstrapCodexSession({ binary, spawn, execFile, env, platform, signal: initController.signal })
+      .then((session) => {
+        if (myGen !== generation) {
+          session.server.close()
+          throw codedError('cancelled')
+        }
+        idle = session
       })
-        .then((session) => {
-          if (myGen !== generation) {
-            session.server.close()
-            throw codedError('cancelled')
-          }
-          server = session.server
-          cachedModels = session.models
-          return { server, models: cachedModels }
-        })
-        .finally(() => {
-          if (myGen === generation) {
-            starting = null
-            if (initController === controller) initController = null
-          }
-        })
-    }
-    return await raceSignal(starting, callerSignal)
+      .finally(() => {
+        if (myGen === generation) initController = starting = null
+      })
+    return starting
   }
 
   async function plan(provider, task, image, signal) {
@@ -1005,24 +1033,25 @@ export function createCodexRuntime({
     const myGen = generation
     const requestedModel = provider?.model && provider.model !== 'codex' ? provider.model : ''
     let ready
-    try {
-      ready = await ensureReady(signal)
-    } catch (err) {
-      signal?.throwIfAborted()
-      throw codedError(classifyCodexError(err))
-    }
-    if (myGen !== generation) throw codedError('cancelled')
-
-    const selected = selectTargetModel(ready.models, requestedModel)
-    if (requestedModel && !selected.found) throw codedError('unavailableModel')
-    if (selected.supportsImage === false) throw codedError('codexNoVision')
-
-    const baseInstructions =
-      withScreenshotCoordinates(plannerInstructions(task), task.screenshotSize) +
-      '\nReturn ONLY valid JSON matching the output schema. Set unused optional action properties to null.'
-
     let text
     try {
+      while (!idle || idle.server.closed) {
+        await raceSignal(startSession(), signal)
+        signal?.throwIfAborted()
+        if (myGen !== generation) throw codedError('cancelled')
+        if (idle?.server.closed) throw codedError('network')
+      }
+      ready = idle
+      idle = null
+      busy.add(ready.server)
+      const selected = selectTargetModel(ready.models, requestedModel)
+      if (requestedModel && !selected.found) throw codedError('unavailableModel')
+      if (selected.supportsImage === false) throw codedError('codexNoVision')
+
+      const baseInstructions =
+        withScreenshotCoordinates(plannerInstructions(task), task.screenshotSize) +
+        '\nReturn ONLY valid JSON matching the output schema. Set unused optional action properties to null.'
+
       text = await runIsolatedTurn(ready.server, {
         model: selected.model || undefined,
         effort: provider?.effort || 'low',
@@ -1035,11 +1064,13 @@ export function createCodexRuntime({
     } catch (err) {
       signal?.throwIfAborted()
       if (myGen !== generation) throw codedError('cancelled')
-      if (ready.server.closed && server === ready.server) {
-        server = null
-        cachedModels = null
-      }
       throw codedError(classifyCodexError(err))
+    } finally {
+      if (ready) {
+        busy.delete(ready.server)
+        if (!idle && !starting && !ready.server.closed && myGen === generation) idle = ready
+        else ready.server.close()
+      }
     }
     signal?.throwIfAborted()
     if (myGen !== generation) throw codedError('cancelled')
@@ -1062,7 +1093,7 @@ export function planCodex(provider, task, image, signal) {
   return sharedRuntime.plan(provider, task, image, signal)
 }
 
-// Read-only status inspection. Never triggers account/login/start or reads ~/.codex files.
+// The CLI loads its profile. Checking status never starts an interactive login.
 export async function readCodexStatus(options = {}) {
   let session
   try {
@@ -1097,7 +1128,7 @@ export async function readCodexStatus(options = {}) {
       code,
       installed: Boolean(cli),
       cliVersion: cli?.version || '',
-      isolated: code !== 'codexIsolation' && Boolean(cli),
+      isolated: false,
       loggedIn: false,
       accountType: null,
       planType: null,
@@ -1165,8 +1196,6 @@ export async function startCodexLogin({
   timeoutMs = 180000,
 } = {}) {
   if (activeLogin) return { ok: false, code: 'busy' }
-  const cli = binary ? { binary, version: 'custom' } : await detectCodexCli({ env, platform, execFile })
-  if (!cli) return { ok: false, code: 'codexMissing' }
 
   let server = null
   let loginId = null
@@ -1187,6 +1216,9 @@ export async function startCodexLogin({
   activeLogin = { cancel }
 
   try {
+    const cli = binary ? { binary } : await detectCodexCli({ env, platform, execFile })
+    combined.throwIfAborted()
+    if (!cli) return { ok: false, code: 'codexMissing' }
     server = await openIsolatedServer({ binary: cli.binary, spawn, env, signal: combined, timeoutMs: 12000 })
     const outcome = await new Promise((resolve, reject) => {
       const finish = (fn, value) => {
@@ -1213,7 +1245,7 @@ export async function startCodexLogin({
         if (params.success) return finish(resolve, { ok: true, code: 'ready' })
         const code = classifyCodexError({ message: params.error || '' })
         finish(resolve, { ok: false, code: code === 'network' ? 'codexUnauthenticated' : code })
-      })
+      }, (err) => finish(reject, err))
 
       server
         .request('account/login/start', { type: 'chatgpt' }, { signal: combined, timeoutMs: 15000 })
@@ -1228,15 +1260,14 @@ export async function startCodexLogin({
     })
 
     if (outcome.ok) {
-      const accountRes = await server
-        .request('account/read', { refreshToken: false }, { timeoutMs: 5000 })
-        .catch(() => null)
+      const account = await readChatGptAccount(server, { signal: combined, timeoutMs: 5000 })
+      if (!account) throw codedError('codexUnauthenticated')
       return {
         ok: true,
         code: 'ready',
         loggedIn: true,
-        accountType: accountRes?.account?.type || 'chatgpt',
-        planType: accountRes?.account?.planType || null,
+        accountType: account.type,
+        planType: account.planType || null,
       }
     }
     return outcome
