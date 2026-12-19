@@ -191,6 +191,11 @@ const translations = {
   重启并更新: 'Restart to update',
   查看新版本: 'View release',
   自动检查更新: 'Check for updates automatically',
+  '允许本机 MCP 自动发现': 'Allow local MCP auto-discovery',
+  '无法确保本机发现文件的私有权限，已拒绝写入。请改用 SKYDIVE_MCP_PORT 和 SKYDIVE_MCP_TOKEN 环境变量启动。':
+    'Could not verify private permissions for the local discovery file. Refused to write it; start with SKYDIVE_MCP_PORT and SKYDIVE_MCP_TOKEN instead.',
+  '已通过环境变量启用 MCP 桥接，请先移除 SKYDIVE_MCP_PORT 和 SKYDIVE_MCP_TOKEN。':
+    'MCP bridge is active via environment variables. Remove SKYDIVE_MCP_PORT and SKYDIVE_MCP_TOKEN first.',
   当前已是最新版本: 'You are on the latest version.',
   '检查或下载更新失败，请稍后重试': 'Could not check or download the update. Try again later.',
   '更新包校验未通过，请重新检查更新': 'Update checksum failed. Check for updates again.',

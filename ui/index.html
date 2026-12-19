@@ -311,6 +311,10 @@
         <label class="setting" id="verifyGoalBox" hidden for="verifyGoal">用决策模型核对任务结果<input type="checkbox" id="verifyGoal"></label>
         <label id="preferences" for="instructions">自定义模型指令
           <textarea placeholder="例如：每次只执行一步，用中文回答" id="instructions" maxlength="1200" rows="2"></textarea></label>
+        <div id="mcpBridgeBox" hidden>
+          <label class="setting" for="mcpBridge">允许本机 MCP 自动发现<input type="checkbox" id="mcpBridge" autocomplete="off" aria-describedby="mcpBridgeNote"></label>
+          <p id="mcpBridgeNote" role="status"></p>
+        </div>
       </details>
       <details id="doctorBox" hidden>
         <summary>环境与权限自检</summary>
