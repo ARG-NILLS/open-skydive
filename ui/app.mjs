@@ -1,5 +1,6 @@
 import { installStudio } from './studio.mjs'
 import { DEFAULT_OPENAI_MODEL, OPENAI_MODELS } from '../src/openai-models.mjs'
+import { inspectApiKey, providerHost, requiresProviderConfirmation } from '../src/key-detect.mjs'
 import { downloadPoster } from './poster-file.mjs'
 import { en, t, localize, connectionMessage, probeMessage } from './language.mjs'
 import { defaults, Session } from '../src/session.mjs'
@@ -251,7 +252,7 @@ function report(e) {
 function modeChoice(settings) {
   if (
     settings.mode === 'vision' &&
-    ['alternate', 'deepseek', 'valen', 'anthropic', 'chat'].includes(settings.modelSlot)
+    ['alternate', 'deepseek', 'gemini', 'valen', 'anthropic', 'chat'].includes(settings.modelSlot)
   )
     return settings.modelSlot
   return settings.mode
@@ -259,7 +260,7 @@ function modeChoice(settings) {
 
 function visionProfile(choice) {
   if (choice === 'vision') return caps
-  if (['alternate', 'deepseek', 'valen', 'anthropic', 'chat'].includes(choice)) return caps[choice]
+  if (['alternate', 'deepseek', 'gemini', 'valen', 'anthropic', 'chat'].includes(choice)) return caps[choice]
 }
 
 function refreshPreset() {
@@ -462,7 +463,7 @@ function notice() {
     $('prelocateBox').hidden = true
   }
   const axEndpoint = model
-    ? ['deepseek', 'valen', 'anthropic', 'chat'].includes(mode)
+    ? ['deepseek', 'gemini', 'valen', 'anthropic', 'chat'].includes(mode)
       ? model.endpoint
       : caps.endpoint
     : ''
@@ -479,7 +480,8 @@ function notice() {
     ? askPolicyNote(askPolicy, { dual, migrated: pref.migrated && askPolicy === pref.policy })
     : ''
   const parts = []
-  if (dual && !$('guide').checked) parts.push(dualDisclosure(mode !== 'valen' && caps.fastDecider))
+  const localPlanner = mode === 'chat' && !!model?.local
+  if (dual && !$('guide').checked) parts.push(dualDisclosure(mode !== 'valen' && caps.fastDecider, localPlanner))
   if (desktop && $('continuous').checked && !$('guide').checked) parts.push(t('边说边执行，并按当前审批档位核验。'))
   if (!$('askPolicyBox').hidden) parts.push(askPolicyNote(askPolicy, { dual }))
   if (desktop && $('guide').checked) parts.push(t('只在屏幕上标注，不点击或输入。1 秒内双按 Esc 退出。'))
@@ -494,17 +496,19 @@ function notice() {
           : '实际点击会短暂借用光标并可能切换目标前台窗口。规划期间移动鼠标不中断任务；随时点击、按键或按 Esc 接管，1 秒内双按 Esc 退出。',
     )
   if (model) {
-    const endpoint = ['deepseek', 'valen', 'anthropic', 'chat'].includes(mode)
+    const endpoint = ['deepseek', 'gemini', 'valen', 'anthropic', 'chat'].includes(mode)
       ? model.endpoint
       : caps.endpoint
     const recipient =
       mode === 'deepseek'
         ? 'DeepSeek (' + endpoint + ')'
-        : mode === 'anthropic'
-          ? 'Anthropic (' + endpoint + ')'
-          : mode === 'valen'
-            ? 'Valen-Decision (' + endpoint + ')'
-            : endpoint
+        : mode === 'gemini'
+          ? 'Gemini (' + endpoint + ')'
+          : mode === 'anthropic'
+            ? 'Anthropic (' + endpoint + ')'
+            : mode === 'valen'
+              ? 'Valen-Decision (' + endpoint + ')'
+              : model.ollamaCloud ? 'Ollama Cloud (' + endpoint + ')' : endpoint
     if (model.textOnly) {
       const data = desktop
         ? en
@@ -518,6 +522,22 @@ function notice() {
           ? 'Sends ' + data + ', instructions and recent actions to ' + endpoint + '. No images.'
           : '将' + data + '、指令和近期操作发给 ' + endpoint + '。不发送图片。',
       )
+    } else if (localPlanner) {
+      parts.push(
+        en
+          ? 'The local endpoint (' +
+              recipient +
+              ') receives screenshots of ' +
+              area +
+              ', instructions and recent actions. Speech is transcribed locally. Failures never fall back to cloud services.'
+          : '本机服务（' +
+              recipient +
+              '）接收' +
+              area +
+              '的截图、指令和近期操作。语音在本机转写。失败时不回退到云端。',
+      )
+      parts.push(t('请确认该服务在本机推理，服务本身可能转发数据。'))
+      if (axEnabled) parts.push(axDisclosure(caps, { modelName: model.model, endpoint: recipient, area }))
     } else {
       parts.push(
         en
@@ -564,7 +584,7 @@ function notice() {
         ? 'No API key required on the default endpoint. High-risk clicks (send, delete, pay, credentials) always require approval.'
         : '默认免费接口无需 API 密钥。发送、删除、付款或凭据等高风险点击始终需要确认。',
     )
-  if (mode === 'deepseek' || mode === 'anthropic' || (mode === 'chat' && !model?.local))
+  if (mode === 'deepseek' || mode === 'gemini' || mode === 'anthropic' || (mode === 'chat' && !model?.local))
     parts.push(t('可能产生 API 费用。连接失败时不会切换到其他服务。'))
   if (mode === 'chat' && model?.local)
     parts.push(
@@ -653,6 +673,8 @@ function closeSettings() {
   resetProbe()
   $('modelHelp').open = false
   $('apiKey').value = ''
+  $('providerKeyDetect').hidden = true
+  $('providerKeyDetect').replaceChildren()
   $('connectionError').hidden = true
   $('settings').hidden = true
   if (cfg.desktop && cfg.axTree) reserveAxDock()
@@ -1008,7 +1030,7 @@ function refreshModels() {
   const label = (profile) => (profile.textOnly ? 'OCR · ' : en ? 'Vision · ' : '视觉 · ') + profile.model
   primary.textContent = caps.vision ? label(caps) : t('视觉模型')
   if (caps.vision && caps.alternate) primary.after(new Option(label(caps.alternate), 'alternate'))
-  for (const provider of ['valen', 'anthropic', 'chat', 'deepseek']) {
+  for (const provider of ['valen', 'gemini', 'anthropic', 'chat', 'deepseek']) {
     const option = $('mode').querySelector('[value=' + provider + ']')
     option.hidden = option.disabled = !caps[provider]
     if (caps[provider])
@@ -1021,11 +1043,13 @@ function refreshModels() {
                 ? ' (Free)'
                 : '（免费）'
               : '')
-          : provider === 'anthropic'
-            ? 'Claude · ' + caps.anthropic.model
-            : provider === 'chat'
-              ? (caps.chat.local ? (en ? 'Local · ' : '本地 · ') : 'Chat · ') + caps.chat.model
-              : t('DeepSeek 视觉') + ' · ' + caps.deepseek.model
+          : provider === 'gemini'
+            ? 'Gemini · ' + caps.gemini.model
+            : provider === 'anthropic'
+              ? 'Claude · ' + caps.anthropic.model
+              : provider === 'chat'
+                ? (caps.chat.local ? (en ? 'Local · ' : '本地 · ') : 'Chat · ') + caps.chat.model
+                : t('DeepSeek 视觉') + ' · ' + caps.deepseek.model
   }
   const { source, canPersist, unreadable } = caps.connection
   $('unlockConnection').hidden = source !== 'locked'
@@ -1046,7 +1070,7 @@ function refreshModels() {
             ? en
               ? 'This session'
               : '仅本次'
-            : caps.vision || caps.deepseek || caps.anthropic || caps.chat
+            : caps.vision || caps.deepseek || caps.gemini || caps.anthropic || caps.chat
               ? en
                 ? 'From environment'
                 : '来自环境配置'
@@ -1141,7 +1165,11 @@ if (native) {
         if (provider) {
           $('provider').value = provider
           $('provider').onchange()
-          $({ deepseek: 'apiKey', openai: 'openaiModel', proxy: 'baseUrl' }[provider]).focus()
+          const targetId =
+            { deepseek: 'apiKey', gemini: 'apiKey', anthropic: 'apiKey', openrouter: 'apiKey', openai: 'openaiModel', ollama: 'baseUrl', lmstudio: 'baseUrl', proxy: 'baseUrl' }[
+              provider
+            ] || 'provider'
+          $(targetId).focus()
         } else {
           $('provider').focus()
         }
@@ -1174,36 +1202,285 @@ if (native) {
     $('modelIdLabel').hidden = $('modelId').hidden = $('modelId').disabled = preset
   }
   $('openaiModel').onchange = showModelInput
+  const localProvider = (provider) => provider === 'ollama' || provider === 'lmstudio'
+  let verifiedLocalVersion = null
+  let confirmedSettingsKeyProvider = null
+  let connectionLocked = false
+  const settingsProviderNames = {
+    openai: 'OpenAI',
+    deepseek: 'DeepSeek',
+    gemini: 'Gemini',
+    anthropic: 'Anthropic',
+    openrouter: 'OpenRouter',
+    proxy: t('自定义服务'),
+  }
+  function hasValidCustomBaseUrl() {
+    const raw = $('baseUrl').value.trim()
+    if (!raw || raw.length > 2048 || !/^https?:\/\/[^/\\?#@]+(?:\/|$)/i.test(raw) || /[?#\\\s\x00-\x1f\x7f]/.test(raw)) {
+      return false
+    }
+    try {
+      const u = new URL(raw)
+      return ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password && u.port !== '0' && !!u.hostname
+    } catch {
+      return false
+    }
+  }
+  function settingsKeyNeedsConfirm() {
+    const provider = $('provider').value
+    if (localProvider(provider)) {
+      return !!$('apiKey').value.trim() && (!hasValidCustomBaseUrl() || confirmedSettingsKeyProvider !== provider)
+    }
+    const det = inspectApiKey($('apiKey').value)
+    if (provider === 'proxy' && confirmedSettingsKeyProvider === 'proxy' && !hasValidCustomBaseUrl()) {
+      return true
+    }
+    return requiresProviderConfirmation(det, provider, confirmedSettingsKeyProvider)
+  }
+  function syncSettingsKeyLock() {
+    const blocked = connectionLocked || settingsKeyNeedsConfirm()
+    $('testConnection').disabled = blocked
+    $('saveConnection').disabled = blocked || (localProvider($('provider').value) && verifiedLocalVersion !== probeVersion)
+  }
+  function renderSettingsKeyDetect() {
+    const box = $('providerKeyDetect')
+    const provider = $('provider').value
+    if (localProvider(provider)) {
+      box.replaceChildren()
+      box.hidden = !$('apiKey').value.trim()
+      const needsConfirm = settingsKeyNeedsConfirm()
+      box.dataset.state = needsConfirm ? 'warn' : 'ok'
+      if (!box.hidden && hasValidCustomBaseUrl()) {
+        const endpoint = new URL($('baseUrl').value.trim()).origin
+        if (needsConfirm) {
+          const button = document.createElement('button')
+          button.type = 'button'
+          button.textContent = en ? `Send this key to ${endpoint}` : `确认将密钥发往 ${endpoint}`
+          button.onclick = () => {
+            confirmedSettingsKeyProvider = provider
+            renderSettingsKeyDetect()
+          }
+          box.append(button)
+        } else {
+          box.textContent = en ? `Destination confirmed: ${endpoint}` : `已确认密钥接收地址：${endpoint}`
+        }
+      } else if (!box.hidden) {
+        box.textContent = en ? 'Enter a local endpoint first.' : '请先填写本机或内网服务地址。'
+      }
+      syncSettingsKeyLock()
+      return
+    }
+    const det = inspectApiKey($('apiKey').value)
+    if (provider === 'proxy' && confirmedSettingsKeyProvider === 'proxy' && !hasValidCustomBaseUrl()) {
+      confirmedSettingsKeyProvider = null
+    }
+    const needsConfirm = requiresProviderConfirmation(det, provider, confirmedSettingsKeyProvider)
+    box.replaceChildren()
+    const switchWithKey = (nextProvider) => {
+      const currentKey = $('apiKey').value
+      $('provider').value = nextProvider
+      $('provider').onchange()
+      $('apiKey').value = currentKey
+      confirmedSettingsKeyProvider = nextProvider
+      renderSettingsKeyDetect()
+    }
+    if (det.kind === 'ambiguous' && needsConfirm) {
+      box.hidden = false
+      box.dataset.state = 'warn'
+      const text = document.createElement('p')
+      text.textContent = en
+        ? 'This sk- prefix is shared by multiple providers. Confirm the destination before testing or saving:'
+        : '此 sk- 前缀可能属于多个服务商。请先确认目标服务商（确认前不会发送密钥）：'
+      const actions = document.createElement('div')
+      actions.className = 'keyDetectActions'
+      for (const candidate of det.candidates) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        if (candidate === 'proxy') {
+          const customHost = provider === 'proxy' && hasValidCustomBaseUrl() ? $('baseUrl').value.trim() : ''
+          btn.textContent = customHost ? `${t('自定义服务')} (${customHost})` : t('自定义服务')
+          btn.onclick = () => {
+            if (provider === 'proxy') {
+              if (!hasValidCustomBaseUrl()) {
+                $('baseUrl').focus()
+                return
+              }
+              confirmedSettingsKeyProvider = 'proxy'
+              renderSettingsKeyDetect()
+            } else {
+              $('provider').value = 'proxy'
+              $('provider').onchange()
+              $('baseUrl').focus()
+            }
+          }
+        } else {
+          const host = providerHost(candidate).replace(/^https?:\/\//, '')
+          btn.textContent = `${settingsProviderNames[candidate]} (${host})`
+          btn.onclick = () => {
+            if (provider === candidate) {
+              confirmedSettingsKeyProvider = candidate
+              renderSettingsKeyDetect()
+            } else {
+              switchWithKey(candidate)
+            }
+          }
+        }
+        actions.append(btn)
+      }
+      box.append(text, actions)
+    } else if (det.kind === 'suggested' && needsConfirm) {
+      box.hidden = false
+      box.dataset.state = 'warn'
+      const suggestedLabel = settingsProviderNames[det.provider] || det.provider
+      const suggestedHost = det.endpoint.replace(/^https?:\/\//, '')
+      const curLabel = settingsProviderNames[provider] || provider
+      const curHost = (providerHost(provider) || (hasValidCustomBaseUrl() ? $('baseUrl').value.trim() : '')).replace(/^https?:\/\//, '')
+      const text = document.createElement('p')
+      text.textContent = en
+        ? `Locally recognized as a ${suggestedLabel} key (${suggestedHost}). Confirm destination before sending:`
+        : `本地识别为 ${suggestedLabel} 密钥（将发往 ${suggestedHost}）。请先确认目标服务商：`
+      const actions = document.createElement('div')
+      actions.className = 'keyDetectActions'
+      const useSuggested = document.createElement('button')
+      useSuggested.type = 'button'
+      useSuggested.textContent = en
+        ? `Switch to ${suggestedLabel} (${suggestedHost})`
+        : `切换至 ${suggestedLabel}（${suggestedHost}）`
+      useSuggested.onclick = () => switchWithKey(det.provider)
+      const keepCurrent = document.createElement('button')
+      keepCurrent.type = 'button'
+      keepCurrent.textContent = curHost
+        ? en
+          ? `Keep ${curLabel} (${curHost})`
+          : `仍发往 ${curLabel}（${curHost}）`
+        : en
+          ? `Keep ${curLabel}`
+          : `仍使用 ${curLabel}`
+      keepCurrent.onclick = () => {
+        if (provider === 'proxy' && !hasValidCustomBaseUrl()) {
+          $('baseUrl').focus()
+          return
+        }
+        confirmedSettingsKeyProvider = provider
+        renderSettingsKeyDetect()
+      }
+      actions.append(useSuggested, keepCurrent)
+      box.append(text, actions)
+    } else if (det.kind === 'suggested' && det.provider === provider) {
+      box.hidden = false
+      box.dataset.state = 'ok'
+      const label = settingsProviderNames[det.provider] || det.provider
+      const host = det.endpoint.replace(/^https?:\/\//, '')
+      box.textContent = en
+        ? `Locally recognized as ${label} key · Destination: ${host}`
+        : `本地识别为 ${label} 密钥 · 将发往 ${host}`
+    } else if (det.kind === 'ambiguous' && confirmedSettingsKeyProvider === provider) {
+      box.hidden = false
+      box.dataset.state = 'ok'
+      const label = settingsProviderNames[provider] || provider
+      const host = (providerHost(provider) || $('baseUrl').value.trim()).replace(/^https?:\/\//, '')
+      box.textContent = host
+        ? en
+          ? `Destination confirmed: ${label} (${host})`
+          : `已确认目标服务商：${label}（${host}）`
+        : en
+          ? `Destination confirmed: ${label}`
+          : `已确认目标服务商：${label}`
+    } else {
+      box.hidden = true
+    }
+    syncSettingsKeyLock()
+  }
   function updateProtocol() {
     const provider = $('provider').value
     const custom = provider === 'proxy'
     const customChat = custom && $('apiProtocol').value === 'chat'
-    const localChat = provider === 'ollama' || provider === 'lmstudio'
+    const localChat = localProvider(provider)
     $('secondLabel').hidden =
       $('secondModel').hidden =
       $('secondModel').disabled =
         !(provider === 'openai' || (custom && !customChat))
-    const imageTest = provider === 'openai' || provider === 'deepseek' || customChat
+    const imageTest = provider === 'openai' || provider === 'deepseek' || provider === 'gemini' || customChat
     $('testNote').textContent = imageTest
       ? t('测试只发送内置图片和固定短文本，可能产生 API 费用。')
       : localChat
-        ? t('请使用本机地址或内网 IP。测试会发送固定短文本和已填写的密钥。HTTP 为明文传输。')
+        ? t('请使用本机地址或内网 IP。保存前须通过图片测试。测试会发送内置蓝方块图片、固定短文本和已填写的密钥。HTTP 为明文传输。')
         : t('测试会给主模型发送固定短文本，不含画面或声音。可能产生费用。')
     if (custom) $('testNote').textContent += ' ' + t('请先核对服务地址，测试会将密钥发给该服务。HTTP 为明文传输。')
-    if (provider === 'deepseek') $('testNote').textContent += ' ' + t('应用连接后，请先确认画面共享范围。')
+    if (provider === 'deepseek' || provider === 'gemini')
+      $('testNote').textContent += ' ' + t('应用连接后，请先确认画面共享范围。')
   }
   $('apiProtocol').onchange = updateProtocol
   $('createProviderKey').onclick = () => call('openApiKeys', $('provider').value).catch(report)
+  $('discoverLocal').onclick = async () => {
+    const provider = $('provider').value
+    const status = $('localDiscoverStatus')
+    const select = $('localModelList')
+    $('discoverLocal').disabled = true
+    status.textContent = t('正在检测本机 Ollama 与 LM Studio…')
+    select.hidden = true
+    select.replaceChildren()
+    try {
+      const result = await call('discoverLocalModels')
+      const preferred = result.services?.find((s) => s.provider === provider)
+      const models = preferred?.models?.length
+        ? preferred.models.map((m) => ({ ...m, provider: preferred.provider, baseUrl: preferred.baseUrl }))
+        : (result.services ?? []).flatMap((s) =>
+            (s.models ?? []).map((m) => ({ ...m, provider: s.provider, baseUrl: s.baseUrl })),
+          )
+      if (!models.length) {
+        status.textContent = t('未检测到运行中的本机服务，或尚未拉取模型。可手动填写地址，或先进入练习画布。')
+        return
+      }
+      status.textContent = en
+        ? `Found ${models.length} local model${models.length === 1 ? '' : 's'}.`
+        : `检测到 ${models.length} 个本机模型。`
+      select.append(new Option(t('已发现的本机模型'), ''))
+      for (const m of models) {
+        const prefix = m.provider === 'ollama' ? 'Ollama' : 'LM Studio'
+        const tag = m.visionLikely ? ' · ' + t('视觉推荐') : ''
+        const opt = new Option(`${prefix} · ${m.id}${tag}`, m.id)
+        opt.dataset.provider = m.provider
+        opt.dataset.baseUrl = m.baseUrl
+        select.append(opt)
+      }
+      select.hidden = false
+    } catch (e) {
+      status.textContent = connectionMessage(e.message)
+    } finally {
+      $('discoverLocal').disabled = false
+    }
+  }
+  $('localModelList').onchange = () => {
+    const opt = $('localModelList').selectedOptions?.[0]
+    if (!opt || !opt.value) return
+    const nextProvider = opt.dataset.provider
+    const nextBaseUrl = opt.dataset.baseUrl
+    const nextModel = opt.value
+    if (nextProvider && nextProvider !== $('provider').value) {
+      $('provider').value = nextProvider
+      $('provider').onchange()
+    }
+    if (nextBaseUrl) $('baseUrl').value = nextBaseUrl
+    $('modelId').value = nextModel
+    $('apiKey').value = ''
+    confirmedSettingsKeyProvider = null
+    resetProbe()
+    renderSettingsKeyDetect()
+    $('connectionError').hidden = true
+  }
   $('provider').onchange = () => {
     const provider = $('provider').value
     const openai = provider === 'openai'
     resetProbe()
     $('connectionError').hidden = true
-    const localChat = provider === 'ollama' || provider === 'lmstudio'
+    confirmedSettingsKeyProvider = null
+    const localChat = localProvider(provider)
     const custom = provider === 'proxy'
     const needsBase = custom || localChat
     const fixedModel = provider === 'deepseek' ? 'deepseek-flash' : null
     const defaultModels = {
+      gemini: 'gemini-2.5-flash',
       anthropic: 'claude-sonnet-4-5',
       openrouter: 'anthropic/claude-sonnet-4.5',
       ollama: 'qwen2.5vl',
@@ -1216,6 +1493,10 @@ if (native) {
     $('baseLabel').hidden = $('baseUrl').hidden = $('baseUrl').disabled = !needsBase
     $('baseUrl').required = needsBase
     $('baseUrl').value = defaultUrls[provider] || ''
+    $('localDiscoverBox').hidden = !localChat
+    $('localDiscoverStatus').textContent = ''
+    $('localModelList').hidden = true
+    $('localModelList').replaceChildren()
     $('protocolLabel').hidden = $('apiProtocol').hidden = $('apiProtocol').disabled = !custom
     $('apiProtocol').value = 'responses'
     $('openaiModelLabel').hidden = $('openaiModel').hidden = $('openaiModel').disabled = !openai
@@ -1225,35 +1506,59 @@ if (native) {
     showModelInput()
     $('secondModel').value = $('apiKey').value = ''
     $('apiKey').required = !localChat
-    $('apiKey').placeholder = openai ? 'sk-…' : localChat ? t('可选（本机或内网无需密钥）') : t('输入新密钥')
-    const officialVision = openai || provider === 'deepseek'
-    $('providerKeyHelp').hidden = !officialVision
-    if (officialVision) {
+    $('apiKey').placeholder =
+      openai
+        ? 'sk-…'
+        : provider === 'gemini'
+          ? 'AIza…'
+          : provider === 'anthropic'
+            ? 'sk-ant-…'
+            : provider === 'openrouter'
+              ? 'sk-or-v1-…'
+              : localChat
+                ? t('可选（本机或内网无需密钥）')
+                : t('输入新密钥')
+    const keyHelpMap = {
+      openai: ['粘贴 OpenAI Platform 上创建的密钥本身（通常以 sk- 开头）。', '创建 OpenAI API 密钥'],
+      deepseek: ['粘贴 DeepSeek 开放平台创建的 API 密钥。', '创建 DeepSeek API 密钥'],
+      gemini: ['粘贴 Google AI Studio 创建的 Gemini API 密钥（通常以 AIza 开头）。', '创建 Gemini API 密钥'],
+      anthropic: ['粘贴 Anthropic Console 创建的 API 密钥（通常以 sk-ant- 开头）。', '创建 Anthropic API 密钥'],
+      openrouter: ['粘贴 OpenRouter 创建的 API 密钥（通常以 sk-or-v1- 开头）。', '创建 OpenRouter API 密钥'],
+    }
+    const help = keyHelpMap[provider]
+    $('providerKeyHelp').hidden = !help
+    if (help) {
       $('apiKey').setAttribute('aria-describedby', 'providerKeyHint')
-      $('providerKeyHint').textContent = t(
-        openai
-          ? '粘贴 OpenAI Platform 上创建的密钥本身（通常以 sk- 开头）。'
-          : '粘贴 DeepSeek 开放平台创建的 API 密钥。',
-      )
-      $('createProviderKey').textContent = t(openai ? '创建 OpenAI API 密钥' : '创建 DeepSeek API 密钥')
+      $('providerKeyHint').textContent = t(help[0])
+      $('createProviderKey').textContent = t(help[1])
     } else {
       $('apiKey').removeAttribute('aria-describedby')
     }
+    renderSettingsKeyDetect()
     updateProtocol()
   }
   $('provider').onchange()
-  $('providerForm').oninput = () => {
+  $('apiKey').oninput = () => {
+    confirmedSettingsKeyProvider = null
+  }
+  $('providerForm').oninput = (event) => {
+    if (event.target === $('persist')) return
     $('prelocate').checked = $('axTree').checked = false
     resetProbe()
     $('connectionError').hidden = true
+    renderSettingsKeyDetect()
   }
   $('baseUrl').oninput = () => {
     $('apiKey').value = ''
+    confirmedSettingsKeyProvider = null
+    renderSettingsKeyDetect()
   }
   $('modelHelp').ontoggle = () => {
     if (!$('modelHelp').open) {
       $('apiKey').value = ''
+      confirmedSettingsKeyProvider = null
       resetProbe()
+      renderSettingsKeyDetect()
     }
   }
   function draft() {
@@ -1267,10 +1572,13 @@ if (native) {
     }
   }
   function lockConnection(disabled) {
+    connectionLocked = disabled
     for (const id of ['unlockConnection', 'saveConnection', 'clearConnection', 'testConnection'])
       $(id).disabled = disabled
+    if (!disabled) syncSettingsKeyLock()
   }
   async function updateConnection(op) {
+    if ((op === 'testConnection' || op === 'saveConnection') && settingsKeyNeedsConfirm()) return
     lockConnection(true)
     const version = ++probeVersion
     $('connectionError').hidden = true
@@ -1288,6 +1596,7 @@ if (native) {
         const input = draft()
         const code = await call(op, input)
         if (version !== probeVersion) return
+        if (localProvider(input.provider) && code === 'vision') verifiedLocalVersion = version
         result.dataset.error = code === 'text' || code === 'vision' ? 'no' : 'yes'
         result.textContent = probeMessage(code, input.provider)
         result.scrollIntoView({ block: 'nearest' })
@@ -1447,7 +1756,7 @@ $('apply').onclick = async () => {
       quick: $('quick').checked,
       desktop: $('target').value === 'desktop',
       mode: visionProfile(choice) ? 'vision' : choice,
-      modelSlot: ['alternate', 'deepseek', 'valen', 'anthropic', 'chat'].includes(choice)
+      modelSlot: ['alternate', 'deepseek', 'gemini', 'valen', 'anthropic', 'chat'].includes(choice)
         ? choice
         : 'primary',
       brain,

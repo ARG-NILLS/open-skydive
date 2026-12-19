@@ -178,6 +178,7 @@ test('doctor CLI --json prints only summary fields, hides credentials and keeps 
   const secrets = {
     ANTHROPIC_API_KEY: 'top-secret-anthropic-key',
     DEEPSEEK_API_KEY: 'top-secret-deepseek-key',
+    GEMINI_API_KEY: 'AIzaTopSecretGeminiKey999',
     OPENAI_API_KEY: 'top-secret-openai-key',
     VALEN_API_KEY: 'top-secret-valen-key',
   }
