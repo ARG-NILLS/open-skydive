@@ -324,13 +324,17 @@ export async function snapshotWithMeta(platform, control, panel, region, signal,
   const portal = control.driver?.captureFrame
   const captured = await withOverlayHidden(
     options?.overlay,
-    () => portal
-      ? control.driver.captureFrame(signal)
-      : desktopCapturer.getSources({
-          types: ['screen'],
-          thumbnailSize: captureThumbnailSize(display),
-          fetchWindowIcons: false,
-        }),
+    () => {
+      // Hiding the overlay can yield to a screen lock. Check on both sides
+      // of the native request and discard the result if the session changed.
+      control.assertDisplay()
+      if (portal) return control.driver.captureFrame(signal)
+      return desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: captureThumbnailSize(display),
+        fetchWindowIcons: false,
+      })
+    },
     signal,
   )
   signal.throwIfAborted()

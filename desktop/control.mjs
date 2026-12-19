@@ -14,6 +14,7 @@ import {
 import { openX11 } from './x11.mjs'
 import { openMac } from './macos.mjs'
 import { openWindows } from './windows.mjs'
+import { assertScreenUnlocked } from './window-policy.mjs'
 
 function contains(rect, p) {
   return (
@@ -105,6 +106,7 @@ export class Control {
     this.events = callbacks
     this.os = os
     this.screen = platform.screen
+    this.powerMonitor = platform.powerMonitor
     const resolved = resolveDisplay(platform.screen, callbacks.displayId ?? callbacks.region?.displayId ?? null)
     this.display = {
       ...resolved,
@@ -129,6 +131,7 @@ export class Control {
       this.area = viewport(this.display.bounds, callbacks.region)
     }
     try {
+      this.assertUnlocked()
       this.sample = this.driver.sample()
       this.target = this.capabilities.focusTracking ? this.driver.foreground() : null
     } catch (e) {
@@ -216,7 +219,12 @@ export class Control {
     }
   }
 
+  assertUnlocked() {
+    assertScreenUnlocked(this.powerMonitor, this.driver.screenLocked)
+  }
+
   assertDisplay() {
+    this.assertUnlocked()
     this.driver.assertActive?.()
     if (!this.isDisplayValid()) {
       throw Error('显示器已变化，请重新打开电脑控制')
@@ -318,6 +326,7 @@ export class Control {
       }
       await this.restore(signal)
       signal.throwIfAborted()
+      this.assertUnlocked()
       if (this.panel.isFocused() || !this.driver.foreground()) throw Error('无法确认输入焦点')
       assertFocus?.()
       if (a.name === 'key') {

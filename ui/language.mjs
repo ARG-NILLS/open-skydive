@@ -3,6 +3,8 @@ const requested =
 export const en = !requested.toLowerCase().startsWith('zh')
 
 const translations = {
+  '屏幕已锁定，请解锁后再开启桌面控制': 'The screen is locked. Unlock it before starting desktop control.',
+  '无法确认屏幕状态，已暂停桌面控制': 'Unable to check the screen lock. Desktop control is paused.',
   移动控制条: 'Move panel',
   移动控制条到左上角: 'Move panel to top left',
   移动控制条到右上角: 'Move panel to top right',

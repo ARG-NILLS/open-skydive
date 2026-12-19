@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { delay, keys } from '../src/actions.mjs'
+import { assertScreenUnlocked } from './window-policy.mjs'
 
 const codes = {
   a: 0,
@@ -32,6 +33,41 @@ const codes = {
 }
 const modifiers = [54, 55, 56, 58, 59, 60, 61, 62]
 const inputError = 'Mac 未接受输入，请检查窗口和权限'
+
+// Check the session before opening a picker or requesting accessibility access.
+// Load native symbols only on first use and read a fresh dictionary each time.
+let readLock
+export function macScreenLocked() {
+  if (!readLock) {
+    const koffi = createRequire(import.meta.url)('koffi')
+    const cg = koffi.load('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+    const cf = koffi.load('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+    const copySession = cg.func('void *CGSessionCopyCurrentDictionary()')
+    const string = cf.func('void *CFStringCreateWithCString(void *, str, uint32_t)')
+    const get = cf.func('void *CFDictionaryGetValue(void *, void *)')
+    const typeId = cf.func('unsigned long CFGetTypeID(void *)')
+    const boolType = cf.func('unsigned long CFBooleanGetTypeID()')()
+    const boolValue = cf.func('bool CFBooleanGetValue(void *)')
+    const release = cf.func('void CFRelease(void *)')
+    readLock = () => {
+      const session = copySession()
+      if (!session) throw Error('No Quartz session')
+      let key
+      try {
+        key = string(null, 'CGSSessionScreenIsLocked', 0x08000100)
+        if (!key) throw Error('Cannot create session key')
+        const value = get(session, key)
+        if (!value) return false
+        if (typeId(value) !== boolType) throw Error('Invalid session lock flag')
+        return boolValue(value)
+      } finally {
+        if (key) release(key)
+        release(session)
+      }
+    }
+  }
+  return readLock()
+}
 
 // Use private synthetic events at the session tap. The HID activity poll sees
 // only input presence, pointer position and Esc. No persistent global key hook.
@@ -111,6 +147,7 @@ function macApi({ systemPreferences }) {
         if (ref) release(ref)
       }
     },
+    screenLocked: macScreenLocked,
     windowOwnerAt(pos) {
       if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return null
       // kCGWindowListOptionOnScreenOnly (1) | kCGWindowListExcludeDesktopElements (16)
@@ -199,6 +236,7 @@ export function openMac(platform, _display, api = macApi(platform)) {
   let held = null
   let keysCounter = api.counter()
   const available = () => {
+    assertScreenUnlocked(platform.powerMonitor, api.screenLocked)
     if (closed || modifiers.some((c) => api.pressed(c)) || api.pressed(codes.escape)) throw Error(inputError)
   }
   const foreground = () => {
@@ -230,9 +268,11 @@ export function openMac(platform, _display, api = macApi(platform)) {
 
   return {
     foreground,
+    screenLocked: () => !closed && Boolean(api.screenLocked?.()),
     windowOwnerAt: (pos) => (!closed && typeof api.windowOwnerAt === 'function' ? api.windowOwnerAt(pos) : null),
     focusName: (id) => !closed && api.focusName?.(id),
     activate(id) {
+      assertScreenUnlocked(platform.powerMonitor, api.screenLocked)
       if (
         closed ||
         !Number.isInteger(id) ||
@@ -275,7 +315,10 @@ export function openMac(platform, _display, api = macApi(platform)) {
       const code = codes[name.split('+').at(-1)]
       if (code == null) throw Error('不支持的 Mac 按键')
       guardFocus(foreground())
-      const flags = (name.includes('primary+') ? 1 << 20 : 0) | (name.includes('shift+') ? 1 << 17 : 0)
+      // On macOS, Cmd+Tab invokes the system App Switcher; browser and editor tab
+      // cycling uses Control+Tab / Control+Shift+Tab (kCGEventFlagMaskControl).
+      const primaryFlag = name === 'primary+tab' || name === 'primary+shift+tab' ? 1 << 18 : 1 << 20
+      const flags = (name.includes('primary+') ? primaryFlag : 0) | (name.includes('shift+') ? 1 << 17 : 0)
       try {
         api.key(code, true, flags)
       } finally {
