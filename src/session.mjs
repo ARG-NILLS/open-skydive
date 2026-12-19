@@ -20,9 +20,11 @@ import {
   evaluateApproval,
   isEditableLabel,
   isEditableRole,
+  isSendAction,
   isSensitiveLabel,
   isSensitiveRole,
   isValidAskPolicy,
+  needsDraftReview,
 } from './safety-floor.mjs'
 import { PlanningTurn, StalePlan, untilAbort } from './planning-turn.mjs'
 import { Activity } from './activity.mjs'
@@ -138,16 +140,19 @@ function recentClicks(history) {
   return history.filter((b) => clicks.has(b.name)).slice(-4)
 }
 
-function justTypedDraft(history, text) {
+// A repeated click needs uninterrupted typing. For safety checks, also inspect
+// fragments separated by cursor movement or scrolling.
+function justTypedDraft(history, includeEdits = false) {
   let draft = ''
   for (let i = history.length - 1; i >= 0; i--) {
     const action = history[i]
     if (!isInput(action)) continue
     if (action.name === 'type') draft = action.text + draft
     else if (action.name === 'key' && action.key === 'shift+enter') draft = '\n' + draft
+    else if (includeEdits && (action.name === 'scroll' || (action.name === 'key' && action.key !== 'enter'))) continue
     else break
   }
-  return draft === text
+  return draft
 }
 
 function canRepeatClick(task, a, config) {
@@ -171,7 +176,7 @@ function canRepeatClick(task, a, config) {
   // A send cannot double as a pagination retry, even with an explicit review reason.
   if (a.messageReview || previous.messageReview) {
     if (!a.messageReview || !previous.messageReview) return false
-    return justTypedDraft(task.history, a.messageReview.text)
+    return justTypedDraft(task.history) === a.messageReview.text
   }
 
   // Reviewed pagination must be consecutive and is capped at three clicks.
@@ -1339,7 +1344,10 @@ export class Session {
       const resolvedRisk = cfg.fastDecision
         ? a[actionRisk] ?? (a[lowRiskClick] ? 'low' : a.review ? 'needs_review' : null)
         : null
-      const decision = evaluateApproval(a, cfg, {
+      const approvalContext = {
+        draft: explicitPolicy === 'turbo' && a.messageReview ? justTypedDraft(task.history, true) : '',
+        previousSend: task.previousSend,
+        sensitiveDraft: task.sensitiveDraft,
         local: task.local,
         external: task.external,
         voice: task.voice,
@@ -1364,7 +1372,8 @@ export class Session {
         risk: resolvedRisk,
         lowRiskClick: Boolean(a[lowRiskClick]),
         crossCheck,
-      })
+      }
+      const decision = evaluateApproval(a, cfg, approvalContext)
       const review = decision.requiresReview
       const strictWatch = Boolean(decision.safetyFloor || resolvedRisk === 'unknown')
       if (task.turn) task.turn.strictWatch = strictWatch
@@ -1628,6 +1637,19 @@ export class Session {
       task.inputInFlight = null
       task.validationFeedback = null
       task.history.push(a)
+      // Keep only risk flags across clicks, scrolling and cursor movement. A failed
+      // or rejected action must never clear the pending draft or count as a send.
+      if (explicitPolicy === 'turbo') {
+        if (a.name === 'type') {
+          task.previousSend = false
+          task.sensitiveDraft ||= needsDraftReview(a.text) || needsDraftReview(justTypedDraft(task.history, true))
+        } else if (a.name === 'key' && a.key === 'shift+enter') {
+          task.sensitiveDraft = true
+        } else if (isSendAction(a, approvalContext)) {
+          task.previousSend = true
+          task.sensitiveDraft = false
+        }
+      }
       if (task.live) {
         task.live.inputStarted = false
         task.live.executedActions = task.history.slice()

@@ -138,6 +138,7 @@ const translations = {
   每次询问: 'Ask every time',
   '智能审批（推荐）': 'Smart (Recommended)',
   'Turbo（仅本次生效）': 'Turbo (this session only)',
+  'Turbo（自动发送）': 'Turbo (auto-send)',
   智能: 'Smart',
   未知的审批策略: 'Unknown approval policy.',
   '每次询问：每次真实点击、拖动、键入和按键都需明确确认，禁用自动倒计时与合并批准。':
@@ -146,8 +147,8 @@ const translations = {
     'Smart (Recommended): automatically runs low-risk steps with verified control evidence. Unlabeled icons, send, delete, payment, publish, authorization, terminals and password fields always ask.',
   '智能审批（双脑）：仅在独立定位同意、当前动作获低风险票且画面与焦点仍有效时自动执行；复核失败绝不降级，发送与高风险操作始终确认。':
     'Smart (Dual): runs automatically only when independent location agrees, the action has a low-risk verdict, and the screen and focus stay valid. Reviewer failures never downgrade; send and high-risk actions always ask.',
-  'Turbo 仅本次会话生效（切换共享范围、结束控制或重启即清除）：可加速已验证的连续编辑、导航与非敏感拖动；发送消息、终端、密码字段、删除、支付、发布、授权及高风险操作仍逐次确认。':
-    'Turbo applies to this session only (cleared on scope change, exit, or restart): accelerates verified editing, navigation and non-sensitive drags. Sending messages, terminals, password fields, delete, pay, publish, authorize and flagged actions still require confirmation each time.',
+  'Turbo 仅本次会话生效。单脑模式下，文字指令可自动执行点击、输入、拖动、Enter 和 Shift+Enter，也可自动发送普通单行消息。语音指令发送消息、多行消息、密码字段、终端、删除、支付、发布和授权仍需确认。切换共享范围、结束控制或重启即清除。':
+    'Turbo applies to this session only. In Single, typed requests can automatically click, type, drag, press Enter or Shift+Enter and send ordinary single-line messages. Voice sends, multiline messages, password fields, terminal input, deletion, payment, publishing and authorization still require confirmation. Changing scope, leaving desktop control or restarting clears Turbo.',
   '发送消息前需要你明确确认。': 'Confirm before sending this message.',
   '该操作已标记为需要人工确认。': 'This action requires manual confirmation.',
   '操作落点位于受保护区域，需要你明确确认。': 'Target is inside a protected region and requires confirmation.',

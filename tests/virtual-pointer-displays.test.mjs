@@ -630,8 +630,9 @@ test('Same-resolution dual displays fail closed when desktopCapturer source cann
   assert.deepEqual(meta.maskRects, []) // panel on primary does not mask secondary capture
 })
 
-test('Regression 1: createOverlayCaptureGuard handles mid-settle abort without leaking, shares settle across concurrent captures, and avoids sticky pointer state while honoring clearGraceMs', async () => {
-  let clock = 1000
+test('Regression 1: createOverlayCaptureGuard handles mid-settle abort without leaking, shares settle across concurrent captures, and avoids sticky pointer state while honoring clearGraceMs', async (t) => {
+  const { timers } = t.mock
+  timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 })
   let hides = 0
   let restores = 0
   let clearedPointers = 0
@@ -652,7 +653,7 @@ test('Regression 1: createOverlayCaptureGuard handles mid-settle abort without l
     },
     settleMs: 30,
     clearGraceMs: 40,
-    now: () => clock,
+    now: () => Date.now(),
   })
 
   // 1a. Abort during 30ms settle wait rolls back depth and restores overlay cleanly (no permanent black-out).
@@ -666,8 +667,11 @@ test('Regression 1: createOverlayCaptureGuard handles mid-settle abort without l
     },
     ac1.signal,
   )
-  setTimeout(() => ac1.abort(Error('aborted-during-settle')), 8)
+  timers.tick(8)
+  assert.equal(guard.status().settling, true)
+  ac1.abort(Error('aborted-during-settle'))
   await assert.rejects(p1, /aborted-during-settle/)
+  assert.deepEqual(timeline, ['hide:1', 'restore:1'])
   assert.equal(hides, 1)
   assert.equal(restores, 1)
   assert.deepEqual(guard.status(), {
@@ -683,8 +687,6 @@ test('Regression 1: createOverlayCaptureGuard handles mid-settle abort without l
   timeline.length = 0
   const acA = new AbortController()
   const acB = new AbortController()
-  const startedAt = performance.now()
-  let capturedBAt = 0
   const pA = withOverlayHidden(
     guard,
     async () => {
@@ -692,24 +694,30 @@ test('Regression 1: createOverlayCaptureGuard handles mid-settle abort without l
     },
     acA.signal,
   )
-  await new Promise((r) => setTimeout(r, 6))
+  timers.tick(6)
   const pB = withOverlayHidden(
     guard,
     async () => {
-      capturedBAt = performance.now() - startedAt
       timeline.push('captureB')
       return 'okB'
     },
     acB.signal,
   )
-  await new Promise((r) => setTimeout(r, 6))
+  timers.tick(6)
+  assert.equal(guard.status().depth, 2)
   acA.abort(Error('abortA'))
   await assert.rejects(pA, /abortA/)
   // Overlay MUST still be hidden while B is settling/capturing!
   assert.equal(guard.status().hidden, true)
   assert.equal(guard.status().depth, 1)
+  // B shares A's 30 ms deadline, even on runners with coarse system timers.
+  timers.tick(17)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(timeline, ['hide:2'])
+  assert.equal(guard.status().settling, true)
+  timers.tick(1)
   assert.equal(await pB, 'okB')
-  assert.ok(capturedBAt >= 24, `Concurrent capture B must wait for compositor settle, got ${capturedBAt}ms`)
+  assert.deepEqual(timeline, ['hide:2', 'captureB', 'restore:2'])
   assert.equal(guard.status().hidden, false)
   assert.equal(guard.status().depth, 0)
   assert.equal(hides, 2)
@@ -717,7 +725,7 @@ test('Regression 1: createOverlayCaptureGuard handles mid-settle abort without l
 
   // 1c. Pointer clear does NOT stick preview state; immediate 0ms capture honors clearGraceMs, then empty captures skip hide completely.
   guard.noteMark({ name: 'clear' })
-  clock += 100
+  timers.tick(100)
   guard.noteMark({ name: 'pointer', state: 'aim', x: 500, y: 500, preview: true })
   assert.equal(guard.status().pointerVisible, true)
   assert.equal(guard.status().preview, false)
@@ -727,23 +735,29 @@ test('Regression 1: createOverlayCaptureGuard handles mid-settle abort without l
 
   // Immediate capture within clearGraceMs (0ms later) STILL hides & settles so cleared compositor frame can't leak.
   const hidesBeforeGrace = hides
-  await withOverlayHidden(guard, async () => 'grace', new AbortController().signal)
+  const grace = withOverlayHidden(guard, async () => 'grace', new AbortController().signal)
+  assert.equal(guard.status().settling, true)
+  timers.tick(30)
+  assert.equal(await grace, 'grace')
   assert.equal(hides, hidesBeforeGrace + 1)
 
   // After clearGraceMs expires with nothing visible, capture does NOT hide or wait at all!
-  clock += 100
+  timers.tick(100)
   const hidesBeforeEmpty = hides
-  const emptyStart = performance.now()
-  await withOverlayHidden(guard, async () => 'empty', new AbortController().signal)
+  const empty = withOverlayHidden(guard, async () => 'empty', new AbortController().signal)
+  assert.equal(guard.status().settling, false)
+  assert.equal(await empty, 'empty')
   assert.equal(hides, hidesBeforeEmpty)
-  assert.ok(performance.now() - emptyStart < 20)
 
   // 1d. clearPreview followed immediately by 0ms capture also honors clearGraceMs.
   guard.noteMark({ name: 'mark', x: 300, y: 300, preview: true })
   guard.noteMark({ name: 'clearPreview' })
   assert.equal(guard.status().preview, false)
   const hidesBeforePreviewGrace = hides
-  await withOverlayHidden(guard, async () => 'after-clearPreview', new AbortController().signal)
+  const preview = withOverlayHidden(guard, async () => 'after-clearPreview', new AbortController().signal)
+  assert.equal(guard.status().settling, true)
+  timers.tick(30)
+  assert.equal(await preview, 'after-clearPreview')
   assert.equal(hides, hidesBeforePreviewGrace + 1)
   assert.equal(clearedPointers, 0)
 })

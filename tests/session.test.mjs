@@ -1925,10 +1925,10 @@ test('smart askPolicy runs evidenced navigation and draft input without prompts 
   }
 })
 
-test('turbo accelerates verified edits, navigation and non-sensitive drags while STILL requiring manual confirmation for messageReview sends, flagged reviews, dangerous keys, and terminals', async () => {
+test('Turbo runs edits, navigation, drags and sends but asks before dangerous keys, flagged actions and terminal input', async () => {
   const messageReview = { recipient: 'Alex', text: 'Sounds good' }
   const sendClick = { name: 'click', x: 960, y: 950, messageReview }
-  const sendEnter = { name: 'key', key: 'enter', messageReview }
+  const sendEnter = { name: 'key', key: 'enter', messageReview: { recipient: 'Alex', text: 'See you soon' } }
   const drag = { name: 'drag', x: 200, y: 200, x2: 400, y2: 200 }
   const riskyClick = { name: 'click', x: 500, y: 500, review: 'Delete permanently' }
   const dangerousKey = { name: 'key', key: 'delete' }
@@ -1937,6 +1937,7 @@ test('turbo accelerates verified edits, navigation and non-sensitive drags while
     [{ name: 'click', x: 520, y: 650 }, { name: 'type', text: 'Sounds good' }],
     [drag],
     [sendClick],
+    [{ name: 'type', text: 'See you soon' }],
     [sendEnter],
     [dangerousKey],
     [riskyClick],
@@ -1961,36 +1962,20 @@ test('turbo accelerates verified edits, navigation and non-sensitive drags while
   }
   const work = session.submit('Reply to Alex and send')
   try {
-    // Rounds 1-3 (rightClick, click+type, non-sensitive drag) auto-ran; round 4 messageReview sendClick MUST prompt!
     const r1 = await waitReview()
     assert.equal(r1.phase, 'review')
-    assert.deepEqual(r1.messageReview, messageReview)
     assert.equal(r1.countdownMs, 0)
-    assert.equal(actions.length, 4)
+    assert.deepEqual(actions, rounds.slice(0, 6).flat())
     session.review(r1.id, true)
-    // Round 5 messageReview sendEnter MUST ALSO prompt individually!
     const r2 = await waitReview(r1.id)
     assert.equal(r2.phase, 'review')
-    assert.deepEqual(r2.messageReview, messageReview)
     assert.equal(r2.countdownMs, 0)
-    assert.equal(actions.length, 5)
+    assert.deepEqual(actions.at(-1), dangerousKey)
     session.review(r2.id, true)
-    // Round 6 dangerous delete key MUST prompt!
-    const r3 = await waitReview(r2.id)
-    assert.equal(r3.phase, 'review')
-    assert.equal(r3.countdownMs, 0)
-    assert.equal(actions.length, 6)
-    session.review(r3.id, true)
-    // Round 7 flagged review MUST prompt!
-    const r4 = await waitReview(r3.id)
-    assert.equal(r4.phase, 'review')
-    assert.equal(r4.countdownMs, 0)
-    assert.equal(actions.length, 7)
-    session.review(r4.id, true)
     await work
     assert.equal(session.state.phase, 'done')
-    assert.equal(actions.length, 8)
-    assert.equal(states.filter((s) => s.phase === 'review').length, 4)
+    assert.equal(actions.length, 9)
+    assert.equal(states.filter((s) => s.phase === 'review').length, 2)
   } finally {
     session.stop()
     await work
@@ -2935,7 +2920,7 @@ test('exhausted planning retries explain the cause and preserve the live outcome
 const sendMessage = (text) => ({ name: 'click', x: 967, y: 967, messageReview: { recipient: 'Team', text } })
 const typeDraft = (text) => ({ name: 'type', text })
 
-async function runClickSequence(steps, { recover, approve = () => true } = {}) {
+async function runClickSequence(steps, { recover, approve = () => true, askPolicy = 'turbo' } = {}) {
   const reviews = []
   const feedback = []
   const { session, actions } = harness({
@@ -2948,7 +2933,7 @@ async function runClickSequence(steps, { recover, approve = () => true } = {}) {
       }
       return [steps[task.history.length] ?? done]
     },
-  }, { desktop: true, mode: 'vision', askPolicy: 'turbo', quick: false })
+  }, { desktop: true, mode: 'vision', askPolicy, quick: false })
   session.publish = (state) => {
     if (state.phase !== 'review') return
     reviews.push(state)
@@ -2958,7 +2943,7 @@ async function runClickSequence(steps, { recover, approve = () => true } = {}) {
   return { actions, reviews, feedback, state: session.state }
 }
 
-test('each new draft at the same Send button gets its own manual review, including multiline replies', async () => {
+test('Smart reviews each new draft at the same Send button, including multiline replies', async () => {
   const first = sendMessage('Reply 1')
   const second = sendMessage('Hello\r\nTeam')
   const third = sendMessage('Reply 3')
@@ -2966,7 +2951,7 @@ test('each new draft at the same Send button gets its own manual review, includi
     typeDraft('Reply 1'), first,
     { ...click, y: 310 }, typeDraft('Hello'), { name: 'key', key: 'shift+enter' }, typeDraft('Team'), second,
     { ...click, y: 420 }, typeDraft('Reply 3'), third,
-  ])
+  ], { askPolicy: 'smart' })
   assert.equal(state.phase, 'done')
   assert.deepEqual(feedback, [])
   const sends = reviews.filter((s) => s.messageReview)
@@ -2979,10 +2964,83 @@ test('denying the next send leaves the first message sent only once', async () =
   const first = sendMessage('First')
   const { actions, reviews } = await runClickSequence(
     [first, typeDraft('Second'), sendMessage('Second')],
-    { approve: (state) => state.messageReview?.text !== 'Second' },
+    { askPolicy: 'always', approve: (state) => state.messageReview?.text !== 'Second' },
   )
   assert.equal(reviews.filter((s) => s.messageReview).length, 2)
   assert.deepEqual(actions, [first, typeDraft('Second')])
+})
+
+test('Turbo checks each fresh draft, preserving manual rejection for a multiline reply', async () => {
+  const first = sendMessage('First')
+  const second = sendMessage('Second')
+  const steps = [
+    typeDraft('First'), first, typeDraft('Second'), second,
+    typeDraft('Hello'), { name: 'key', key: 'shift+enter' }, typeDraft('Team'), sendMessage('Hello\nTeam'),
+  ]
+  const { actions, reviews, feedback } = await runClickSequence(steps, { approve: () => false })
+  assert.deepEqual(actions, steps.slice(0, -1))
+  assert.deepEqual(feedback, [])
+  assert.equal(reviews.length, 1)
+  assert.equal(reviews[0].messageReview.text, 'Hello\nTeam')
+  assert.equal(reviews[0].countdownMs, 0)
+})
+
+test('Turbo asks before repeating a send via another control without a new draft', async () => {
+  const send = sendMessage('Hello')
+  const enter = { name: 'key', key: 'enter', messageReview: send.messageReview }
+  const bareEnter = { name: 'key', key: 'enter' }
+  for (const steps of [
+    [send, enter], [enter, send], [send, bareEnter], [bareEnter, send],
+    [send, { name: 'key', key: 'left' }, bareEnter],
+    [{ ...click, [observedLabel]: 'Send' }, { name: 'scroll', dy: 400 }, bareEnter],
+  ]) {
+    const { actions, reviews } = await runClickSequence(steps, { approve: () => false })
+    assert.deepEqual(actions, steps.slice(0, -1))
+    assert.equal(reviews.length, 1)
+    assert.equal(reviews[0].countdownMs, 0)
+  }
+})
+
+test('approving a sensitive draft never authorizes a later Turbo send or Enter', async () => {
+  const draft = typeDraft('sk-1234567890abcdef')
+  for (const steps of [
+    [draft, sendMessage('OK')],
+    [draft, { name: 'key', key: 'enter' }],
+    [draft, { ...click, [observedLabel]: 'Send' }],
+    [draft, click],
+    [draft, { name: 'key', key: 'left' }, { name: 'key', key: 'enter' }],
+    [draft, { name: 'scroll', dy: 400 }, { name: 'key', key: 'enter' }],
+    [draft, { ...click, [observedLabel]: 'Message' }, sendMessage('OK')],
+  ]) {
+    let approvals = 0
+    const { actions, reviews } = await runClickSequence(steps, { approve: () => ++approvals === 1 })
+    assert.equal(reviews.length, 2)
+    assert.deepEqual(actions, steps.slice(0, -1))
+  }
+})
+
+test('Turbo retains bulk and multiline draft checks after scrolling', async () => {
+  for (const draft of [
+    [typeDraft('@here urgent')],
+    [typeDraft('Hello'), { name: 'key', key: 'shift+enter' }, typeDraft('Team')],
+  ]) {
+    const steps = [...draft, { name: 'scroll', dy: 400 }, { name: 'key', key: 'enter' }]
+    const { actions, reviews } = await runClickSequence(steps, { approve: () => false })
+    assert.deepEqual(actions, steps.slice(0, -1))
+    assert.equal(reviews.length, 1)
+  }
+})
+
+test('Turbo checks the complete draft across cursor movement before sending', async () => {
+  for (const send of [{ name: 'key', key: 'enter' }, sendMessage(' 1111 1111')]) {
+    const draft = [
+      typeDraft('4111 1111'), { name: 'key', key: 'left' },
+      { name: 'key', key: 'right' }, typeDraft(' 1111 1111'),
+    ]
+    const { actions, reviews } = await runClickSequence([...draft, send], { approve: () => false })
+    assert.deepEqual(actions, draft)
+    assert.equal(reviews.length, 1)
+  }
 })
 
 test('a review reason, unrelated typing or an intervening send cannot authorize a duplicate Send', async () => {
