@@ -405,6 +405,14 @@ function settleLiveTask(task, outcome) {
   task.live.settle?.(outcome)
 }
 
+const staleMessages = {
+  capture_timeout: '屏幕画面读取超时，请重试',
+  capture: '无法读取屏幕画面，请重试',
+  display: '显示器状态持续变化，请稍后重试',
+  target: '目标位置持续变化，请等界面稳定后重试',
+  body: '界面持续变化，请等画面稳定后重试',
+}
+
 function liveErrorOutcome(task, error) {
   const msg = error?.message || '操作中断'
   const executedActions = task.history.slice()
@@ -448,7 +456,7 @@ function liveErrorOutcome(task, error) {
   if (/仅标注模式|纯本地模式/.test(msg)) {
     return { status: 'rejected', reason: 'guide_only', error: msg, executed: false, executedActions }
   }
-  if (/目标已变化|界面持续变化/.test(msg)) {
+  if (error?.cause instanceof StalePlan || /目标已变化|界面持续变化/.test(msg)) {
     return { status: 'failed', reason: 'target_changed', error: msg, executed: false, executedActions }
   }
   return { status: 'failed', reason: 'error', error: msg, executed: false, executedActions }
@@ -480,7 +488,10 @@ async function modelPlan(host, task, config, memory, signal, { focus, inputHeld,
       signal.throwIfAborted()
       if (config.desktop && host.watchPlanning) {
         turn.watch((options) =>
-          host.watchPlanning({ ...options, frame, compact, initialFocus: focus, baseline: task.evidence }),
+          host.watchPlanning({
+            ...options, frame, compact, initialFocus: focus, baseline: task.evidence,
+            strict: () => Boolean(turn.strictWatch),
+          }),
         )
       }
     },
@@ -1049,7 +1060,7 @@ export class Session {
               continue
             }
           } else if (++stale <= 2) continue
-          else error = Error('界面持续变化，请等画面稳定后重试')
+          else error = Error(staleMessages[error.reason] ?? staleMessages.body, { cause: error })
         }
         settleLiveTask(task, liveErrorOutcome(task, error))
         this.interrupt()
@@ -1355,6 +1366,8 @@ export class Session {
         crossCheck,
       })
       const review = decision.requiresReview
+      const strictWatch = Boolean(decision.safetyFloor || resolvedRisk === 'unknown')
+      if (task.turn) task.turn.strictWatch = strictWatch
       const startApproval = decision.allowGrouped
       reuseApproval = decision.reuseApproval
       if (decision.safetyFloor || (!decision.reuseApproval && !decision.autoAllowed) || !sameApprovedFocus) {
@@ -1367,7 +1380,9 @@ export class Session {
           this.host.recheck &&
           (review || decision.policy === 'smart' || decision.policy === 'turbo'))
       if (task.turn && a.name !== 'wait' && a.name !== 'movePanel') {
-        if (!cfg.fastDecision || !isInput(a)) await task.turn.check(a)
+        // The parallel capture may predate a risk vote that made this click sensitive.
+        if (!cfg.fastDecision || !isInput(a) || (strictWatch && clicks.has(a.name)))
+          await task.turn.check(a)
         signal.throwIfAborted()
         task.turn.preview = !!(review && a.x != null && this.host.preview)
         // Do not mistake our own annotation for an obscured click target.

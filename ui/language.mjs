@@ -671,6 +671,11 @@ const translations = {
     'Could not capture the selected display. Check screen recording access or re-select a display (will not fall back to the primary screen).',
   '检测到手动输入，已取消点击': 'Manual input detected. Click cancelled.',
   '检测到鼠标移动，已取消点击': 'Mouse movement detected. Click cancelled.',
+  '界面持续变化，请等画面稳定后重试': 'The screen kept changing. Wait for it to settle and try again.',
+  '目标位置持续变化，请等界面稳定后重试': 'The target kept changing. Wait for the screen to settle and try again.',
+  '屏幕画面读取超时，请重试': 'Screen capture timed out. Please try again.',
+  '无法读取屏幕画面，请重试': 'Could not capture the screen. Please try again.',
+  '显示器状态持续变化，请稍后重试': 'Display state kept changing. Please try again shortly.',
 }
 const setupErrors = {
   'Choose a provider.': '请选择服务商',

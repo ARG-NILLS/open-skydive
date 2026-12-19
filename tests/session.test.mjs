@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Session } from '../src/session.mjs'
-import { createLabelObserver } from '../desktop/dual-brain.mjs'
-import { action, axTarget, createAxContext, delay, isAxClick, modelAction, needsReview, observedLabel, ocrTarget, parseResult, toPoint } from '../src/actions.mjs'
+import { createLabelObserver, riskReview } from '../desktop/dual-brain.mjs'
+import { action, actionRisk, axTarget, createAxContext, delay, isAxClick, modelAction, needsReview, observedLabel, ocrTarget, parseResult, toPoint } from '../src/actions.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
 import { planLocal } from '../src/local.mjs'
 
@@ -2826,6 +2826,110 @@ test('step checkpoints pause cleanly without replaying stale pending actions and
   assert.equal(actions.length, 3)
   assert.equal(actions[2].text, 'fresh-after-resume')
   assert.equal(calls, 3)
+})
+
+test('the planning watcher uses the approval safety floor for unflagged clicks', async () => {
+  for (const app of ['Notes', 'Terminal']) {
+    const checks = []
+    const { session, actions } = harness({
+      focusToken: () => 'window',
+      focusName: () => app,
+      watchPlanning({ strict, invalidate }) {
+        return {
+          stop() {},
+          check() {
+            checks.push(strict())
+            invalidate('target')
+          },
+        }
+      },
+      plan(task) {
+        task.watchFrame('screen')
+        return [click]
+      },
+    }, { desktop: true, mode: 'vision', quick: false })
+    await session.submit('Choose a tab')
+    assert.deepEqual(checks, Array(3).fill(app === 'Terminal'))
+    assert.deepEqual(actions, [])
+  }
+})
+
+async function checkLateRisk(risk, taskReview) {
+  let sampled
+  const checks = []
+  const { session, actions, states } = harness({
+    focusToken: () => 'window',
+    watchPlanning({ action, strict, invalidate }) {
+      sampled = Promise.withResolvers()
+      return {
+        stop() {},
+        check() {
+          checks.push([strict(), action()[actionRisk]])
+          if (strict()) invalidate('body')
+          sampled.resolve()
+        },
+      }
+    },
+    plan(task) {
+      task.watchFrame('screen')
+      return [click]
+    },
+    async assessAction(a, _task, _signal, grouped) {
+      await sampled.promise
+      assert.equal(grouped, taskReview)
+      return { ...a, review: riskReview(a, risk, 'Test', grouped), [actionRisk]: risk }
+    },
+  }, { desktop: true, mode: 'vision', fastDecision: true, taskReview, quick: false, countdown: false })
+  const work = session.submit('Choose a tab')
+  try {
+    await tick()
+    assert.equal(session.state.phase, 'error')
+    assert.equal(states.some((state) => state.phase === 'review'), false)
+    assert.deepEqual(checks, Array(3).fill([[false, undefined], [true, risk]]).flat())
+    assert.deepEqual(actions, [])
+  } finally {
+    session.stop()
+    await work
+  }
+}
+
+test('late risk votes trigger a strict watch check before fast decision can ask for approval', async () => {
+  await checkLateRisk('needs_review', false)
+  await checkLateRisk('unknown', true)
+})
+
+test('exhausted planning retries explain the cause and preserve the live outcome', async () => {
+  for (const [reason, pattern] of [
+    ['capture_timeout', /屏幕画面读取超时/],
+    ['capture', /无法读取屏幕画面/],
+    ['target', /目标位置持续变化/],
+    ['display', /显示器状态持续变化/],
+    ['body', /界面持续变化/],
+  ]) {
+    let attempts = 0
+    const outcomes = []
+    const { session, actions } = harness(
+      {
+        watchPlanning({ invalidate }) {
+          return { stop() {}, check: () => invalidate(reason) }
+        },
+        async plan(task) {
+          attempts++
+          task.watchFrame('screen')
+          return [done]
+        },
+      },
+      { desktop: true, mode: 'vision', quick: false },
+    )
+    await session.submit('Click target', { live: { settle: (result) => outcomes.push(result) } })
+    assert.equal(attempts, 3)
+    assert.deepEqual(actions, [])
+    assert.equal(outcomes.length, 1)
+    assert.equal(outcomes[0].reason, 'target_changed')
+    assert.equal(outcomes[0].executed, false)
+    assert.equal(session.state.phase, 'error')
+    assert.match(session.state.text, pattern)
+  }
 })
 
 const sendMessage = (text) => ({ name: 'click', x: 967, y: 967, messageReview: { recipient: 'Team', text } })
