@@ -41,7 +41,7 @@ export async function checkIncrementalUI(browser, origin, lang) {
         export async function openMic(rate, options = {}) {
           if (options.onSamples) {
             if (window.denyMic) throw new DOMException('Denied', 'NotAllowedError')
-            options.onSamples([0, -0.25])
+            options.onSamples(window.silentMic ? [0, 0] : [0, -0.25])
             return true
           }
           window.micOpens ??= []
@@ -52,7 +52,7 @@ export async function checkIncrementalUI(browser, origin, lang) {
           }
           return true
         }
-        export function endMic() {}
+        export function endMic() { window.micStops = (window.micStops || 0) + 1 }
       `,
     }),
   )
@@ -98,6 +98,9 @@ export async function checkIncrementalUI(browser, origin, lang) {
     window.openedSettings = []
     let doctorLoads = 0
     window.sky = {
+      audio(samples, id) {
+        window.testAudioId = id
+      },
       listen(callback) {
         window.receive = callback
       },
@@ -108,6 +111,11 @@ export async function checkIncrementalUI(browser, origin, lang) {
         if (op === 'exit') return window.receive('configured', empty.settings)
         if (op === 'installVoice') return { voice: true }
         if (op === 'testMic') return (window.testingMic = data)
+        if (op === 'voiceTest') {
+          if (!data.stop && window.micBusy) return false
+          window.phraseId = data.stop ? null : data.id
+          return true
+        }
         if (op === 'permissions') return { accessibility: false, screen: true }
         if (op === 'doctor') {
           doctorLoads++
@@ -340,6 +348,8 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await page.setViewportSize({ width: 1120, height: 820 })
   await $('welcomeVoice').click()
   await screenshot('voice')
+  assert(await $('checkPhrase').isDisabled())
+  assert.match(await $('phraseResult').innerText(), lang === 'en' ? /Install the offline/ : /安装离线语音包/)
   await page.evaluate(() => { window.denyMic = true })
   await $('checkMic').click()
   await $('micPermission').click()
@@ -349,7 +359,51 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await page.waitForFunction(() => document.querySelector('#micLevel').value > 0)
   await $('launchVoice').click()
   await page.waitForSelector('#launchVoiceState[data-ready=true]')
+  assert(await $('checkPhrase').isEnabled())
+  const phrase = lang === 'en' ? 'open the browser' : '打开浏览器'
+  assert((await $('phraseResult').innerText()).includes(phrase))
+  const startPhrase = async () => {
+    await $('checkPhrase').click()
+    const id = await page.evaluate(() => window.phraseId)
+    assert(Number.isInteger(id))
+    await emit('voiceTest', { id, ready: true })
+    assert.equal(await page.evaluate(() => window.testAudioId), id)
+    return id
+  }
+  const first = await startPhrase()
+  assert.equal(await page.evaluate(() => window.testingMic), false)
+  await emit('voiceTest', { id: first, text: phrase, final: false })
+  assert.equal(await $('phraseResult').innerText(), '… ' + phrase)
+  await emit('voiceTest', { id: first, text: phrase, final: true })
+  assert.match(await $('phraseResult').innerText(), lang === 'en' ? /Recognized correctly/ : /识别正确/)
+  assert.equal(await page.evaluate(() => window.phraseId), null)
+  const stops = await page.evaluate(() => {
+    window.micBusy = true
+    return window.micStops
+  })
+  await $('checkPhrase').click()
+  assert.match(await $('phraseResult').innerText(), /Stop listening|请先停止/)
+  assert.equal(await page.evaluate(() => window.micStops), stops)
+  await page.evaluate(() => { window.micBusy = false })
+  const second = await startPhrase()
+  await emit('voiceTest', { id: first, text: phrase, final: true })
+  assert.equal(await page.evaluate(() => window.phraseId), second)
+  await emit('voiceTest', { id: second, text: 'wrong', final: true })
+  assert.match(await $('phraseResult').innerText(), /wrong.*(Did not hear|没有听到)/)
+  await page.evaluate(() => { window.silentMic = true })
+  await emit('voiceTest', { id: await startPhrase(), timeout: true })
+  assert.match(await $('phraseResult').innerText(), /No sound detected|未检测到声音/)
+  await page.evaluate(() => { window.silentMic = false })
+  await startPhrase()
+  await $('checkMic').click()
+  assert.equal(await page.evaluate(() => window.phraseId), null)
+  assert.equal(await page.evaluate(() => window.testingMic), true)
+  await startPhrase()
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  assert.equal(await page.evaluate(() => window.phraseId), null)
+  await startPhrase()
   await $('voiceDesktop').click()
+  assert.equal(await page.evaluate(() => window.phraseId), null)
   assert.equal(await page.evaluate(() => window.testingMic), false)
   assert.equal(await $('micLevel').evaluate((meter) => meter.value), 0)
   assert.equal(await $('launchOpenAI').getAttribute('aria-pressed'), 'true')
@@ -368,7 +422,7 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await emit('voiceToggle')
   assert(
     await page.evaluate(() => window.calls.every((op) =>
-      ['boot', 'anchors', 'installVoice', 'testMic', 'permissions', 'openSettings'].includes(op))),
+      ['boot', 'anchors', 'installVoice', 'testMic', 'voiceTest', 'permissions', 'openSettings'].includes(op))),
   )
   await $('launchStart').click()
   await page.waitForSelector('body.desktop')
@@ -644,6 +698,21 @@ export async function checkIncrementalUI(browser, origin, lang) {
     if (override.desktop) {
       const height = () => $('dock').evaluate((node) => node.offsetHeight)
       const idle = await height()
+      const text = ['Hello', '', '<em>literal</em>', 'X'.repeat(350), ...Array(15).fill('line')].join('\n')
+      const send = { phase: 'review', text: '确认发送消息', messageReview: { recipient: 'Alex', text } }
+      await emit('state', { ...send, id: 60 })
+      assert.equal(await $('why').textContent(), text)
+      assert(await $('why').evaluate((el) => {
+        el.scrollTop = el.scrollHeight
+        return getComputedStyle(el).whiteSpace === 'pre-wrap' && el.scrollTop > 0 && el.scrollWidth <= el.clientWidth
+      }))
+      assert.equal(await $('messageRecipient').innerText(), (lang === 'en' ? 'Recipient' : '收件人') + ' · Alex')
+      assert.equal(await $('allow').innerText(), lang === 'en' ? 'Send message' : '确认发送')
+      await emit('state', { ...send, id: 61 })
+      assert.equal(await $('why').evaluate((el) => el.scrollTop), 0)
+      await emit('state', { phase: 'review', id: 62, text: 'Check action', review: 'Confirm?' })
+      assert(await $('messageRecipient').isHidden())
+      assert.equal(await $('why').innerText(), 'Confirm?')
       await emit('state', { phase: 'running', text: 'test' })
       await $('pause').click()
       assert(await page.evaluate(() => window.calls.includes('pause')))

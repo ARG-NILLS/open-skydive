@@ -1,4 +1,5 @@
 import { en, t, connectionMessage, probeMessage } from './language.mjs'
+import { phraseMatch, testPhrase } from '../src/voice-test.mjs'
 import { DEFAULT_OPENAI_MODEL } from '../src/openai-models.mjs'
 import { inspectApiKey, providerHost, requiresProviderConfirmation } from '../src/key-detect.mjs'
 import { migrateAskPolicy } from '../src/safety-floor.mjs'
@@ -183,50 +184,109 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     selectedDisplayId = null,
     launchRegion = null
 
+  let checkId = 0
+  const phrase = en ? testPhrase.en : testPhrase.zh
+  const phraseHint = en
+    ? `Say “${phrase}”. This local test sends no audio and runs no commands. It stops after 12 seconds.`
+    : `请说「${phrase}」。仅在本机识别，不上传音频，不执行指令，12 秒后自动停止。`
+  const missingPack = t('请先安装离线语音包，再测试短语。')
+  const noSound = t('未检测到声音，请检查静音开关或更换输入设备。')
+  const missed = t('没有听到测试短语，请靠近麦克风再说一次。')
+
   function stopCheck(message = '') {
     if (!micCheck) return
-    clearTimeout(micCheck.timer)
+    const { id, timer, test, capturing } = micCheck
     micCheck = null
-    endMic()
-    call('testMic', false)
+    clearTimeout(timer)
+    if (capturing) endMic()
     $('micLevel').value = 0
-    $('checkMicLabel').textContent = t('开始检测')
-    $('micResult').textContent = message || t('点击检测后，请允许麦克风访问并说几句话。只检测音量，6 秒后自动停止。')
+    if (test) {
+      call('voiceTest', { id, stop: true })
+      $('checkPhraseLabel').textContent = t('开始测试')
+      $('phraseResult').textContent = message || phraseHint
+    } else {
+      call('testMic', false)
+      $('checkMicLabel').textContent = t('开始检测')
+      $('micResult').textContent = message || t('点击检测后，请允许麦克风访问并说几句话。只检测音量，6 秒后自动停止。')
+    }
   }
-  $('checkMic').onclick = async () => {
-    if (micCheck) return stopCheck()
-    const check = (micCheck = {})
-    $('checkMicLabel').textContent = t('停止检测')
-    $('micPermission').hidden = true
-    $('micResult').textContent = t('请允许使用麦克风…')
+
+  function micFailure(denied) {
+    stopCheck(t(denied ? '请在系统隐私设置中允许麦克风访问，然后重试。' : '无法使用麦克风，请检查设备连接后重试。'))
+    $('micPermission').hidden = !denied || !['darwin', 'win32'].includes(caps.platform)
+  }
+
+  async function capture(check) {
     try {
-      const allowed = await call('testMic', true)
-      if (check !== micCheck) return
-      if (!allowed) throw Error()
-      await openMic(16000, {
+      check.capturing = true
+      const opened = await openMic(16000, {
         deviceId: micDevice(),
         onSamples(samples) {
+          if (check !== micCheck) return
           let peak = 0
           for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
           if (peak > 0.015) check.heard = true
           $('micLevel').value = Math.max($('micLevel').value * 0.93, Math.sqrt(peak))
+          if (check.test) window.sky.audio(samples, check.id)
         },
-        onEnded: () => stopCheck(t('麦克风已断开，请重新检测。')),
+        onEnded() {
+          if (check === micCheck) stopCheck(t('麦克风已断开，请重新检测。'))
+        },
       })
       if (check !== micCheck) return
-      $('micResult').textContent = t('请说几句话，看看音量条是否移动。')
-      check.timer = setTimeout(() => stopCheck(t(check.heard ? '已检测到声音，麦克风可用。' : '未检测到声音，请检查静音开关或更换输入设备。')), 6000)
+      if (!opened) return stopCheck()
+      if (check.test) {
+        $('phraseResult').textContent = en ? `Say “${phrase}” now.` : `请说「${phrase}」。`
+      } else {
+        $('micResult').textContent = t('请说几句话，看看音量条是否移动。')
+        check.timer = setTimeout(() => stopCheck(check.heard ? t('已检测到声音，麦克风可用。') : noSound), 6000)
+      }
     } catch (error) {
-      if (check !== micCheck) return
-      const denied = error.name === 'NotAllowedError'
-      stopCheck(t(denied ? '请在系统隐私设置中允许麦克风访问，然后重试。' : '无法使用麦克风，请检查设备连接后重试。'))
-      $('micPermission').hidden = !denied || !['darwin', 'win32'].includes(caps.platform)
+      if (check === micCheck) micFailure(error.name === 'NotAllowedError')
     }
   }
+
+  function phraseTranscript(data) {
+    const check = micCheck
+    if (!check?.test || data.id !== check.id) return
+    if (data.cancelled) return stopCheck()
+    if (data.denied) return micFailure(true)
+    if (data.error) return stopCheck(t('本地语音识别失败，请检查语音包后重试。'))
+    if (data.ready) return capture(check)
+    if (data.timeout) return stopCheck(check.heard ? missed : noSound)
+    check.heard = true
+    if (!data.final) {
+      $('phraseResult').textContent = '… ' + data.text
+      return
+    }
+    const result = phraseMatch(data.text, phrase) ? t('识别正确，本地语音可用。') : missed
+    stopCheck(en ? `“${data.text}” ${result}` : `「${data.text}」${result}`)
+  }
+
+  async function startCheck(test) {
+    const toggleOff = micCheck?.test === test
+    stopCheck()
+    if (toggleOff) return
+    const check = (micCheck = { id: ++checkId, test })
+    $('micPermission').hidden = true
+    $(test ? 'checkPhraseLabel' : 'checkMicLabel').textContent = t(test ? '停止测试' : '停止检测')
+    $(test ? 'phraseResult' : 'micResult').textContent = t(test ? '正在准备本地语音识别…' : '请允许使用麦克风…')
+    try {
+      const allowed = test ? await call('voiceTest', { id: check.id }) : await call('testMic', true)
+      if (check !== micCheck) return
+      if (allowed === 'missing') return stopCheck(missingPack)
+      if (!allowed) return stopCheck(t('请先停止当前的语音或桌面控制'))
+      if (!test) return capture(check)
+    } catch (error) {
+      if (check === micCheck) micFailure(error.name === 'NotAllowedError')
+    }
+  }
+  $('checkMic').onclick = () => startCheck(false)
+  $('checkPhrase').onclick = () => startCheck(true)
   $('micPermission').onclick = () => call('openSettings', 'microphone')
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopCheck() })
   window.addEventListener('pagehide', () => stopCheck())
-  window.addEventListener('blur', () => { if (micCheck?.timer) stopCheck() })
+  window.addEventListener('blur', () => { if (micCheck?.test || micCheck?.timer) stopCheck() })
 
   async function permissions() {
     if (!caps?.platform || $('launchDesktop').hidden || compact) return
@@ -258,6 +318,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
 
   function step(name) {
     stopCheck()
+    $('phraseResult').textContent = caps.voice ? phraseHint : missingPack
     if (compact && name !== 'compact') call('expand')
     compact = name === 'compact'
     document.body.classList.toggle('standby', compact)
@@ -784,6 +845,10 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     $('launchLocalScan').disabled = busy || localScanning
     $('launchAx').disabled = busy || !canAx
     $('launchAskPolicy').disabled = busy || missingDisplay
+    if ($('checkPhrase').disabled !== !caps.voice) {
+      $('phraseResult').textContent = caps.voice ? phraseHint : missingPack
+      $('checkPhrase').disabled = !caps.voice
+    }
     if (!voiceState) return
     const loading = voiceState === 'loading'
     const failed = voiceState === 'failed'
@@ -1014,6 +1079,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
   return {
     show,
     stopCheck,
+    phraseTranscript,
     refresh(next, voiceState) {
       if (caps !== next) {
         $('launchGuide').checked =

@@ -659,11 +659,18 @@ footer {
 #review {
   text-align: right;
 }
-#review p {
+#messageRecipient,
+#why {
   text-align: left;
+  overflow-wrap: anywhere;
+}
+#messageRecipient {
+  margin-top: 9px;
+  font-weight: 600;
+}
+#why {
   margin: 9px 0;
   white-space: pre-wrap;
-  word-break: break-word;
   max-height: 160px;
   overflow-y: auto;
 }
@@ -1568,6 +1575,9 @@ body:not(.desktop) #status {
   width: 100%;
   height: 16px;
   margin-bottom: 6px;
+}
+#phraseResult {
+  overflow-wrap: anywhere;
 }
 #voiceTry {
   margin-top: 28px;
