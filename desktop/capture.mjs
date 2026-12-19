@@ -93,22 +93,40 @@ function targetArea({ width, height }, action) {
 
 // Reject blank or obscured targets even when both frames are identical.
 // This is a local stability check, not a replacement for OCR or approval.
-export function inspectTarget(before, after, click) {
+// When tolerateCaret is enabled (for ordinary planning-watch clicks), allow a
+// narrow blinking text caret or tiny sub-pixel jitter while still rejecting any
+// panel overlap, label shift, hover recolor or popup.
+export function inspectTarget(before, after, click, { tolerateCaret = false } = {}) {
   if (!comparable(before, after)) return false
   const area = targetArea(before, click)
   if (!area) return false
   const a = features.get(before),
     b = features.get(after)
+  const localSize = (area.right - area.left + 1) * (area.bottom - area.top + 1)
+  const maxChanged = tolerateCaret && localSize >= 400 ? Math.min(20, Math.floor(localSize * 0.015)) : 0
   let horizontal = 0,
-    vertical = 0
+    vertical = 0,
+    changed = 0,
+    minX = Infinity,
+    maxX = -1,
+    minY = Infinity,
+    maxY = -1
   for (let y = area.top; y <= area.bottom; y++) {
     for (let x = area.left; x <= area.right; x++) {
       const i = y * before.width + x
-      if (a[i] === masked || b[i] === masked || distance(a[i], b[i]) >= 24) return false
+      if (a[i] === masked || b[i] === masked) return false
+      if (distance(a[i], b[i]) >= 24) {
+        if (++changed > maxChanged) return false
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+      }
       if (x > area.left && distance(a[i], a[i - 1]) >= 48) horizontal++
       if (y > area.top && distance(a[i], a[i - before.width]) >= 48) vertical++
     }
   }
+  if (changed > 4 && (maxX - minX > 3 || maxY - minY > 18)) return false
   return horizontal >= 4 && vertical >= 4
 }
 

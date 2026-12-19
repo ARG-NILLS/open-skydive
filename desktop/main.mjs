@@ -192,8 +192,9 @@ async function image(signal, compact = false) {
 }
 
 function timing(stage, start) {
-  if (process.env.SKYDIVE_TIMINGS === '1')
-    console.info('timing', stage, Math.round(performance.now() - start))
+  const ms = Math.round(performance.now() - start)
+  if (process.env.SKYDIVE_TIMINGS === '1') console.info('timing', stage, ms)
+  else if (typeof stage === 'string' && stage.startsWith('invalidated')) console.warn('[skydive]', stage, ms + 'ms')
 }
 
 function getAxCollector() {
@@ -623,12 +624,12 @@ const host = {
     const baseline = options.baseline ?? targets.describeFrame(frame)
     return watchPlanning({
       ...options,
-      intervalMs: stream.active ? 100 : 350,
+      intervalMs: stream.active ? 100 : 500,
       initialFocus: initialFocus === undefined ? focusToken() : initialFocus,
       focus: focusToken,
       baseline,
       evidence: (sample) => sample === frame ? baseline : targets.describeFrame(sample),
-      read: (signal) => recentImage(signal, compact, performance.now()),
+      read: (signal) => recentImage(signal, compact || !stream.active, performance.now()),
     })
   },
   discardPlan(task) {
@@ -954,6 +955,7 @@ const host = {
     if (cfg.desktop) {
       if (!control) throw Error('桌面控制已退出')
       mark({ name: 'clearPreview' })
+      const focusBefore = a.name === 'click' ? focusToken() : null
       await dodgePanelFor(a, signal)
       await control.perform(a, cfg, signal, assertFocus, beforePress, verifyAx)
       if (cfg.mode === 'vision' && !cfg.guide && !session.task?.voice && !session.task?.flow) {
@@ -967,6 +969,8 @@ const host = {
                 : 0
         // Give desktop UI transitions, smooth scrolling, search popovers and dropdown results a brief window to paint.
         if (settleMs) await delay(settleMs, signal)
+        // Switching/opening another app (e.g. via Dock or background window click) takes longer to finish painting.
+        if (focusBefore != null && focusToken() !== focusBefore) await delay(280, signal)
       }
       if (stream.active) stream.invalidate()
       timing(a.name === 'scroll' ? `scroll(dy=${a.dy ?? 0},dx=${a.dx ?? 0})` : a.name, started)

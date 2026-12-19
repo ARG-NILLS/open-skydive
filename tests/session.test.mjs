@@ -2827,3 +2827,36 @@ test('step checkpoints pause cleanly without replaying stale pending actions and
   assert.equal(actions[2].text, 'fresh-after-resume')
   assert.equal(calls, 3)
 })
+
+test('repeated StalePlan exhaustion reports distinct messages for capture, target, display and body', async () => {
+  for (const [reason, pattern] of [
+    ['capture', /屏幕画面读取超时/],
+    ['target', /目标位置持续变化/],
+    ['display', /显示器状态持续变化/],
+    ['body', /界面持续变化/],
+  ]) {
+    const { session } = harness(
+      {
+        watchPlanning({ invalidate }) {
+          const timer = setTimeout(() => invalidate(reason), 5)
+          return {
+            stop: () => clearTimeout(timer),
+            check: async () => {},
+          }
+        },
+        async plan(task, signal) {
+          task.watchFrame('screen')
+          await new Promise((resolve) => {
+            signal.addEventListener('abort', resolve, { once: true })
+          })
+          signal.throwIfAborted()
+          return [done]
+        },
+      },
+      { desktop: true, mode: 'vision', quick: false },
+    )
+    await session.submit('Click target')
+    assert.equal(session.state.phase, 'error')
+    assert.match(session.state.text, pattern)
+  }
+})

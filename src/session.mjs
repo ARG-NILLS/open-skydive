@@ -1015,7 +1015,17 @@ export class Session {
               continue
             }
           } else if (++stale <= 2) continue
-          else error = Error('界面持续变化，请等画面稳定后重试')
+          else {
+            const msg =
+              error.reason === 'capture'
+                ? '屏幕画面读取超时，请重试'
+                : error.reason === 'display'
+                  ? '显示器状态持续变化，请稍后重试'
+                  : error.reason === 'target'
+                    ? '目标位置持续变化，请等界面稳定后重试'
+                    : '界面持续变化，请等画面稳定后重试'
+            error = Error(msg)
+          }
         }
         settleLiveTask(task, liveErrorOutcome(task, error))
         this.interrupt()
