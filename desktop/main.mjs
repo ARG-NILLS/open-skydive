@@ -4,7 +4,7 @@ import { assessSafetyFloor } from '../src/safety-floor.mjs'
 import { checkReplan, checkRisk, confirmListSelection, createLabelObserver, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, matchObservedLabel, riskReview, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
 import { DuplexPreview } from './duplex-preview.mjs'
-import { speechEvidence, SpeechTurns } from './duplex.mjs'
+import { AudioCoordinator, speechEvidence, SpeechTurns } from './duplex.mjs'
 import { IncrementalPlan, speechRoute, VoiceOnset } from './incremental.mjs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join, dirname } from 'node:path'
@@ -46,6 +46,7 @@ import { ControlIndex } from './control-index.mjs'
 import { planWithGoalCheck, requiresSave } from './goal-check.mjs'
 import { MAC_SETTINGS_URLS, runDoctor } from './doctor.mjs'
 import { modelFiles } from './speech.mjs'
+import { LocalTts } from './tts.mjs'
 import { startBridge } from './bridge.mjs'
 import { createUpdater } from './updater.mjs'
 import { claimSingleInstance, revealWindow } from './single-instance.mjs'
@@ -98,13 +99,35 @@ let win,
   voiceShortcut = ''
 const primaryInstance = claimSingleInstance(app, () => revealWindow(win))
 const speech = new SpeechPool()
+const audio = new AudioCoordinator()
+const tts = new LocalTts({
+  enabled: false,
+  onStart() {
+    resetBargeInOnset()
+    if (!mic || tts.headphones) return
+    speech.flush()
+    if (onset) onset = new VoiceOnset(timing)
+    turns.discardPending()
+  },
+  onState(state) {
+    if (state.speaking) audio.claimOutput({ id: 'local-tts', stop: (reason) => tts.stop(reason) })
+    else audio.releaseOutput('local-tts')
+    send('ttsState', state)
+  },
+  onStopLatency(ms) {
+    if (process.env.SKYDIVE_TIMINGS === '1') console.info('timing', 'ttsStop', Math.round(ms))
+  },
+})
 const ocr = createOcrReader()
 let mic = false,
   testingMic = false,
   standby = false,
+  practiceReady = false,
+  speechWarmupEnabled = process.env.SKYDIVE_SPEECH_WARMUP !== '0',
   openedMicAt = -Infinity,
   utteranceId = 0,
   onset,
+  bargeInOnset,
   callId = 0,
   voiceRun = 0
 const requests = new Map()
@@ -954,9 +977,55 @@ const host = {
   exit: closeSession,
 }
 
+function resetBargeInOnset() {
+  if (bargeInOnset) bargeInOnset = new VoiceOnset()
+}
+
+function stopSpeaking(reason = 'manual') {
+  resetBargeInOnset()
+  const stopped = audio.stopOutput(reason)
+  return tts.stop(reason) || stopped
+}
+
+function preferredWarmSpeed() {
+  return standby ? 'fast' : session.config.speed
+}
+
+// Preload local recognizer weights in the background without opening the mic
+// or requesting audio capture permissions.
+function warmSpeech(speed = preferredWarmSpeed()) {
+  if (
+    !speechWarmupEnabled ||
+    mic ||
+    testingMic ||
+    !win ||
+    win.isDestroyed() ||
+    !win.isVisible() ||
+    win.isMinimized() ||
+    !modelFiles(config.voicePath)
+  )
+    return false
+  const started = performance.now()
+  return speech.warm({
+    path: config.voicePath,
+    speed,
+    onWarm: () => timing('speechWarm', started),
+    onError: () => {},
+  })
+}
+
+function speakState(state) {
+  if (!['done', 'error', 'review'].includes(state.phase)) {
+    stopSpeaking('session-' + state.phase)
+    return
+  }
+  void tts.speakStatus(state, win)
+}
+
 const session = new Session(host, (state) => {
   if (state.checkingTarget || !['thinking', 'running'].includes(state.phase)) stream.stop()
   else if (state.phase === 'thinking' && session.task?.flow) startStream(turns.current)
+  speakState(state)
   // Growing the panel before the fresh screenshot would invalidate a valid
   // draft by changing the mask. Only the first planning status stays inline.
   const draft = control && state.phase === 'thinking' && session.task && currentDraft(session.task)
@@ -1001,6 +1070,8 @@ const turns = new SpeechTurns({
   preview,
   prepare: prepareSpeech,
   holdInput: (owner) => session.holdVoiceInput(owner),
+  onBargeIn: (reason) => stopSpeaking('voice-' + reason),
+  isEcho: (text) => tts.isEcho(text),
   classify() {
     if (!session.config.fastDecision) return null
     const id = 'utterance-' + ++utteranceId
@@ -1129,8 +1200,10 @@ const turns = new SpeechTurns({
   stop: () => session.stop(),
 })
 
-function stopMic() {
+function stopMic(reason = 'mic-stop') {
   testingMic = false
+  stopSpeaking(reason)
+  audio.releaseInput('local-mic')
   targets.clear()
   stream.stop()
   if (session.task?.flow && session.controller) session.stop()
@@ -1138,6 +1211,7 @@ function stopMic() {
   mic = false
   openedMicAt = -Infinity
   onset = null
+  bargeInOnset = null
   ++voiceRun
   speech.stop()
   send('endMic')
@@ -1145,15 +1219,17 @@ function stopMic() {
 
 // A local decoder can still have queued PCM before the first partial.
 function supersedeSpeech() {
-  if (mic) return stopMic()
+  stopSpeaking('superseded')
+  if (mic) return stopMic('superseded')
   targets.clear()
   stream.stop()
   turns.reset()
 }
 
-function dispose() {
-  stopMic()
-  speech.close()
+function dispose({ keepSpeech = false } = {}) {
+  audio.stopAll('dispose')
+  stopMic('dispose')
+  if (!keepSpeech) speech.close()
   session.forget()
   if (axCollector) {
     void axCollector.close()
@@ -1342,7 +1418,7 @@ async function configure(options, notify = true) {
     viewport(targetDisplay.bounds, region)
   }
   const wasDesktop = !!control
-  dispose()
+  dispose({ keepSpeech: true })
   try {
     if (settings.desktop) {
       control = new Control(electron, win, {
@@ -1354,7 +1430,8 @@ async function configure(options, notify = true) {
         focus: (id) => session.observeFocus(id),
         escape: () => {
           if (!selecting) {
-            stopMic()
+            stopSpeaking('escape')
+            stopMic('escape')
             session.escape()
           }
         },
@@ -1394,12 +1471,14 @@ async function configure(options, notify = true) {
   }
   if (notify) send('configured', settings)
   session.update('idle', '')
+  warmSpeech(settings.speed)
 }
 
 async function startMic(inStudio = false) {
   if (inStudio && (session.config.mode !== 'local' || control || session.config.guide || session.controller))
     throw Error('请先回到本地练习画布')
-  if (mic) stopMic()
+  stopSpeaking('mic-start')
+  if (mic) stopMic('mic-restart')
   const run = ++voiceRun
   if (process.platform === 'darwin' && !(await systemPreferences.askForMediaAccess('microphone'))) {
     throw Error('麦克风权限未开启')
@@ -1407,7 +1486,9 @@ async function startMic(inStudio = false) {
   if (run !== voiceRun) return
   if (!modelFiles(config.voicePath)) throw Error('运行 npm run voice:install 安装中英语音包')
   const started = performance.now()
+  bargeInOnset = new VoiceOnset()
   if (!inStudio && (session.config.incremental || session.config.fastDecision)) onset = new VoiceOnset(timing)
+  audio.claimInput({ id: 'local-mic', stop: (reason) => stopMic(reason) })
   speech.start({
     path: config.voicePath,
     speed: session.config.speed,
@@ -1425,9 +1506,12 @@ async function startMic(inStudio = false) {
     onText(text, final) {
       if (run !== voiceRun || !mic) return
       if (inStudio) {
+        if (tts.isEcho(text)) return
+        stopSpeaking('voice-speech')
         send('studioTranscript', { text, final })
         return
       }
+      // SpeechTurns must see the final transcript to retire an echo's partial draft.
       onset?.transcript(final)
       turns.local(text, final)
     },
@@ -1463,6 +1547,9 @@ function capabilities() {
     goalVerifier: goalVerifier ? { name: goalVerifier.name, endpoint: goalVerifier.endpoint } : null,
     defaultVisionSlot: defaultVisionSlot(config),
     voice: !!modelFiles(config.voicePath),
+    speechWarmup: speechWarmupEnabled,
+    speechWarmupDisabledByEnv: process.env.SKYDIVE_SPEECH_WARMUP === '0',
+    tts: tts.status(),
     hotkey: shortcut,
     voiceHotkey: voiceShortcut,
     platform: process.platform,
@@ -1492,6 +1579,13 @@ function register() {
   })
   ipcMain.on('pcm', (e, chunk) => {
     if (!valid(e) || !mic || !(chunk instanceof Float32Array) || chunk.length > 2400) return
+    // In speaker mode, gate microphone PCM while local TTS is speaking (+ acoustic tail)
+    // so OS speech output can neither cut itself off nor trigger desktop commands.
+    if (tts.isGatingMic()) return
+    const bargeOnset = bargeInOnset?.push(chunk)
+    if (tts.speaking && bargeOnset) {
+      stopSpeaking('voice-onset')
+    }
     if (onset?.push(chunk)) {
       const { task, controller } = session
       if (session.config.fastDecision) {
@@ -1514,8 +1608,28 @@ function register() {
           break
         case 'testMic':
           // The volume meter runs locally. Keep the PCM / speech planner gate closed.
+          if (data === true) stopSpeaking('test-mic')
           testingMic = data === true && !mic && !control
           return testingMic
+        case 'stopTts':
+          return stopSpeaking('ui-stop')
+        case 'setSpeechPrefs': {
+          if (data && typeof data === 'object') {
+            if (typeof data.language === 'string') tts.setLanguage(data.language)
+            if (typeof data.ttsHeadphones === 'boolean') tts.setHeadphones(data.ttsHeadphones)
+            if (typeof data.speechWarmup === 'boolean' && process.env.SKYDIVE_SPEECH_WARMUP !== '0') {
+              speechWarmupEnabled = data.speechWarmup
+              if (!speechWarmupEnabled && !mic) speech.close()
+              else if (speechWarmupEnabled && (standby || control || practiceReady)) warmSpeech()
+            }
+            if (typeof data.ttsEnabled === 'boolean') tts.setEnabled(data.ttsEnabled)
+          }
+          return {
+            speechWarmup: speechWarmupEnabled,
+            speechWarmupDisabledByEnv: process.env.SKYDIVE_SPEECH_WARMUP === '0',
+            tts: tts.status(),
+          }
+        }
         case 'permissions':
           if (process.platform === 'darwin') return {
             accessibility: systemPreferences.isTrustedAccessibilityClient(false),
@@ -1619,6 +1733,7 @@ function register() {
               installing = false
             }
           }
+          warmSpeech()
           return capabilities()
         case 'displays':
           return listDisplays(screen)
@@ -1639,6 +1754,8 @@ function register() {
           break
         case 'anchors':
           geometry = data
+          practiceReady = true
+          warmSpeech(session.config.speed)
           break
         case 'configure':
           await configure(data)
@@ -1672,6 +1789,7 @@ function register() {
           stopMic()
           break
         case 'review':
+          stopSpeaking('review')
           session.review(data.id, data.accept === true)
           break
         case 'pause':
@@ -1764,6 +1882,7 @@ else app.whenReady().then(async () => {
     if (
       globalShortcut.register(key, () => {
         if (!win || win.isDestroyed() || selecting) return
+        stopSpeaking('voice-hotkey')
         revealWindow(win)
         send('voiceToggle')
       })
@@ -1781,6 +1900,20 @@ else app.whenReady().then(async () => {
     selecting?.destroy()
     dispose()
   })
+  win.on('hide', () => {
+    stopSpeaking('window-hide')
+    if (!mic) speech.close()
+  })
+  win.on('minimize', () => {
+    stopSpeaking('window-minimize')
+    if (!mic) speech.close()
+  })
+  win.on('show', () => {
+    if (standby || control || practiceReady) warmSpeech()
+  })
+  win.on('restore', () => {
+    if (standby || control || practiceReady) warmSpeech()
+  })
   app.on('activate', () => revealWindow(win))
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) {
     screen.on(event, (_event, _display, metrics) => {
@@ -1795,14 +1928,20 @@ else app.whenReady().then(async () => {
     })
   }
   electron.powerMonitor.on('suspend', () => {
+    stopSpeaking('suspend')
     if (control) closeSession()
     else {
       session.stop()
-      stopMic()
+      stopMic('suspend')
+      speech.close()
     }
+  })
+  electron.powerMonitor.on('resume', () => {
+    if (standby || control || practiceReady) warmSpeech()
   })
   await win.loadFile(index)
   win.show()
+  if (standby || control) warmSpeech()
   updater.startSchedule()
   if (process.env.SKYDIVE_MCP_PORT && process.env.SKYDIVE_MCP_TOKEN?.trim()) {
     try {
@@ -1843,6 +1982,8 @@ else app.whenReady().then(async () => {
 })
 app.on('window-all-closed', () => app.quit())
 app.on('will-quit', () => {
+  tts.dispose()
+  speech.close()
   updater?.dispose()
   bridge?.close()
   globalShortcut.unregisterAll()

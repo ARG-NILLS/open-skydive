@@ -63,6 +63,8 @@ let acting,
   desktopFromLaunch = false,
   probeVersion = 0,
   voiceState = 'idle',
+  speechWarmup = true,
+  ttsState = { available: null, enabled: false, headphones: false, speaking: false, engine: null, voices: 0, reason: null },
   updateState = null,
   hideTimer,
   countdownTimer
@@ -138,6 +140,7 @@ function refresh() {
   $('home').disabled = active || micOn || $('mic').disabled
   $('pause').hidden = !cfg.desktop || !['running', 'thinking'].includes(phase)
   $('stop').hidden = !active
+  $('stopTts').hidden = !native || !ttsState.speaking
   $('submit').hidden = active && !field.value.trim()
   $('submit').disabled = !field.value.trim()
   $('mic').setAttribute('aria-pressed', String(micOn))
@@ -439,6 +442,7 @@ function notice() {
   $('quickBox').hidden = !desktop
   $('voiceBox').hidden = !native
   $('micDeviceBox').hidden = !native
+  refreshSpeechPrefs()
   $('voiceNote').hidden = $('voiceBox').hidden || (caps.voice && voiceState !== 'ready')
   $('ocrBox').hidden = !desktop || mode !== 'local'
   $('displayBox').hidden = !desktop || !Array.isArray(caps.displays)
@@ -879,6 +883,13 @@ function event(op, data) {
         listen()
       }
       break
+    case 'ttsState':
+      if (data && typeof data === 'object') {
+        ttsState = { ...ttsState, ...data }
+        refreshSpeechPrefs()
+        refresh()
+      }
+      break
     case 'updateStatus':
       refreshUpdate(data)
       break
@@ -894,6 +905,7 @@ localize()
 icons()
 const studio = installStudio({
   onChange() {
+    if (native && ttsState.speaking) call('stopTts').catch(() => {})
     if (micOn || $('mic').disabled) {
       endListening()
       if (native) call('mic', false).catch(report)
@@ -909,6 +921,22 @@ if (native) {
   document.querySelector('.traffic').hidden = false
   native.listen(event)
   caps = await call('boot')
+  speechWarmup = caps.speechWarmup !== false && !caps.speechWarmupDisabledByEnv
+  if (caps.tts) ttsState = { ...ttsState, ...caps.tts }
+  const savedTts = localStorage.getItem('ttsEnabled') === 'on'
+  const savedHeadphones = localStorage.getItem('ttsHeadphones') === 'on'
+  const savedWarmupOff = localStorage.getItem('speechWarmup') === 'off'
+  if (savedTts || savedHeadphones || savedWarmupOff) {
+    speechWarmup = !savedWarmupOff && !caps.speechWarmupDisabledByEnv
+    const synced = await call('setSpeechPrefs', {
+      speechWarmup,
+      ttsEnabled: savedTts,
+      ttsHeadphones: savedHeadphones,
+      language: en ? 'en' : 'zh',
+    })
+    if (synced?.tts) ttsState = { ...ttsState, ...synced.tts }
+    if (typeof synced?.speechWarmup === 'boolean') speechWarmup = synced.speechWarmup
+  }
   updateState = caps.updater || null
   const formatKey = (key) =>
     caps.platform === 'darwin'
@@ -938,6 +966,13 @@ if (native) {
   $('target').disabled = true
 }
 document.addEventListener('keydown', (e) => {
+  if (native && ttsState.speaking && !e.repeat && !e.isComposing) {
+    if (e.key === 'Escape') {
+      call('stopTts').catch(() => {})
+    } else if (document.activeElement === field && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
+      call('stopTts').catch(() => {})
+    }
+  }
   // Let the Moon Beat dialog handle its own Escape, Return and mic controls.
   if (
     (!$('launch').hidden && !settingsOpen) ||
@@ -996,6 +1031,30 @@ function resetProbe() {
   probeVersion++
   $('testResult').hidden = true
   $('testResult').textContent = ''
+}
+
+function refreshSpeechPrefs() {
+  $('speechWarmupBox').hidden = !native || !caps.voice
+  $('speechWarmup').disabled = !!caps.speechWarmupDisabledByEnv
+  $('speechWarmup').checked = !!speechWarmup && !caps.speechWarmupDisabledByEnv
+  $('ttsSection').hidden = !native
+  $('ttsEnabled').checked = !!ttsState.enabled
+  $('ttsHeadphonesBox').hidden = !native || !ttsState.enabled
+  $('ttsHeadphones').checked = !!ttsState.headphones
+  const note = $('ttsNote')
+  if (ttsState.available === false && ttsState.enabled) {
+    note.textContent = t(
+      '未检测到可用的本机离线语音引擎或音色，已退回仅显示屏幕文字。可在“环境与权限自检”中查看说明。',
+    )
+  } else if (ttsState.enabled && ttsState.headphones) {
+    note.textContent = t('耳机模式已启用：播报期间开口说话、按 Esc 或点击按钮均可立即打断，并过滤残留回声。')
+  } else if (ttsState.enabled) {
+    note.textContent = t(
+      '外放防回声已启用：播报期间暂缓收音，避免自激或误触发指令。按 Esc 或点击停止播报可立即打断；佩戴耳机可开启耳机模式。',
+    )
+  } else {
+    note.textContent = t('默认关闭。开启后用本机离线音色播报固定的完成、中断和确认提示，不朗读具体内容。')
+  }
 }
 
 function refreshVoice() {
@@ -1185,6 +1244,7 @@ if (native) {
   })
   $('home').onclick = async () => {
     if (settingsOpen) closeSettings()
+    if (native && ttsState.speaking) call('stopTts').catch(() => {})
     if (cfg.mode !== 'local' || cfg.guide) await call('configure', { ...defaults })
     launch.show(true)
   }
@@ -1703,6 +1763,34 @@ if (native) {
     micDeviceId = $('micDevice').value
     saveMicDeviceId(micDeviceId)
   }
+  async function syncSpeechPrefs() {
+    speechWarmup = $('speechWarmup').checked && !caps.speechWarmupDisabledByEnv
+    const ttsEnabled = $('ttsEnabled').checked
+    const ttsHeadphones = ttsEnabled && $('ttsHeadphones').checked
+    try {
+      localStorage.setItem('speechWarmup', speechWarmup ? 'on' : 'off')
+      localStorage.setItem('ttsEnabled', ttsEnabled ? 'on' : 'off')
+      localStorage.setItem('ttsHeadphones', ttsHeadphones ? 'on' : 'off')
+    } catch {}
+    try {
+      const updated = await call('setSpeechPrefs', {
+        speechWarmup,
+        ttsEnabled,
+        ttsHeadphones,
+        language: en ? 'en' : 'zh',
+      })
+      if (updated?.tts) ttsState = { ...ttsState, ...updated.tts }
+      if (typeof updated?.speechWarmup === 'boolean') speechWarmup = updated.speechWarmup
+    } catch (e) {
+      report(e)
+    } finally {
+      refreshSpeechPrefs()
+      refresh()
+    }
+  }
+  $('speechWarmup').onchange = syncSpeechPrefs
+  $('ttsEnabled').onchange = syncSpeechPrefs
+  $('ttsHeadphones').onchange = syncSpeechPrefs
   $('advanced').ontoggle = () => {
     if ($('advanced').open) refreshMicDevices()
   }
@@ -1930,6 +2018,7 @@ $('panelPolicy').onchange = () => {
   }).catch(report)
 }
 $('stop').onclick = () => call('stop')
+$('stopTts').onclick = () => call('stopTts').catch(report)
 $('erase').onclick = () => call('erase')
 $('resume').onclick = () => call('resume')
 $('mic').onclick = listen

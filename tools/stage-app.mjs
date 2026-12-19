@@ -62,6 +62,7 @@ const sources = {
     'speech-pool.mjs',
     'speech.mjs',
     'text-model.mjs',
+    'tts.mjs',
     'updater.mjs',
     'valen-decision.mjs',
     'virtual-pointer.mjs',

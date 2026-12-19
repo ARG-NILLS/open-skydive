@@ -177,6 +177,25 @@ export async function checkIncrementalUI(browser, origin, lang) {
         }
         if (op === 'mic' && data) return 16000
         if (op === 'mic') window.receive('endMic')
+        if (op === 'stopTts') {
+          window.ttsStops = (window.ttsStops || 0) + 1
+          window.receive('ttsState', { speaking: false })
+          return true
+        }
+        if (op === 'setSpeechPrefs') {
+          window.speechPrefs = data
+          return {
+            speechWarmup: data.speechWarmup !== false,
+            tts: {
+              available: true,
+              enabled: Boolean(data.ttsEnabled),
+              headphones: Boolean(data.ttsHeadphones),
+              speaking: false,
+              engine: 'say',
+              voices: 2,
+            },
+          }
+        }
         if (op === 'selectRegion') return { width: 640, height: 480 }
       },
     }
@@ -1032,6 +1051,59 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await page.waitForSelector('#mic[aria-pressed="true"]')
   assert.deepEqual(await page.evaluate(() => window.micOpens.at(-1)), { rate: 16000, deviceId: '' })
   await emit('endMic')
+
+  // F8: Offline speech warmup & opt-in local TTS toggles + instant barge-in stop button & Escape.
+  await $('config').click()
+  assert(await $('speechWarmupBox').isVisible())
+  assert.equal(await $('speechWarmup').isChecked(), true)
+  assert(await $('ttsSection').isVisible())
+  assert.equal(await $('ttsEnabled').isChecked(), false)
+  assert(await $('ttsHeadphonesBox').isHidden())
+  await $('ttsEnabled').check()
+  assert(await $('ttsHeadphonesBox').isVisible())
+  assert.equal(await $('ttsHeadphones').isChecked(), false)
+  assert.equal(await page.evaluate(() => window.speechPrefs?.ttsEnabled), true)
+  await $('ttsHeadphones').check()
+  assert.equal(await page.evaluate(() => window.speechPrefs?.ttsHeadphones), true)
+  await $('speechWarmup').uncheck()
+  assert.equal(await page.evaluate(() => window.speechPrefs?.speechWarmup), false)
+  await $('closeSettings').click()
+
+  assert(await $('stopTts').isHidden())
+  await emit('ttsState', { available: true, enabled: true, headphones: true, speaking: true })
+  assert(await $('stopTts').isVisible())
+  await $('stopTts').click()
+  assert(await $('stopTts').isHidden())
+  assert.equal(await page.evaluate(() => window.ttsStops), 1)
+
+  await emit('ttsState', { available: true, enabled: true, headphones: true, speaking: true })
+  assert(await $('stopTts').isVisible())
+  await page.keyboard.press('Escape')
+  assert(await $('stopTts').isHidden())
+  assert.equal(await page.evaluate(() => window.ttsStops), 2)
+
+  // Entering Moon Beat Studio or clicking Home while TTS is speaking immediately stops playback.
+  await emit('ttsState', { available: true, enabled: true, headphones: true, speaking: true })
+  assert(await $('stopTts').isVisible())
+  await $('openStudio').click()
+  assert(await $('stopTts').isHidden())
+  assert.equal(await page.evaluate(() => window.ttsStops), 3)
+  await $('studioPrompt').press('Escape')
+  await $('moonStudio').waitFor({ state: 'hidden', timeout: 2000 })
+
+  await emit('ttsState', { available: true, enabled: true, headphones: true, speaking: true })
+  assert(await $('stopTts').isVisible())
+  await $('home').click()
+  assert(await $('stopTts').isHidden())
+  assert.equal(await page.evaluate(() => window.ttsStops), 4)
+  await openPractice(page)
+
+  // Reset speech preferences so localStorage stays clean.
+  await page.evaluate(() => {
+    localStorage.removeItem('speechWarmup')
+    localStorage.removeItem('ttsEnabled')
+    localStorage.removeItem('ttsHeadphones')
+  })
 
   assert.deepEqual(errors, [])
   await page.close()
