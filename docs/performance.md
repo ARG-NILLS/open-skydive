@@ -1,6 +1,6 @@
 # Open Skydive performance
 
-## Desktop workflows in the source build
+## Desktop workflows in v0.6.2
 
 The benchmarks below describe the builds and environments used for each run. The current desktop features have separate verification limits.
 
@@ -281,12 +281,12 @@ On macOS, supported **Single** desktop vision sessions can include filtered visi
 | Responses (`primary`, `alternate` non-`textOnly`) | Yes | Yes | Uses `desktop/vision.mjs` shared instructions and `requestText` |
 | Chat Completions (`chat`) | Yes | Yes | Uses `desktop/chat-vision.mjs` |
 | Anthropic (`anthropic`) | Yes | Yes | Uses `desktop/anthropic.mjs` |
-| Gemini Vision (`gemini`) | Yes | Yes | Uses `desktop/gemini-vision.mjs` in source builds |
+| Gemini Vision (`gemini`) | Yes | Yes | Uses `desktop/gemini-vision.mjs` |
 | DeepSeek regular vision (`deepseek`) | Yes | Yes | Covers both full and `directInstructions`; excludes `landmarks`, `indexDeepSeek`, and `reviewing` |
 | Codex CLI | No | No | Uses a single read-only planning response |
 | Valen bbox, OCR (`textOnly`), Dual, Canvas, voice prelocation, MCP | No | Unchanged | Keeps the original protocol with zero AX reads |
 
-Each eligible round captures one fresh masked screenshot and runs one bounded (150 ms) Worker-thread AX snapshot with matching start/end window verification and padded screenshot mask back-projection. Clicking an AX target verifies fresh pixels after clearing preview, runs live AX `hitTest` at the actual settled pointer position before mouse-down, and verifies a relevant visual change after input (rejecting clock-only corner repaints). The v0.6.1 installers require manual confirmation for each AX click. In source builds, verified low-risk AX clicks follow the active approval tier. Sensitive actions still require confirmation. When permission is absent, the Worker times out, or a target is absent from `uiControls` (for example unlabeled icons or Chromium page bodies without AX trees), planning continues on the screenshot coordinate path. Live real-provider accuracy/token A/B comparisons remain separate from the local HTTP and synthetic verification suite.
+Each eligible round captures one fresh masked screenshot and runs one bounded (150 ms) Worker-thread AX snapshot with matching start/end window verification and padded screenshot mask back-projection. Clicking an AX target verifies fresh pixels after clearing preview, runs live AX `hitTest` at the actual settled pointer position before mouse-down, and verifies a relevant visual change after input (rejecting clock-only corner repaints). The v0.6.1 installers require manual confirmation for each AX click. Starting with v0.6.2, verified low-risk AX clicks follow the active approval tier. Sensitive actions still require confirmation. When permission is absent, the Worker times out, or a target is absent from `uiControls` (for example unlabeled icons or Chromium page bodies without AX trees), planning continues on the screenshot coordinate path. Live real-provider accuracy/token A/B comparisons remain separate from the local HTTP and synthetic verification suite.
 
 ---
 

@@ -28,17 +28,16 @@
 
 ## How desktop control works
 
-In the [source checkout](#build), choose a display or crop a working area. Try asking Open Skydive to find a note in your browser and draft a reply.
+Choose a display or crop a working area. Try asking Open Skydive to find a note in your browser and draft a reply.
 
 1. **Speak or type.** The optional 134 MB Sherpa-ONNX pack transcribes English and Mandarin locally. Typing works without it. [Gemini Live](#connections) is a separate cloud voice option.
 2. **Watch the blue pointer.** A transparent overlay shows the target while you keep control of your mouse. On macOS, Windows and X11, a click briefly moves the system pointer and returns it only if you haven’t taken over.
 3. **Review the target.** In **Smart** mode, verified low-risk steps can run automatically. In **Dual**, automatic clicks also need an independent location match on an unmarked screenshot and a low-risk verdict. A click verdict never authorizes typing. Smart and Always ask before sending messages. In Single, you can opt into [Turbo](docs/getting-started.md#approval) for this session to send ordinary single-line messages automatically on typed requests. Deleting, paying, publishing and granting access still require confirmation.
 4. **Stop or take over.** Press **Esc** to interrupt the task and stop listening and playback. Press **Esc twice within one second** to exit desktop control. Enable **Move mouse to take over** to interrupt by moving the mouse during planning.
 
-> **Using a v0.6.1 installer?** You can try the [offline canvas](#first-run), use local speech and connect a vision model in Single or Dual mode. The blue pointer, secondary display selection and three approval options currently require [running from source](#build).
-
 ## News
 
+- **[v0.6.2](https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.2)** · 2026-12-19 — Choose a display or region, check the blue pointer and pick an approval mode. Discover local models or connect Codex CLI, Gemini Vision or opt-in Gemini Live.
 - **[v0.6.1](https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.1)** · 2026-12-18 — Try the offline demo in one click. Set up speech, test your mic or connect a model from Welcome. Returning users with a model go straight to the floating bar.
 - **[v0.6.0](https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.0)** · 2026-12-17 — Connect a vision model from the start screen, open a URL directly, and opt into a single approval for consecutive keyboard input.
 - **[v0.5.0](https://github.com/Valen-Team/open-skydive/releases/tag/v0.5.0)** · 2026-12-17 — You can pause or correct a target mid-command in Mandarin. Windows now handles high-DPI screenshots and input focus more reliably.
@@ -49,17 +48,17 @@ In the [source checkout](#build), choose a display or crop a working area. Try a
 
 ## Download
 
-Install **Open Skydive 0.6.1** to use the offline practice canvas without an API key or desktop permissions.
+Install **Open Skydive 0.6.2** to use the offline practice canvas without an API key or desktop permissions.
 
-| Platform | v0.6.1 Installer | Verification status and notes |
+| Platform | v0.6.2 Installer | Verification status and notes |
 | --- | --- | --- |
-| macOS · Apple silicon | [Download DMG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.1/Open-Skydive-0.6.1-mac-arm64.dmg) | Drag **Open Skydive** to **Applications**. For this unnotarized build, see [macOS first-launch steps](docs/packaging.md#macos-first-launch). Requires Accessibility and Screen Recording permissions for desktop control. Optional AX metadata is available in **Single** vision mode. |
-| Windows · x64 | [Download EXE](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.1/Open-Skydive-0.6.1-windows-x64.exe) | Run the installer and open from Start. Unsigned installer may trigger SmartScreen. Use non-elevated target windows. Native input is covered by automated simulated-event tests. |
-| Linux · x64 (X11) | [Download DEB](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.1/open-skydive_0.6.1_amd64.deb) | Verified full Linux desktop control path (`libX11`, `libXtst`). Portable `.tar.gz` is also available in the release assets. |
+| macOS · Apple silicon | [Download DMG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.2/Open-Skydive-0.6.2-mac-arm64.dmg) | Drag **Open Skydive** to **Applications**. For this unnotarized build, see [macOS first-launch steps](docs/packaging.md#macos-first-launch). Requires Accessibility and Screen Recording permissions for desktop control. Optional AX metadata is available in **Single** vision mode. |
+| Windows · x64 | [Download EXE](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.2/Open-Skydive-0.6.2-windows-x64.exe) | Run the installer and open from Start. Unsigned installer may trigger SmartScreen. Use non-elevated target windows. Native input is covered by automated simulated-event tests. |
+| Linux · x64 (X11) | [Download DEB](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.2/open-skydive_0.6.2_amd64.deb) | Verified full Linux desktop control path (`libX11`, `libXtst`). Portable `.tar.gz` is also available in the release assets. |
 
-[All 0.6.1 downloads](https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.1) · [SHA-256 checksums](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.1/SHA256SUMS.txt) · [Code signing policy](docs/packaging.md#code-signing-policy) · [Privacy policy](#privacy) · [Installation and troubleshooting](docs/packaging.md) · [Previous versions](https://github.com/Valen-Team/open-skydive/releases)
+[All 0.6.2 downloads](https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.2) · [SHA-256 checksums](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.2/SHA256SUMS.txt) · [Code signing policy](docs/packaging.md#code-signing-policy) · [Privacy policy](#privacy) · [Installation and troubleshooting](docs/packaging.md) · [Previous versions](https://github.com/Valen-Team/open-skydive/releases)
 
-The terminal installers fetch the latest release by default and verify its SHA-256 checksum. Use the links above for a specific v0.6.1 package.
+The terminal installers fetch the latest release by default and verify its SHA-256 checksum. Use the links above for a specific v0.6.2 package.
 
 ```sh
 # macOS (Apple silicon) or Linux (x64)
@@ -80,27 +79,27 @@ irm https://raw.githubusercontent.com/Valen-Team/open-skydive/main/scripts/insta
 
 ## Connections, privacy and boundaries
 
-With local speech recognition, microphone audio stays on your device. Vision requests can include screenshots, transcript fragments, commands and recent actions. **Gemini Live** streams microphone audio to Google when enabled. In the source build, key suggestions run locally. For ambiguous prefixes such as `sk-`, confirm the destination before testing the key.
+With local speech recognition, microphone audio stays on your device. Vision requests can include screenshots, transcript fragments, commands and recent actions. **Gemini Live** streams microphone audio to Google when enabled. Key suggestions run locally. For ambiguous prefixes such as `sk-`, confirm the destination before testing the key.
 
 | Connection | Availability | Requirements | Where screenshots and audio go | Dual verifier and cost notes |
 | --- | --- | --- | --- | --- |
-| **Offline canvas / Local commands** | v0.6.1 & source | None (optional 134 MB local speech pack) | Screenshots and audio stay on your device | Free for local use |
-| **OpenAI** | v0.6.1 & source | `OPENAI_API_KEY` (`gpt-6.1-terra` default) | Screenshots, commands, transcript fragments and recent actions go to OpenAI. Speech stays local | Optional Dual sends unmarked workspace screenshots + transcripts to Valen (or your `SKYDIVE_DUAL_DECIDER`). API fees apply |
-| **DeepSeek** | v0.6.1 & source | `DEEPSEEK_API_KEY` (`deepseek-flash` default) | Same as above to DeepSeek. If early location is enabled, opening the mic sends one screenshot before speech | Same Dual options. API fees apply |
-| **Gemini Vision** | Source only | `GEMINI_API_KEY`, optional `GEMINI_MODEL` (`gemini-2.5-flash` default) | Screenshots, commands, transcript fragments and recent actions go to `generativelanguage.googleapis.com`. Speech stays local | Same Dual options. Google AI API fees apply |
-| **Anthropic Claude** | v0.6.1 & source | `ANTHROPIC_API_KEY` (`claude-sonnet-4-5` default) | Screenshots and context go to Anthropic Messages API. Speech stays local | Same Dual options. API fees apply |
-| **OpenRouter** | v0.6.1 & source | `OPENROUTER_API_KEY` | Screenshots and context go to OpenRouter Chat Completions. Speech stays local | Same Dual options. API fees apply |
-| **Local Ollama / LM Studio** | Manual in v0.6.1, discovery in source | Local vision model at `127.0.0.1:11434` (Ollama) or `127.0.0.1:1234` (LM Studio) | For on-device processing, use a locally hosted model in Single and leave cloud features off | Remote Dual sends screenshots to the displayed verifier |
-| **Codex account** | Source only | Sign in through the official Codex CLI | The local `codex app-server` sends screenshots and task context to the Codex service. Its read-only session disables external tools, MCP, web search and local history. | Uses your Codex quota. [Setup and platform checks](docs/getting-started.md#model-setup) |
-| **Gemini Live** | Source only, off by default | `GEMINI_API_KEY`, optional `GEMINI_LIVE_MODEL` (default `gemini-live-1`) | Google receives live microphone audio. Sharing the selected screen or region requires separate consent. | Voice alone cannot act on the desktop. Shared-screen actions follow the active approval and verification settings. API fees may apply. |
-| **Custom endpoint** | v0.6.1 & source | Base URL (`HTTPS` on public hosts, `HTTP` allowed only on localhost/private IP), Model ID, API key in the setup form | Screenshots and context go to your configured endpoint (Responses or Chat Completions) | Same Dual options. Billed by your endpoint |
+| **Offline canvas / Local commands** | v0.6.2 & source | None (optional 134 MB local speech pack) | Screenshots and audio stay on your device | Free for local use |
+| **OpenAI** | v0.6.2 & source | `OPENAI_API_KEY` (`gpt-6.1-terra` default) | Screenshots, commands, transcript fragments and recent actions go to OpenAI. Speech stays local | Optional Dual sends unmarked workspace screenshots + transcripts to Valen (or your `SKYDIVE_DUAL_DECIDER`). API fees apply |
+| **DeepSeek** | v0.6.2 & source | `DEEPSEEK_API_KEY` (`deepseek-flash` default) | Same as above to DeepSeek. If early location is enabled, opening the mic sends one screenshot before speech | Same Dual options. API fees apply |
+| **Gemini Vision** | v0.6.2 & source | `GEMINI_API_KEY`, optional `GEMINI_MODEL` (`gemini-2.5-flash` default) | Screenshots, commands, transcript fragments and recent actions go to `generativelanguage.googleapis.com`. Speech stays local | Same Dual options. Google AI API fees apply |
+| **Anthropic Claude** | v0.6.2 & source | `ANTHROPIC_API_KEY` (`claude-sonnet-4-5` default) | Screenshots and context go to Anthropic Messages API. Speech stays local | Same Dual options. API fees apply |
+| **OpenRouter** | v0.6.2 & source | `OPENROUTER_API_KEY` | Screenshots and context go to OpenRouter Chat Completions. Speech stays local | Same Dual options. API fees apply |
+| **Local Ollama / LM Studio** | Discovery in v0.6.2 | Local vision model at `127.0.0.1:11434` (Ollama) or `127.0.0.1:1234` (LM Studio) | For on-device processing, use a locally hosted model in Single and leave cloud features off | Remote Dual sends screenshots to the displayed verifier |
+| **Codex account** | v0.6.2 & source | Sign in through the official Codex CLI | The local `codex app-server` sends screenshots and task context to the Codex service. Its read-only session disables external tools, MCP, web search and local history. | Uses your Codex quota. [Setup and platform checks](docs/getting-started.md#model-setup) |
+| **Gemini Live** | v0.6.2 & source, off by default | `GEMINI_API_KEY`, optional `GEMINI_LIVE_MODEL` (default `gemini-live-1`) | Google receives live microphone audio. Sharing the selected screen or region requires separate consent. | Voice alone cannot act on the desktop. Shared-screen actions follow the active approval and verification settings. API fees may apply. |
+| **Custom endpoint** | v0.6.2 & source | Base URL (`HTTPS` on public hosts, `HTTP` allowed only on localhost/private IP), Model ID, API key in the setup form | Screenshots and context go to your configured endpoint (Responses or Chat Completions) | Same Dual options. Billed by your endpoint |
 
 **Desktop controls and privacy**
 
 - **Dual verification.** By default, hosted Valen 4B receives unmarked screenshots and transcripts. To select a different verifier, set `SKYDIVE_DUAL_DECIDER` to `planner`, `decisions` or `jev`. See [Decision providers](docs/performance.md#decision-providers).
 - **Window focus.** The shared region limits screenshots and pointer targets. Clicking can change focus. Check which window has focus before approving keystrokes.
-- **Local speech in source builds.** Warmup preloads the installed recognizer without opening the mic. Optional offline voice prompts are off by default. Speaker mode pauses mic input during playback. Choose **Headphone mode** to interrupt by speaking.
-- **Tray and push-to-talk in source builds.** Both are off by default. Hiding to the tray stops listening, capture, playback, Gemini Live and desktop bridge access. Reopen and grant screen access again to start a new task.
+- **Local speech.** Warmup preloads the installed recognizer without opening the mic. Optional offline voice prompts are off by default. Speaker mode pauses mic input during playback. Choose **Headphone mode** to interrupt by speaking.
+- **Tray and push-to-talk.** Both are off by default. Hiding to the tray stops listening, capture, playback, Gemini Live and desktop bridge access. Reopen and grant screen access again to start a new task.
 
 [Privacy policy](https://valen-team.github.io/open-skydive/start/models-and-privacy/#privacy-policy) · [Setup and troubleshooting](docs/getting-started.md) · [Environment variables](.env.example)
 
@@ -147,7 +146,7 @@ Check speech, TTS and display support without capturing the screen or printing s
 node tools/doctor.mjs --json
 ```
 
-**Linux.** Use X11 for full desktop control. On Wayland, the source build defaults to screen sharing for annotations only. It requests no input access without a verified global stop shortcut. [Wayland setup and the optional Linux x64 AppImage build](docs/getting-started.md#linux) still need real-host verification.
+**Linux.** Use X11 for full desktop control. On Wayland, the app defaults to screen sharing for annotations only. It requests no input access without a verified global stop shortcut. [Wayland setup and the optional Linux x64 AppImage build](docs/getting-started.md#linux) still need real-host verification.
 
 <a id="mcp"></a>
 
@@ -167,7 +166,7 @@ node desktop/mcp.mjs --print-config opencode
 ```
 
 - With **v0.6.0–v0.6.1 installers**, set matching `SKYDIVE_MCP_PORT` and `SKYDIVE_MCP_TOKEN` in the launch environment of both the app and the stdio server. Keep the token private.
-- With the **source app**, you can instead enable **Settings → Speech and action options → Allow local MCP auto-discovery**. Other processes running as your OS user can read the token in `bridge.json`. See the [agent setup skill](skills/open-skydive/SKILL.md).
+- With **v0.6.2 or later**, you can instead enable **Settings → Speech and action options → Allow local MCP auto-discovery**. Other processes running as your OS user can read the token in `bridge.json`. See the [agent setup skill](skills/open-skydive/SKILL.md).
 - **Check `permissions.observe` before granting access.** A new server without a bridge can capture the entire primary display. Set `SKYDIVE_MCP_BRIDGE_ONLY=1` on the server to require the app’s shared region. The default dry run for `skydive_act` protects against input only. Live actions require a bridge and follow Guide-only mode, approvals and takeover rules.
 
 - [MCP setup & permissions guide](docs/mcp.md) · [Testing](docs/testing.md) · [Performance](docs/performance.md) · [Build installers](docs/packaging.md#build-from-source)
