@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { devNull } from 'node:os'
+import { deflateSync, inflateSync } from 'node:zlib'
 import { Session, defaults } from '../src/session.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
 import { lowRiskClick } from '../src/actions.mjs'
@@ -17,11 +18,15 @@ import {
   LIVE_TOOL_NAME,
   float32ToPcm16Base64,
   isSingleLiveInteraction,
+  submitLiveProposal,
 } from '../desktop/gemini-live.mjs'
+import { tagLiveFrame } from '../desktop/landmarks.mjs'
 import { LiveAudioPlayer, decodePcm16Base64 } from '../ui/live-audio.mjs'
 
 const SAMPLE_JPEG = 'data:image/jpeg;base64,' + Buffer.from('fake-jpeg-frame-data-1').toString('base64')
 const SAMPLE_JPEG_2 = 'data:image/jpeg;base64,' + Buffer.from('fake-jpeg-frame-data-2').toString('base64')
+
+const tagFrame = (image) => ({ image, scaleY: 1 })
 
 function encodeWsFrame(opcode, payloadBuf) {
   const len = payloadBuf.length
@@ -249,7 +254,7 @@ test('GeminiLiveSession handshake, 16kHz PCM uplink, opt-in screen share, and 24
   try {
     const connPromise = mock.nextConnection(0)
     const live = new GeminiLiveSession(
-      { apiKey: 'test-gemini-secret-key', endpoint: mock.endpoint },
+      { apiKey: 'test-gemini-secret-key', tagFrame, endpoint: mock.endpoint },
       {
         onAudioChunk(chunk) {
           receivedChunks.push(chunk)
@@ -346,7 +351,7 @@ test('blocks all desktop input when screen sharing is off or frame binding is un
   try {
     const connPromise = mock.nextConnection(0)
     const live = new GeminiLiveSession(
-      { apiKey: 'test-key', endpoint: mock.endpoint },
+      { apiKey: 'test-key', tagFrame, endpoint: mock.endpoint },
       {
         onProposeActions(entry) {
           proposed.push(entry)
@@ -367,7 +372,7 @@ test('blocks all desktop input when screen sharing is off or frame binding is un
           {
             id: 'call-no-screen',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click Submit', actions: [{ name: 'click', x: 500, y: 500 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click Submit', actions: [{ name: 'click', x: 500, y: 500 }] },
           },
         ],
       },
@@ -390,7 +395,7 @@ test('blocks all desktop input when screen sharing is off or frame binding is un
           {
             id: 'call-unreliable-click',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click Save', actions: [{ name: 'click', x: 400, y: 300 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click Save', actions: [{ name: 'click', x: 400, y: 300 }] },
           },
         ],
       },
@@ -409,7 +414,7 @@ test('blocks all desktop input when screen sharing is off or frame binding is un
           {
             id: 'call-mark-only',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Circle Save', actions: [{ name: 'mark', x: 400, y: 300, label: 'Save' }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Circle Save', actions: [{ name: 'mark', x: 400, y: 300, label: 'Save' }] },
           },
         ],
       },
@@ -422,7 +427,7 @@ test('blocks all desktop input when screen sharing is off or frame binding is un
     assert.equal(proposed[0].hasInput, false)
 
     // 3. Reliable frame, but mismatched frameId in tool call -> rejected!
-    live.sendFrame(SAMPLE_JPEG_2, { displayId: 1, reliable: true, force: true, frameId: 'f-current' })
+    live.sendFrame(SAMPLE_JPEG_2, { displayId: 1, reliable: true, force: true })
     conn.sendJson({
       toolCall: {
         functionCalls: [
@@ -521,25 +526,9 @@ test('Live actions flow through Session model planning (!task.local), dual-brain
   try {
     const connPromise = mock.nextConnection(0)
     live = new GeminiLiveSession(
-      { apiKey: 'test-key', endpoint: mock.endpoint },
+      { apiKey: 'test-key', tagFrame, endpoint: mock.endpoint },
       {
-        onProposeActions(entry) {
-          return new Promise((resolve) => {
-            const liveRef = { ...entry, settle: resolve }
-            entry.abortController.signal.addEventListener(
-              'abort',
-              () => {
-                if (session.task?.live?.callId === entry.callId) session.stop(undefined, 'cancelled')
-                resolve({ status: 'cancelled', reason: 'cancelled', executed: false })
-              },
-              { once: true },
-            )
-            session.submit(entry.goal, { voice: true, live: liveRef })
-          })
-        },
-        onCancelProposal(entry, reason) {
-          if (session.task?.live?.callId === entry.callId) session.stop(undefined, reason)
-        },
+        onProposeActions: (entry) => submitLiveProposal(session, entry),
       },
     )
 
@@ -558,7 +547,7 @@ test('Live actions flow through Session model planning (!task.local), dual-brain
           {
             id: 'call-approve',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click OK', actions: [{ name: 'click', x: 500, y: 400 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click OK', actions: [{ name: 'click', x: 500, y: 400 }] },
           },
         ],
       },
@@ -584,7 +573,7 @@ test('Live actions flow through Session model planning (!task.local), dual-brain
           {
             id: 'call-reject',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click Delete', actions: [{ name: 'click', x: 200, y: 200 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click Delete', actions: [{ name: 'click', x: 200, y: 200 }] },
           },
         ],
       },
@@ -607,7 +596,7 @@ test('Live actions flow through Session model planning (!task.local), dual-brain
           {
             id: 'call-veto',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click Settings', actions: [{ name: 'click', x: 300, y: 300 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click Settings', actions: [{ name: 'click', x: 300, y: 300 }] },
           },
         ],
       },
@@ -630,7 +619,7 @@ test('Live actions flow through Session model planning (!task.local), dual-brain
           {
             id: 'call-focus-lost',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click Next', actions: [{ name: 'click', x: 600, y: 400 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click Next', actions: [{ name: 'click', x: 600, y: 400 }] },
           },
         ],
       },
@@ -654,7 +643,7 @@ test('Live actions flow through Session model planning (!task.local), dual-brain
           {
             id: 'call-no-change',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click Static', actions: [{ name: 'click', x: 700, y: 400 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click Static', actions: [{ name: 'click', x: 700, y: 400 }] },
           },
         ],
       },
@@ -684,7 +673,7 @@ test('out-of-order turnId, duplicate tool calls, late returns, and toolCallCance
   try {
     const connPromise = mock.nextConnection(0)
     const live = new GeminiLiveSession(
-      { apiKey: 'test-key', endpoint: mock.endpoint },
+      { apiKey: 'test-key', tagFrame, endpoint: mock.endpoint },
       {
         onProposeActions(entry) {
           proposeCalls++
@@ -728,7 +717,7 @@ test('out-of-order turnId, duplicate tool calls, late returns, and toolCallCance
           {
             id: 'call-dup',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click once', actions: [{ name: 'click', x: 150, y: 150 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click once', actions: [{ name: 'click', x: 150, y: 150 }] },
           },
         ],
       },
@@ -739,7 +728,7 @@ test('out-of-order turnId, duplicate tool calls, late returns, and toolCallCance
           {
             id: 'call-dup',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click once', actions: [{ name: 'click', x: 150, y: 150 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click once', actions: [{ name: 'click', x: 150, y: 150 }] },
           },
         ],
       },
@@ -832,7 +821,7 @@ test('interrupts immediately at all 3 timings (playback, review, pre-press) and 
   try {
     const connPromise = mock.nextConnection(0)
     live = new GeminiLiveSession(
-      { apiKey: 'test-key', endpoint: mock.endpoint },
+      { apiKey: 'test-key', tagFrame, endpoint: mock.endpoint },
       {
         onAudioChunk(chunk) {
           audio.claimOutput({ id: 'gemini-live-audio', stop: () => player.stop() })
@@ -841,23 +830,7 @@ test('interrupts immediately at all 3 timings (playback, review, pre-press) and 
         onStopAudio(reason) {
           audio.stopOutput(reason)
         },
-        onProposeActions(entry) {
-          return new Promise((resolve) => {
-            const liveRef = { ...entry, settle: resolve }
-            entry.abortController.signal.addEventListener(
-              'abort',
-              () => {
-                if (session.task?.live?.callId === entry.callId) session.stop(undefined, 'cancelled')
-                resolve({ status: 'cancelled', reason: 'cancelled', executed: false })
-              },
-              { once: true },
-            )
-            session.submit(entry.goal, { voice: true, live: liveRef })
-          })
-        },
-        onCancelProposal(entry, reason) {
-          if (session.task?.live?.callId === entry.callId) session.stop(undefined, reason)
-        },
+        onProposeActions: (entry) => submitLiveProposal(session, entry),
       },
     )
 
@@ -887,6 +860,7 @@ test('interrupts immediately at all 3 timings (playback, review, pre-press) and 
     assert.equal(created[0].sources[0].stopped, true)
     assert.notEqual(live.turnId, prevTurn, 'Barge-in must advance turnId')
 
+    live.sendFrame(SAMPLE_JPEG, { displayId: 1, reliable: true, force: true })
     // TIMING 2: Interrupt via Esc while awaiting user approval!
     conn.sendJson({
       toolCall: {
@@ -894,7 +868,7 @@ test('interrupts immediately at all 3 timings (playback, review, pre-press) and 
           {
             id: 'call-during-review',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click Apply', actions: [{ name: 'click', x: 500, y: 500 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click Apply', actions: [{ name: 'click', x: 500, y: 500 }] },
           },
         ],
       },
@@ -909,6 +883,7 @@ test('interrupts immediately at all 3 timings (playback, review, pre-press) and 
     assert.equal(performCount, 0)
     assert.equal(session.state.phase, 'idle')
 
+    live.sendFrame(SAMPLE_JPEG, { displayId: 1, reliable: true, force: true })
     // TIMING 3: Interrupt right before pressing (inside revalidatePlan before perform)!
     prePressGate = { entered: Promise.withResolvers(), release: Promise.withResolvers() }
     conn.sendJson({
@@ -917,7 +892,7 @@ test('interrupts immediately at all 3 timings (playback, review, pre-press) and 
           {
             id: 'call-pre-press',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click Buy', actions: [{ name: 'click', x: 450, y: 450 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click Buy', actions: [{ name: 'click', x: 450, y: 450 }] },
           },
         ],
       },
@@ -934,6 +909,7 @@ test('interrupts immediately at all 3 timings (playback, review, pre-press) and 
     assert.equal(respPrePress.toolResponse.functionResponses[0].response.reason, 'barge_in')
     assert.equal(performCount, 0, 'Pre-press interruption must produce zero desktop dispatches')
 
+    live.sendFrame(SAMPLE_JPEG, { displayId: 1, reliable: true, force: true })
     // BONUS: Mid-flight interruption after perform started -> honest status: "unknown" (uncertain: true)!
     inFlightGate = { entered: Promise.withResolvers(), release: Promise.withResolvers() }
     conn.sendJson({
@@ -942,7 +918,7 @@ test('interrupts immediately at all 3 timings (playback, review, pre-press) and 
           {
             id: 'call-in-flight',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Type draft', actions: [{ name: 'type', text: 'hello' }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Type draft', actions: [{ name: 'type', text: 'hello' }] },
           },
         ],
       },
@@ -950,7 +926,7 @@ test('interrupts immediately at all 3 timings (playback, review, pre-press) and 
     await waitUntil(() => session.state.phase === 'review')
     session.review(session.state.id, true)
     await inFlightGate.entered.promise
-    session.escape()
+    live.interrupt('barge_in')
     const respInFlight = await conn.waitForMessage((m) =>
       m.toolResponse?.functionResponses?.some((r) => r.id === 'call-in-flight'),
     )
@@ -986,28 +962,12 @@ test('disconnect and reconnect NEVER replay pending actions, and display change 
   try {
     const conn1Promise = mock.nextConnection(0)
     const live = new GeminiLiveSession(
-      { apiKey: 'test-key', endpoint: mock.endpoint },
+      { apiKey: 'test-key', tagFrame, endpoint: mock.endpoint },
       {
         onStopAudio() {
           stopAudioCount++
         },
-        onProposeActions(entry) {
-          return new Promise((resolve) => {
-            const liveRef = { ...entry, settle: resolve }
-            entry.abortController.signal.addEventListener(
-              'abort',
-              () => {
-                if (session.task?.live?.callId === entry.callId) session.stop(undefined, 'cancelled')
-                resolve({ status: 'cancelled', reason: 'cancelled', executed: false })
-              },
-              { once: true },
-            )
-            session.submit(entry.goal, { voice: true, live: liveRef })
-          })
-        },
-        onCancelProposal(entry, reason) {
-          if (session.task?.live?.callId === entry.callId) session.stop(undefined, reason)
-        },
+        onProposeActions: (entry) => submitLiveProposal(session, entry),
       },
     )
 
@@ -1027,7 +987,7 @@ test('disconnect and reconnect NEVER replay pending actions, and display change 
           {
             id: 'call-before-drop',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click Send', actions: [{ name: 'click', x: 500, y: 500 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click Send', actions: [{ name: 'click', x: 500, y: 500 }] },
           },
         ],
       },
@@ -1061,7 +1021,7 @@ test('disconnect and reconnect NEVER replay pending actions, and display change 
           {
             id: 'call-before-drop',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Replayed Click', actions: [{ name: 'click', x: 500, y: 500 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Replayed Click', actions: [{ name: 'click', x: 500, y: 500 }] },
           },
         ],
       },
@@ -1077,7 +1037,7 @@ test('disconnect and reconnect NEVER replay pending actions, and display change 
           {
             id: 'call-display-change',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click Tab', actions: [{ name: 'click', x: 300, y: 300 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click Tab', actions: [{ name: 'click', x: 300, y: 300 }] },
           },
         ],
       },
@@ -1098,7 +1058,7 @@ test('disconnect and reconnect NEVER replay pending actions, and display change 
           {
             id: 'call-stop-share',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click Menu', actions: [{ name: 'click', x: 250, y: 250 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click Menu', actions: [{ name: 'click', x: 250, y: 250 }] },
           },
         ],
       },
@@ -1168,7 +1128,7 @@ test('throttled or unsent frames never overwrite bound frameContext, and focusTo
   try {
     const connPromise = mock.nextConnection(0)
     const live = new GeminiLiveSession(
-      { apiKey: 'test-key', endpoint: mock.endpoint, frameIntervalMs: 1000, maxFrameAgeMs: 5000 },
+      { apiKey: 'test-key', tagFrame, endpoint: mock.endpoint, frameIntervalMs: 1000, maxFrameAgeMs: 5000 },
       {
         onProposeActions() {
           proposed++
@@ -1189,11 +1149,11 @@ test('throttled or unsent frames never overwrite bound frameContext, and focusTo
       regionKey: 'full',
       focusToken: 'app-a',
       evidence: { tag: 'ev-1' },
-      frameId: 'f-sent-1',
       now: t0,
     })
-    assert.equal(ctx1?.frameId, 'f-sent-1')
+    assert.match(ctx1.frameId, /^\d{8}$/)
     assert.equal(ctx1.focusToken, 'app-a')
+    assert.equal(Object.keys(ctx1).includes('focusToken'), false)
     assert.equal(ctx1.evidence.tag, 'ev-1')
     assert.equal(JSON.stringify(ctx1).includes('ev-1'), false, 'evidence must be non-enumerable')
     await conn.waitForMessage((m) => Boolean(m.realtimeInput?.video))
@@ -1203,11 +1163,10 @@ test('throttled or unsent frames never overwrite bound frameContext, and focusTo
       displayId: 1,
       regionKey: 'full',
       focusToken: 'app-b',
-      frameId: 'f-throttled-2',
       now: t0 + 200,
     })
     assert.equal(throttled, null)
-    assert.equal(live.frameContext.frameId, 'f-sent-1')
+    assert.equal(live.frameContext.frameId, ctx1.frameId)
     assert.equal(live.frameContext.focusToken, 'app-a')
 
     // Tool call claiming the unsent throttled frameId MUST be rejected.
@@ -1219,8 +1178,7 @@ test('throttled or unsent frames never overwrite bound frameContext, and focusTo
             name: LIVE_TOOL_NAME,
             args: {
               goal: 'Click unsent frame',
-              frameId: 'f-throttled-2',
-              actions: [{ name: 'click', x: 300, y: 300 }],
+                      actions: [{ name: 'click', x: 300, y: 300 }],
             },
           },
         ],
@@ -1299,17 +1257,9 @@ test('post-action round 2 failure or focus loss reports unknown with executed: t
   try {
     const connPromise = mock.nextConnection(0)
     const live = new GeminiLiveSession(
-      { apiKey: 'test-key', endpoint: mock.endpoint },
+      { apiKey: 'test-key', tagFrame, endpoint: mock.endpoint },
       {
-        onProposeActions(entry) {
-          return new Promise((resolve) => {
-            const liveRef = { ...entry, settle: resolve }
-            session.submit(entry.goal, { voice: true, live: liveRef })
-          })
-        },
-        onCancelProposal(entry, reason) {
-          if (session.task?.live?.callId === entry.callId) session.stop(undefined, reason)
-        },
+        onProposeActions: (entry) => submitLiveProposal(session, entry),
       },
     )
 
@@ -1354,7 +1304,7 @@ test('post-action round 2 failure or focus loss reports unknown with executed: t
           {
             id: 'call-r2-unverified',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click Submit', actions: [{ name: 'click', x: 400, y: 400 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click Submit', actions: [{ name: 'click', x: 400, y: 400 }] },
           },
         ],
       },
@@ -1377,7 +1327,7 @@ test('post-action round 2 failure or focus loss reports unknown with executed: t
           {
             id: 'call-r2-focus',
             name: LIVE_TOOL_NAME,
-            args: { goal: 'Click Open', actions: [{ name: 'click', x: 420, y: 420 }] },
+            args: { frameId: live.frameContext?.frameId, goal: 'Click Open', actions: [{ name: 'click', x: 420, y: 420 }] },
           },
         ],
       },
@@ -1402,6 +1352,7 @@ test('post-action round 2 failure or focus loss reports unknown with executed: t
             id: 'call-partial',
             name: LIVE_TOOL_NAME,
             args: {
+              frameId: live.frameContext.frameId,
               goal: 'Click box and type',
               actions: [
                 { name: 'click', x: 500, y: 300 },
@@ -1443,7 +1394,7 @@ test('turnComplete preserves speaking during buffered WebAudio tail so barge-in 
   try {
     const connPromise = mock.nextConnection(0)
     live = new GeminiLiveSession(
-      { apiKey: 'test-key', endpoint: mock.endpoint },
+      { apiKey: 'test-key', tagFrame, endpoint: mock.endpoint },
       {
         onAudioChunk(chunk) {
           audio.claimOutput({ id: 'gemini-live-audio', stop: () => player.stop() })
@@ -1496,6 +1447,121 @@ test('turnComplete preserves speaking during buffered WebAudio tail so barge-in 
   } finally {
     await mock.close()
   }
+})
+
+test('Live binds a command to the exact stamped image, turn and sharing interval', async (t) => {
+  const mock = await createMockWsServer()
+  t.after(() => mock.close())
+  const firstPixels = Buffer.alloc(240 * 1440 * 4, 137)
+  const nativeImage = {
+    createFromDataURL: () => ({ getSize: () => ({ width: 240, height: 1440 }), toBitmap: () => firstPixels }),
+    // Keep the synthetic bitmap lossless without filling the socket send buffer.
+    createFromBitmap: (bytes) => ({ toJPEG: () => deflateSync(bytes) }),
+  }
+  const stamps = []
+  const proposed = []
+  const live = new GeminiLiveSession({
+    apiKey: 'mock', endpoint: mock.endpoint,
+    tagFrame: (frame, id) => {
+      stamps.push(id)
+      return tagLiveFrame(nativeImage, frame, id)
+    },
+  }, {
+    onProposeActions(entry) {
+      proposed.push(entry)
+      return { status: 'rejected', reason: 'mock' }
+    },
+  })
+  t.after(() => live.close())
+  const connection = mock.nextConnection(0)
+  const ready = live.connect()
+  const conn = await connection
+  const { setup } = await conn.waitForMessage((m) => m.setup)
+  assert.ok(setup.tools[0].functionDeclarations[0].parameters.required.includes('frameId'))
+  conn.sendJson({ setupComplete: {} })
+  await ready
+  live.setScreenSharing(true)
+  const send = () => live.sendFrame(SAMPLE_JPEG, { displayId: 2, reliable: true, force: true }).frameId
+  const call = async (id, frameId, y = 500) => {
+    conn.sendJson({ toolCall: { functionCalls: [{
+      id, name: LIVE_TOOL_NAME, args: { frameId, goal: 'Click', actions: [{ name: 'click', x: 150, y }] },
+    }] } })
+    const reply = await conn.waitForMessage((m) => m.toolResponse?.functionResponses[0]?.id === id)
+    return reply.toolResponse.functionResponses[0].response.reason
+  }
+  const first = send()
+  assert.equal(first, stamps[0])
+  const { realtimeInput } = await conn.waitForMessage((m) => m.realtimeInput?.video)
+  const pixels = inflateSync(Buffer.from(realtimeInput.video.data, 'base64'))
+  assert.ok(pixels.subarray(0, firstPixels.length).equals(firstPixels))
+  const footer = pixels.subarray(firstPixels.length)
+  assert.equal(footer.length, 240 * 36 * 4)
+  assert.ok(footer.some((byte, i) => i % 4 === 0 && byte === 255))
+  assert.equal(await call('untagged'), 'frame_binding_unavailable')
+  assert.equal(await call('footer', first, 990), 'invalid_actions')
+  // 976/1000 of the tagged frame maps to row 1440, the first footer pixel.
+  assert.equal(await call('footer-edge', first, 976), 'invalid_actions')
+  live.interrupt('user_interrupt')
+  assert.equal(await call('late', first), 'frame_binding_unavailable')
+  const second = send()
+  assert.equal(await call('old-on-identical-frame', first), 'frame_binding_unavailable')
+  const turn = live.turnId
+  conn.sendJson({ serverContent: { turnComplete: true } })
+  await waitUntil(() => live.turnId !== turn)
+  assert.equal(live.frameContext, null)
+  assert.equal(await call('completed-turn', second), 'frame_binding_unavailable')
+  const third = send()
+  live.setScreenSharing(false)
+  live.setScreenSharing(true)
+  const fresh = send()
+  assert.equal(await call('prior-share', third), 'frame_binding_unavailable')
+  assert.equal(await call('current', fresh), 'mock')
+  assert.equal(proposed.length, 1)
+  assert.equal(proposed[0].actions[0].y, 513)
+})
+
+test('server cancellation retires only named IDs, including a cancellation delivered before its call', async (t) => {
+  const mock = await createMockWsServer()
+  t.after(() => mock.close())
+  const entries = new Map()
+  const live = new GeminiLiveSession({ apiKey: 'mock', tagFrame, endpoint: mock.endpoint }, {
+    onProposeActions(entry) {
+      const done = Promise.withResolvers()
+      entries.set(entry.callId, { entry, done })
+      return done.promise
+    },
+  })
+  t.after(() => live.close())
+  const connection = mock.nextConnection(0)
+  const ready = live.connect()
+  const conn = await connection
+  await conn.waitForMessage((m) => m.setup)
+  conn.sendJson({ setupComplete: {} })
+  await ready
+  live.setScreenSharing(true)
+  const { frameId } = live.sendFrame(SAMPLE_JPEG)
+  const call = (id) => ({
+    id, name: LIVE_TOOL_NAME, args: { frameId, goal: 'Click', actions: [{ name: 'click', x: 20, y: 20 }] },
+  })
+  conn.sendJson({ toolCall: { functionCalls: [call('a'), call('b')] } })
+  await waitUntil(() => entries.size === 2)
+  conn.sendJson({ toolCallCancellation: { ids: ['a', 'c'] } })
+  await waitUntil(() => entries.get('a').entry.abortController.signal.aborted)
+  assert.equal(live.isCallCurrent(entries.get('b').entry), true)
+  conn.sendJson({ toolCall: { functionCalls: [call('c'), call('d')] } })
+  await waitUntil(() => entries.has('d'))
+  assert.equal(entries.has('c'), false)
+  entries.get('b').done.resolve({ status: 'rejected', reason: 'user_denied' })
+  const reply = await conn.waitForMessage((m) => m.toolResponse?.functionResponses[0].id === 'b')
+  assert.equal(reply.toolResponse.functionResponses[0].response.reason, 'user_denied')
+  const inFlight = entries.get('d').entry
+  inFlight.executedActions = [{ name: 'click' }]
+  live.interrupt('takeover')
+  const interrupted = await conn.waitForMessage((m) => m.toolResponse?.functionResponses[0].id === 'd')
+  const result = interrupted.toolResponse.functionResponses[0].response
+  assert.equal(result.status, 'unknown')
+  assert.equal(result.executed, true)
+  assert.deepEqual(result.executedActions, [{ name: 'click' }])
 })
 
 test('desktop/main.mjs guards idle takeover and local-mode cloud Live screen sharing', () => {

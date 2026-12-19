@@ -121,7 +121,21 @@ export class AudioCoordinator {
 // Exactly one utterance may submit a task. A draft can prepare but never submit.
 // Keep its identity after commit so a late withdrawal can stop that same task.
 export class SpeechTurns {
-  constructor({ preview, takeover, transcript, submit, stop, timing, prepare, incomplete, createFlow, classify, holdInput }) {
+  constructor({
+    preview,
+    takeover,
+    transcript,
+    submit,
+    stop,
+    timing,
+    prepare,
+    incomplete,
+    createFlow,
+    classify,
+    holdInput,
+    onBargeIn,
+    isEcho,
+  }) {
     Object.assign(this, {
       preview,
       takeover,
@@ -134,6 +148,8 @@ export class SpeechTurns {
       createFlow,
       classify,
       holdInput,
+      onBargeIn,
+      isEcho,
     })
   }
 
@@ -142,6 +158,7 @@ export class SpeechTurns {
   // During a growing utterance its semantic gate already owns the input.
   onset(active = () => true) {
     this.discardSegment = false
+    this.onBargeIn?.('onset')
     if (this.acoustic || (this.current && !this.current.committed)) return false
     const release = this.holdInput?.()
     if (!release && !this.current?.decision) return false
@@ -183,6 +200,13 @@ export class SpeechTurns {
     this.discardSegment = missingFinal
   }
 
+  // An echo is not a new command. Release an onset-only hold, discard a
+  // provisional draft and leave the last committed command alone.
+  discardPending() {
+    this.takeGuard()?.release?.()
+    if (this.current && !this.current.committed) this.reset(true)
+  }
+
   begin() {
     const guard = this.takeGuard()
     this.reset(true)
@@ -210,6 +234,11 @@ export class SpeechTurns {
       if (final) this.discardSegment = false
       return
     }
+    if (this.isEcho?.(text, final)) {
+      if (final) this.discardPending()
+      return
+    }
+    this.onBargeIn?.('speech')
     const raw = text
     const turn = this.current && !this.current.committed ? this.current : this.begin()
     clearTimeout(turn.wait)

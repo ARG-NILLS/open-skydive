@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { action, visibleOnly } from '../src/actions.mjs'
 
 export const GEMINI_LIVE_ORIGIN = 'https://generativelanguage.googleapis.com'
@@ -95,11 +95,10 @@ export function liveToolDeclarations() {
             'Propose at most one grounded desktop interaction (e.g. one click, or click plus typing into that field) or on-screen annotations for user review and verified execution. Never claim an action succeeded until the tool response confirms status="executed". Do not call with desktop inputs unless screen sharing is enabled.',
           parameters: {
             type: 'OBJECT',
-            required: ['goal', 'actions'],
+            required: ['goal', 'actions', 'frameId'],
             properties: {
               goal: { type: 'STRING', description: 'Concise description of the requested step.' },
-              turnId: { type: 'STRING', description: 'Optional current turn identifier if provided.' },
-              frameId: { type: 'STRING', description: 'Optional observation frame identifier.' },
+              frameId: { type: 'STRING', description: 'Copy the 8 digits in the black footer of the latest shared frame.' },
               actions: {
                 type: 'ARRAY',
                 items: { type: 'OBJECT', required: ['name'], properties: actionProps },
@@ -116,10 +115,38 @@ const LIVE_SYSTEM_POLICY =
   'You are Open Skydive Live, a real-time voice and screen assistant. ' +
   'Respond concisely by voice. ' +
   'When screen sharing is off, stay in voice conversation only and never propose desktop input actions. ' +
-  'When screen sharing is on and the user asks to act on the shared screen, call propose_desktop_actions with integer coordinates in 0..1000 across the shared frame. ' +
+  'When the user asks to act, call propose_desktop_actions only with the frameId visible in the latest image footer. Never guess it or read it aloud. ' +
+  'Use integer coordinates in 0..1000 across the entire image including its black footer. Never target the footer itself. ' +
   'The client runtime independently verifies, requests user approval, and executes actions. ' +
   'Never assume an action succeeded before receiving a toolResponse with status="executed" and executed=true. ' +
   'If a toolResponse reports rejected, cancelled, failed, or unknown, acknowledge honestly and wait for the user.'
+
+export function submitLiveProposal(session, entry) {
+  return new Promise((resolve) => {
+    // The dispatcher and cancellation path must see the same execution state.
+    entry.settle = resolve
+    entry.abortController.signal.addEventListener('abort', () => {
+      if (session.task?.live === entry) session.stop(undefined, 'cancelled')
+      resolve({ status: 'cancelled', reason: 'cancelled', executed: false })
+    }, { once: true })
+    session.submit(entry.goal, { voice: true, live: entry })
+  })
+}
+
+function fromLiveFrame(input, scaleY) {
+  const a = action(input)
+  if (scaleY === 1) return a
+  const project = (y) => {
+    const value = y * scaleY
+    if (value > 1000) throw Error('目标在共享画面之外')
+    return Math.round(value)
+  }
+  if (a.y != null) a.y = project(a.y)
+  if (a.y2 != null) a.y2 = project(a.y2)
+  if (a.height != null) a.height = Math.min(1000, Math.round(a.height * scaleY))
+  if (a.points) a.points = a.points.map(([x, y]) => [x, project(y)])
+  return a
+}
 
 export function formatToolOutcome(outcome) {
   const executedActions = Array.isArray(outcome?.executedActions)
@@ -197,6 +224,7 @@ export class GeminiLiveSession {
       maxFrameAgeMs = DEFAULT_MAX_FRAME_AGE_MS,
       startTimeoutMs = DEFAULT_START_TIMEOUT_MS,
       autoBargeIn = true,
+      tagFrame,
       Socket = globalThis.WebSocket,
     } = {},
     handlers = {},
@@ -211,6 +239,7 @@ export class GeminiLiveSession {
     this.maxFrameAgeMs = maxFrameAgeMs
     this.startTimeoutMs = startTimeoutMs
     this.autoBargeIn = autoBargeIn
+    this.tagFrame = tagFrame
     this.Socket = Socket
     this.handlers = handlers
 
@@ -263,6 +292,7 @@ export class GeminiLiveSession {
   }
 
   #advanceTurn() {
+    this.frameContext = null
     this.turnSeq += 1
     this.turnId = 't' + this.turnSeq
     return this.turnId
@@ -394,7 +424,7 @@ export class GeminiLiveSession {
       this.frameContext = null
       this.lastFrameHash = ''
       this.lastFrameSentAt = -Infinity
-      this.cancelPendingCalls(reason, { onlyDesktopInput: true })
+      this.cancelPendingCalls(reason)
       if (wasSharing) this.#emitState()
       return false
     }
@@ -406,7 +436,6 @@ export class GeminiLiveSession {
   notifyDisplayChanged() {
     this.stopAudio('display_changed')
     this.setScreenSharing(false, 'display_changed')
-    this.cancelPendingCalls('display_changed')
   }
 
   pushAudio(samples) {
@@ -453,20 +482,20 @@ export class GeminiLiveSession {
     const now = typeof meta.now === 'number' ? meta.now : Date.now()
     const hash = frameDigest(parsed.data)
     const reliable = meta.reliable !== false
-    const frameId = meta.frameId || 'f-' + hash
     const displayId = meta.displayId ?? null
     const regionKey = meta.regionKey ?? 'full'
     const focusToken = meta.focusToken
-    const buildContext = () => {
+    const buildContext = (frameId, scaleY) => {
       const ctx = {
         frameId,
+        scaleY,
         hash,
         displayId,
         regionKey,
-        ...(focusToken !== undefined && { focusToken }),
         capturedAt: now,
         reliable,
       }
+      if (focusToken !== undefined) Object.defineProperty(ctx, 'focusToken', { value: focusToken })
       if (meta.evidence !== undefined) {
         Object.defineProperty(ctx, 'evidence', {
           value: meta.evidence,
@@ -485,29 +514,27 @@ export class GeminiLiveSession {
       this.frameContext.reliable === reliable
     if (!meta.force && sameTransmittedFrame && now - this.lastFrameSentAt < this.frameIntervalMs * 5) {
       // Model already holds this exact transmitted frame; refresh freshness timestamp only.
-      this.frameContext = buildContext()
+      this.frameContext = buildContext(this.frameContext.frameId, this.frameContext.scaleY)
       return this.frameContext
     }
     if (!meta.force && now - this.lastFrameSentAt < this.frameIntervalMs) {
       // Throttled: do NOT bind a frame the model has not actually received.
       return null
     }
-    const sent = this.#sendJson({
-      realtimeInput: {
-        video: parsed,
-      },
-    })
+    const frameId = String(randomInt(10_000_000, 100_000_000))
+    const { image, scaleY } = this.tagFrame(dataUrl, frameId)
+    const sent = this.#sendJson({ realtimeInput: { video: parseLiveFrame(image) } })
     if (!sent) return null
     this.lastFrameHash = hash
     this.lastFrameSentAt = now
-    this.frameContext = buildContext()
+    this.frameContext = buildContext(frameId, scaleY)
     return this.frameContext
   }
 
   notifyPlaybackEnded({ sessionId, turnId } = {}) {
     if (this.closed || !this.speaking) return false
     if (sessionId && sessionId !== this.sessionId) return false
-    if (turnId && turnId !== this.turnId) return false
+    if (turnId && turnId !== this.playbackTurnId) return false
     if (!this.turnGenerationComplete) return false
     clearTimeout(this.playbackTimer)
     this.playbackTimer = null
@@ -536,20 +563,20 @@ export class GeminiLiveSession {
     this.#emitState()
   }
 
-  cancelPendingCalls(reason = 'cancelled', { onlyDesktopInput = false } = {}) {
+  cancelPendingCalls(reason = 'cancelled') {
     const sendResponses = []
     for (const [id, entry] of [...this.pendingCalls.entries()]) {
-      if (onlyDesktopInput && !entry.hasInput) continue
       this.pendingCalls.delete(id)
       if (entry.settled) continue
       entry.settled = true
       entry.abortController.abort(Error(reason))
       this.handlers.onCancelProposal?.(entry, reason)
-      const outcome = entry.inputStarted
+      const acted = entry.executedActions.some(isLiveInput)
+      const outcome = entry.inputStarted || acted
         ? {
             status: 'unknown',
-            reason: 'interrupted_in_flight',
-            executed: false,
+            reason: entry.inputStarted ? 'interrupted_in_flight' : 'interrupted_after_action',
+            executed: acted,
             uncertain: true,
             executedActions: entry.executedActions ?? [],
           }
@@ -594,6 +621,7 @@ export class GeminiLiveSession {
     if (event.toolCallCancellation) {
       const ids = Array.isArray(event.toolCallCancellation.ids) ? event.toolCallCancellation.ids : []
       for (const id of ids) {
+        this.seenCallIds.add(id)
         const entry = this.pendingCalls.get(id)
         if (!entry) continue
         this.pendingCalls.delete(id)
@@ -602,11 +630,7 @@ export class GeminiLiveSession {
         entry.abortController.abort(Error('tool_cancelled'))
         this.handlers.onCancelProposal?.(entry, 'tool_cancelled')
       }
-      if (ids.length) {
-        this.stopAudio('tool_cancelled')
-        this.#advanceTurn()
-        this.#emitState()
-      }
+      if (ids.length) this.#emitState()
     }
 
     if (event.serverContent) {
@@ -655,6 +679,7 @@ export class GeminiLiveSession {
           clearTimeout(this.playbackTimer)
           this.playbackTimer = null
           this.turnGenerationComplete = false
+          this.playbackTurnId = activeTurn
           this.playbackEndAt = Math.max(now, this.playbackEndAt) + durationMs
           if (!this.speaking) {
             this.speaking = true
@@ -694,7 +719,7 @@ export class GeminiLiveSession {
             this.speaking &&
             this.turnGenerationComplete &&
             this.sessionId === expectedSession &&
-            this.turnId === expectedTurn &&
+            this.playbackTurnId === expectedTurn &&
             Date.now() >= this.playbackEndAt - 5
           ) {
             this.playbackEndAt = 0
@@ -705,6 +730,9 @@ export class GeminiLiveSession {
         this.playbackTimer.unref?.()
       }
       this.handlers.onTurnComplete?.({ sessionId, turnId: this.turnId })
+      this.cancelPendingCalls('turn_complete')
+      this.#advanceTurn()
+      this.#emitState()
     }
   }
 
@@ -749,7 +777,7 @@ export class GeminiLiveSession {
         if (!Array.isArray(args.actions) || !args.actions.length || args.actions.length > 8) {
           throw Error('动作数量无效')
         }
-        validated = args.actions.map(action)
+        validated = args.actions.map((a) => fromLiveFrame(a, this.frameContext?.scaleY ?? 1))
         if (validated.slice(0, -1).some((a) => a.name === 'done')) {
           throw Error('结束动作必须排在最后')
         }
@@ -802,11 +830,11 @@ export class GeminiLiveSession {
       const now = Date.now()
       const frame = this.frameContext
       const frameBound =
-        Boolean(frame?.reliable) &&
+        frame && (!hasInput || frame.reliable) &&
         now - frame.capturedAt <= this.maxFrameAgeMs &&
-        (args.frameId == null || String(args.frameId) === frame.frameId)
+        args.frameId === frame.frameId
 
-      if (hasInput && !frameBound) {
+      if (!frameBound) {
         immediateResponses.push({
           id: callId,
           name,
@@ -824,14 +852,6 @@ export class GeminiLiveSession {
           ? args.goal.trim().slice(0, 400)
           : 'Gemini Live 动作建议'
 
-      const frameContext = frame ? { ...frame } : null
-      if (frameContext && frame && Object.prototype.hasOwnProperty.call(frame, 'evidence')) {
-        Object.defineProperty(frameContext, 'evidence', {
-          value: frame.evidence,
-          enumerable: false,
-          configurable: true,
-        })
-      }
       const entry = {
         callId,
         name,
@@ -840,7 +860,7 @@ export class GeminiLiveSession {
         goal,
         actions: validated,
         hasInput,
-        frameContext,
+        frameContext: frame,
         abortController: new AbortController(),
         settled: false,
         inputStarted: false,
