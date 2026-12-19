@@ -279,6 +279,19 @@
         <button id="downloadVoice" class="outline">下载语音包</button>
       </div>
       <p id="voiceNote" role="status" hidden></p>
+      <details id="liveBox" hidden>
+        <summary>Gemini Live 实时语音<span id="liveBadge"></span></summary>
+        <div id="liveDisclosure" class="disclosure"></div>
+        <div class="setting">
+          <span id="liveStatus" role="status">未连接</span>
+          <div class="row">
+            <button id="liveInterrupt" type="button" class="outline" hidden>打断播报</button>
+            <button id="liveVoiceToggle" type="button" class="outline">开启实时语音</button>
+          </div>
+        </div>
+        <label class="setting" id="liveScreenRow" for="liveScreenToggle">共享选区画面（允许受控桌面动作）<input type="checkbox" id="liveScreenToggle" autocomplete="off" disabled></label>
+        <p id="liveNote" role="status"></p>
+      </details>
       <details id="advanced">
         <summary>语音与操作选项<span id="advancedMode"></span></summary>
         <div class="setting" id="micDeviceBox" hidden><label for="micDevice">麦克风</label>
@@ -370,6 +383,7 @@
           <option value="smart">智能</option>
           <option value="turbo">Turbo</option>
         </select>
+        <button id="panelLive" title="Gemini Live 实时语音状态" hidden></button>
         <button id="erase" title="清除标注"><i data-icon="eraser"></i></button>
         <button id="leave" title="退出控制">退出 <kbd>Esc ×2</kbd></button>
       </div>

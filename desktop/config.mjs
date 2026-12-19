@@ -2,6 +2,7 @@ import { parseEnv } from 'node:util'
 import { readFileSync } from 'node:fs'
 import { DEFAULT_VALEN_MODEL, DEFAULT_VALEN_URL } from './valen-decision.mjs'
 import { DEFAULT_ANTHROPIC_MODEL } from './anthropic.mjs'
+import { DEFAULT_GEMINI_LIVE_MODEL, GEMINI_LIVE_ORIGIN } from './gemini-live.mjs'
 import { DEFAULT_GEMINI_MODEL, GEMINI_ORIGIN, normalizeGeminiModel } from './gemini-vision.mjs'
 import { isOllamaCloudModel } from './local-discovery.mjs'
 import { isLoopbackUrl, isPrivateNetworkUrl } from './chat-vision.mjs'
@@ -52,6 +53,12 @@ export function loadConfig(file, env = process.env) {
     // Omit a misconfigured profile before sending model names to the renderer or doctor.
     geminiKey = ''
   }
+  let geminiLiveModel = DEFAULT_GEMINI_LIVE_MODEL
+  try {
+    geminiLiveModel = normalizeGeminiModel(opts.GEMINI_LIVE_MODEL?.trim() || DEFAULT_GEMINI_LIVE_MODEL, geminiKey)
+  } catch {
+    geminiLiveModel = null
+  }
   const customChat = Boolean(opts.CHAT_BASE_URL?.trim())
   const openrouterKey = opts.OPENROUTER_API_KEY?.trim() || ''
   const chatBase = customChat
@@ -75,6 +82,7 @@ export function loadConfig(file, env = process.env) {
     token,
     deepseekKey: opts.DEEPSEEK_API_KEY?.trim(),
     geminiKey,
+    geminiLiveModel,
     geminiModel,
     anthropicKey,
     anthropicModel,
@@ -182,6 +190,13 @@ export function modelMenu(config) {
     }),
     ...(config.geminiKey && {
       gemini: { ...describe(selectModel(config, 'gemini')), endpoint: GEMINI_ORIGIN },
+    }),
+    ...(config.geminiKey && config.geminiLiveModel && {
+      geminiLive: {
+        configured: true,
+        model: config.geminiLiveModel,
+        endpoint: GEMINI_LIVE_ORIGIN,
+      },
     }),
     ...(config.anthropicKey && {
       anthropic: { ...describe(selectModel(config, 'anthropic')), endpoint: 'https://api.anthropic.com' },

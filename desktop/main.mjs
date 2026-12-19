@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
-import { actionRisk, delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, toPoint } from '../src/actions.mjs'
+import { actionRisk, delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, toPoint, visibleOnly } from '../src/actions.mjs'
 import { assessSafetyFloor } from '../src/safety-floor.mjs'
 import { checkReplan, checkRisk, confirmListSelection, createLabelObserver, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, matchObservedLabel, riskReview, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
 import { DuplexPreview } from './duplex-preview.mjs'
 import { AudioCoordinator, speechEvidence, SpeechTurns } from './duplex.mjs'
+import { GeminiLiveSession, LIVE_INPUT_SAMPLE_RATE, submitLiveProposal } from './gemini-live.mjs'
 import { IncrementalPlan, speechRoute, VoiceOnset } from './incremental.mjs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join, dirname } from 'node:path'
@@ -41,7 +42,7 @@ import { defaultVisionSlot, loadConfig, modelMenu, selectModel } from './config.
 import { createOcrReader, resolveLabel } from './ocr.mjs'
 import { screenRows, textPlan } from './text-model.mjs'
 import { nativePlanner as createNativePlanner, supportsAxTree, verifyScreenGoal, visualReviewer } from './native-route.mjs'
-import { landmarks } from './landmarks.mjs'
+import { landmarks, tagLiveFrame } from './landmarks.mjs'
 import { indexDeepSeek } from './deepseek-vision.mjs'
 import { ControlIndex } from './control-index.mjs'
 import { planWithGoalCheck, requiresSave } from './goal-check.mjs'
@@ -121,6 +122,11 @@ const tts = new LocalTts({
 })
 const ocr = createOcrReader()
 let mic = false,
+  liveMic = false,
+  liveRun = 0,
+  geminiLive = null,
+  liveFrameTimer = null,
+  liveFrameController = null,
   testingMic = false,
   standby = false,
   practiceReady = false,
@@ -393,9 +399,18 @@ function prepareSpeech(turn) {
 
 function bindReview(task, frame, earlySignal, plannerFrame = frame) {
   if (task.config.brain !== 'dual' || task.config.guide) return
-  const run = nativePlanner(task.config.modelSlot, selectModel(config, task.config.modelSlot))
+  let run = null
+  try {
+    run = nativePlanner(task.config.modelSlot, selectModel(config, task.config.modelSlot))
+  } catch {
+    run = null
+  }
   const view = { ...task, controls: control ? undefined : (task.controls ?? geometry) }
-  const fallback = visualReviewer(run, view, plannerFrame, task.config.fastDecision ? undefined : earlySignal, timing)
+  const fallback = run
+    ? visualReviewer(run, view, plannerFrame, task.config.fastDecision ? undefined : earlySignal, timing)
+    : async () => {
+        throw Error('视觉核验未完成，已取消点击')
+      }
   const scene = decisionScenes.get(task.activity)
   const controls = task.controls ?? scene?.controls ?? (!control ? geometry : undefined)
   const labels = scene?.frame === frame ? scene.labels : null
@@ -732,6 +747,7 @@ const host = {
     executedActions.set(task.activity, { action, scene: decisionScenes.get(task.activity) })
   },
   async plan(task, signal) {
+    if (task.live) return planLiveProposal(task, signal)
     const flow = task.flow
     let feedback
     if (flow) {
@@ -1016,6 +1032,7 @@ function warmSpeech(speed = preferredWarmSpeed()) {
 }
 
 function speakState(state) {
+  if (geminiLive) return
   if (!['done', 'error', 'review'].includes(state.phase)) {
     stopSpeaking('session-' + state.phase)
     return
@@ -1201,6 +1218,250 @@ const turns = new SpeechTurns({
   stop: () => session.stop(),
 })
 
+function liveRegionKey() {
+  const r = session.config.region
+  return r ? `${r.displayId ?? ''}:${r.x},${r.y},${r.width}x${r.height}` : 'full'
+}
+
+function stopLiveFrameLoop() {
+  if (liveFrameTimer) {
+    clearInterval(liveFrameTimer)
+    liveFrameTimer = null
+  }
+  liveFrameController?.abort()
+  liveFrameController = null
+}
+
+async function captureLiveFrame(force = false) {
+  const live = geminiLive
+  if (!live?.ready || !live.screenSharing || !control || liveFrameController) return
+  const turnId = live.turnId
+  const controller = (liveFrameController = new AbortController())
+  try {
+    control.assertDisplay()
+    const beforeFocus = focusToken()
+    const frame = await image(controller.signal, true)
+    const afterFocus = focusToken()
+    if (controller.signal.aborted || geminiLive !== live || !live.ready || !live.screenSharing) return
+    if (beforeFocus !== afterFocus || turnId !== live.turnId) return
+    const evidence = visualEvidence(electron.nativeImage, frame)
+    live.sendFrame(frame, {
+      displayId: control.display.id,
+      regionKey: liveRegionKey(),
+      focusToken: afterFocus,
+      evidence,
+      reliable: Boolean(evidence),
+      force,
+    })
+  } catch {
+    if (!controller.signal.aborted && geminiLive === live && live.screenSharing) {
+      live.notifyDisplayChanged()
+      stopLiveFrameLoop()
+    }
+  } finally {
+    if (liveFrameController === controller) liveFrameController = null
+  }
+}
+
+function startLiveFrameLoop() {
+  stopLiveFrameLoop()
+  void captureLiveFrame(true)
+  liveFrameTimer = setInterval(() => {
+    void captureLiveFrame(false)
+  }, 1000)
+  liveFrameTimer.unref?.()
+}
+
+async function planLiveProposal(task, signal) {
+  signal.throwIfAborted()
+  const live = task.live
+  if (task.rounds === 1) {
+    if (!geminiLive?.isCallCurrent(live)) {
+      throw Error('实时语音轮次已失效，已取消操作')
+    }
+    const hasInput = live.actions.some((a) => !visibleOnly.has(a.name))
+    if (hasInput && task.config.mode === 'local') {
+      throw Error('纯本地模式下禁止通过云端 Live 执行桌面输入')
+    }
+    if (hasInput && (!control || !geminiLive.screenSharing)) {
+      throw Error('未开启画面共享，禁止执行桌面输入')
+    }
+    if (control) {
+      const frame = await observeFrame(task, signal, true)
+      signal.throwIfAborted()
+      if (
+        hasInput &&
+        (!live.frameContext?.reliable ||
+          live.frameContext.displayId !== control.display.id ||
+          live.frameContext.regionKey !== liveRegionKey())
+      ) {
+        throw Error('无法可靠绑定当前观察帧，已禁用桌面输入')
+      }
+      if (hasInput) {
+        if (live.frameContext.focusToken !== undefined && focusToken() !== live.frameContext.focusToken) {
+          throw Error('无法确认目标窗口，已取消输入')
+        }
+        const currentEvidence = task.observedEvidence ?? visualEvidence(electron.nativeImage, frame)
+        if (!live.frameContext.evidence || !currentEvidence) {
+          throw Error('无法可靠绑定当前观察帧，已禁用桌面输入')
+        }
+        for (const a of live.actions) {
+          if (visibleOnly.has(a.name) || a.name === 'move') continue
+          if (a.x != null && a.y != null && !isTargetStable(live.frameContext.evidence, currentEvidence, a)) {
+            throw Error('目标已变化，请重新下令')
+          }
+          if (
+            a.x2 != null &&
+            a.y2 != null &&
+            !isTargetStable(live.frameContext.evidence, currentEvidence, { x: a.x2, y: a.y2 })
+          ) {
+            throw Error('目标已变化，请重新下令')
+          }
+        }
+        const firstInput = live.actions.find((a) => !visibleOnly.has(a.name) && a.name !== 'move')
+        if (firstInput && compareEvidence(live.frameContext.evidence, currentEvidence, firstInput).body) {
+          throw Error('目标已变化，请重新下令')
+        }
+      }
+      task.watchFrame(frame, true)
+      if (task.config.fastDecision) {
+        const scene = await decisionScene(task, frame, signal)
+        signal.throwIfAborted()
+        decisionScenes.set(task.activity, scene)
+      }
+      if (task.config.brain === 'dual' && !task.config.guide) {
+        bindReview(task, frame, signal)
+      }
+    }
+    const out = live.actions.map((a) => ({ ...a }))
+    if (!hasInput && out.at(-1)?.name !== 'done') {
+      out.push({ name: 'done', text: '已标注' })
+    }
+    return out
+  }
+  // Post-action observation round: let Session verify screen change before done.
+  if (control) {
+    await observeFrame(task, signal, true)
+    signal.throwIfAborted()
+  }
+  return [{ name: 'done', text: '已完成实时语音操作' }]
+}
+
+function stopLive(reason = 'closed') {
+  liveRun++
+  stopLiveFrameLoop()
+  const live = geminiLive
+  geminiLive = null
+  const hadLiveMic = liveMic
+  liveMic = false
+  audio.releaseInput('gemini-live')
+  audio.stopOutput(reason)
+  send('liveAudioStop', { reason })
+  if (live) live.close(reason)
+  if (session.task?.live) session.stop(undefined, reason)
+  if (hadLiveMic) send('endMic')
+  send('liveState', {
+    state: 'disconnected',
+    ready: false,
+    screenSharing: false,
+    speaking: false,
+    micActive: false,
+  })
+}
+
+async function startLive(options = {}) {
+  if (options?.consent !== true) throw Error('请先确认 Gemini Live 数据共享说明后再开启')
+  if (!config.geminiKey) throw Error('Gemini Live 需要先配置 Gemini API 密钥')
+  if (!config.geminiLiveModel) throw Error('Gemini Live 模型名称无效')
+  stopLive('restarting')
+  const run = liveRun
+  const allowed = process.platform !== 'darwin' || await systemPreferences.askForMediaAccess('microphone')
+  if (run !== liveRun) return null
+  if (!allowed) throw Error('麦克风权限未开启')
+  audio.claimInput({
+    id: 'gemini-live',
+    stop: (reason) => stopLive(reason),
+  })
+  const live = (geminiLive = new GeminiLiveSession(
+    {
+      apiKey: config.geminiKey,
+      model: config.geminiLiveModel,
+      tagFrame: (frame, id) => tagLiveFrame(electron.nativeImage, frame, id),
+    },
+    {
+      onState(status) {
+        if (geminiLive === live) send('liveState', status)
+      },
+      onAudioChunk(chunk) {
+        if (geminiLive !== live) return
+        audio.claimOutput({
+          id: 'gemini-live-audio',
+          stop: (reason) => send('liveAudioStop', { reason }),
+        })
+        send('liveAudioChunk', chunk)
+      },
+      onStopAudio(reason) {
+        if (audio.outputOwner?.id === 'gemini-live-audio') audio.stopOutput(reason)
+        else send('liveAudioStop', { reason })
+      },
+      onTranscript(entry) {
+        if (geminiLive === live) send('liveTranscript', entry)
+      },
+      onText(entry) {
+        if (geminiLive === live) send('liveTranscript', { role: 'model', ...entry })
+      },
+      onProposeActions(entry) {
+        if (geminiLive !== live || !live.isCallCurrent(entry)) {
+          return { status: 'cancelled', reason: 'stale_turn', executed: false }
+        }
+        return submitLiveProposal(session, entry)
+      },
+      onError(reason) {
+        if (geminiLive === live) send('error', reason)
+      },
+      onClose() {
+        if (geminiLive !== live) return
+        geminiLive = null
+        stopLiveFrameLoop()
+        const hadMic = liveMic
+        liveMic = false
+        audio.releaseInput('gemini-live')
+        audio.stopOutput('disconnected')
+        send('liveAudioStop', { reason: 'disconnected' })
+        if (hadMic) send('endMic')
+      },
+    },
+  ))
+  try {
+    await live.connect()
+    if (geminiLive !== live) return null
+    liveMic = true
+    live.setMicActive(true)
+    return { sampleRate: LIVE_INPUT_SAMPLE_RATE, ...live.status() }
+  } catch (e) {
+    if (geminiLive === live) stopLive('connect_failed')
+    throw e
+  }
+}
+
+function setLiveScreenShare(options = {}) {
+  const enabled = options?.enabled === true
+  if (!enabled) {
+    stopLiveFrameLoop()
+    geminiLive?.setScreenSharing(false, 'user_stopped')
+    return geminiLive?.status() ?? { state: 'disconnected', ready: false, screenSharing: false }
+  }
+  if (options?.consent !== true) throw Error('请先确认共享选区画面说明后再开启')
+  if (!geminiLive?.ready) throw Error('请先开启 Gemini Live 实时语音连接')
+  if (!control) throw Error('请先开启桌面控制或桌面标注，再开启画面共享')
+  if (session.config.mode === 'local' && !session.config.guide) {
+    throw Error('纯本地模式下禁止开启云端画面共享，请切换到视觉模式或开启仅标注模式')
+  }
+  geminiLive.setScreenSharing(true)
+  startLiveFrameLoop()
+  return geminiLive.status()
+}
+
 function stopMic(reason = 'mic-stop') {
   testingMic = false
   stopSpeaking(reason)
@@ -1228,6 +1489,7 @@ function supersedeSpeech() {
 }
 
 function dispose({ keepSpeech = false } = {}) {
+  stopLive('dispose')
   audio.stopAll('dispose')
   stopMic('dispose')
   if (!keepSpeech) speech.close()
@@ -1245,6 +1507,7 @@ function dispose({ keepSpeech = false } = {}) {
 }
 
 function closeSession() {
+  stopLive('exit')
   if (control) {
     configure({ ...defaults }).catch((e) => send('error', e.message))
   } else {
@@ -1257,6 +1520,7 @@ function closeSession() {
 }
 
 function fault(reason) {
+  stopLive('fault')
   stopMic()
   session.stop(reason)
   send('error', reason)
@@ -1432,6 +1696,7 @@ async function configure(options, notify = true) {
         focus: (id) => session.observeFocus(id),
         escape: () => {
           if (!selecting) {
+            stopLive('escape')
             stopSpeaking('escape')
             stopMic('escape')
             session.escape()
@@ -1453,6 +1718,8 @@ async function configure(options, notify = true) {
             return
           if (!onPanel && (changedFocus || turns.acoustic || (turns.current && !turns.current.committed)))
             supersedeSpeech()
+          const liveActiveAction = Boolean((session.controller && session.task?.live) || geminiLive?.pendingCalls.size > 0)
+          if (!onPanel && liveActiveAction) geminiLive?.interrupt('takeover')
           session.takeOver()
         },
         fault: (reason) => {
@@ -1480,6 +1747,7 @@ async function startMic(inStudio = false) {
   if (inStudio && (session.config.mode !== 'local' || control || session.config.guide || session.controller))
     throw Error('请先回到本地练习画布')
   stopSpeaking('mic-start')
+  liveRun++
   if (mic) stopMic('mic-restart')
   const run = ++voiceRun
   if (process.platform === 'darwin' && !(await systemPreferences.askForMediaAccess('microphone'))) {
@@ -1487,10 +1755,13 @@ async function startMic(inStudio = false) {
   }
   if (run !== voiceRun) return
   if (!modelFiles(config.voicePath)) throw Error('运行 npm run voice:install 安装中英语音包')
+  audio.claimInput({
+    id: 'local-mic',
+    stop: (reason) => stopMic(reason),
+  })
   const started = performance.now()
   bargeInOnset = new VoiceOnset()
   if (!inStudio && (session.config.incremental || session.config.fastDecision)) onset = new VoiceOnset(timing)
-  audio.claimInput({ id: 'local-mic', stop: (reason) => stopMic(reason) })
   speech.start({
     path: config.voicePath,
     speed: session.config.speed,
@@ -1528,7 +1799,7 @@ async function startMic(inStudio = false) {
 function permissionHandlers() {
   const profile = win.webContents.session
   const audioOnly = (wc, permission, _origin, details) =>
-    wc === win.webContents && permission === 'media' && (mic || testingMic) && details?.mediaType !== 'video'
+    wc === win.webContents && permission === 'media' && (mic || liveMic || testingMic) && details?.mediaType !== 'video'
   profile.setPermissionCheckHandler(audioOnly)
   profile.setPermissionRequestHandler((wc, permission, callback, details) => {
     callback(!!(audioOnly(wc, permission) && details.mediaTypes?.every((t) => t === 'audio')))
@@ -1581,10 +1852,13 @@ function register() {
     if (valid(e)) requests.get(id)?.(value)
   })
   ipcMain.on('pcm', (e, chunk) => {
-    if (!valid(e) || !mic || !(chunk instanceof Float32Array) || chunk.length > 2400) return
-    // In speaker mode, gate microphone PCM while local TTS is speaking (+ acoustic tail)
-    // so OS speech output can neither cut itself off nor trigger desktop commands.
+    if (!valid(e) || !(chunk instanceof Float32Array) || chunk.length > 2400) return
     if (tts.isGatingMic()) return
+    if (liveMic && geminiLive?.ready && audio.inputOwner?.id === 'gemini-live') {
+      geminiLive.pushAudio(chunk)
+      return
+    }
+    if (!mic || audio.inputOwner?.id !== 'local-mic') return
     const bargeOnset = bargeInOnset?.push(chunk)
     if (tts.speaking && bargeOnset) {
       stopSpeaking('voice-onset')
@@ -1612,7 +1886,7 @@ function register() {
         case 'testMic':
           // The volume meter runs locally. Keep the PCM / speech planner gate closed.
           if (data === true) stopSpeaking('test-mic')
-          testingMic = data === true && !mic && !control
+          testingMic = data === true && !mic && !liveMic && !control
           return testingMic
         case 'stopTts':
           return stopSpeaking('ui-stop')
@@ -1779,6 +2053,7 @@ function register() {
         case 'submit':
           if (typeof data === 'string') {
             supersedeSpeech()
+            geminiLive?.interrupt('superseded')
             session.submit(data)
           }
           break
@@ -1786,14 +2061,16 @@ function register() {
           mark({ name: 'clear' })
           break
         case 'stop':
-          stopMic()
+          stopLive('stop')
+          stopMic('stop')
           session.stop()
           mark({ name: 'clear' })
           break
         case 'escape':
           // Desktop Escape is handled independently by the hardware poll.
           if (!control) {
-            stopMic()
+            stopLive('escape')
+            stopMic('escape')
             session.escape()
           }
           break
@@ -1804,12 +2081,26 @@ function register() {
           if (data === true || data === 'studio') return await startMic(data === 'studio')
           stopMic()
           break
+        case 'liveStart':
+          return await startLive(data)
+        case 'liveStop':
+          stopLive('user_stopped')
+          return { state: 'disconnected', ready: false, screenSharing: false }
+        case 'liveScreenShare':
+          return setLiveScreenShare(data)
+        case 'liveInterrupt':
+          geminiLive?.interrupt('user_interrupt')
+          return geminiLive?.status() ?? { state: 'disconnected', ready: false, screenSharing: false }
+        case 'livePlaybackEnded':
+          geminiLive?.notifyPlaybackEnded(data)
+          break
         case 'review':
           stopSpeaking('review')
           session.review(data.id, data.accept === true)
           break
         case 'pause':
           supersedeSpeech()
+          geminiLive?.interrupt('paused')
           session.takeOver()
           break
         case 'resume':
@@ -1820,7 +2111,8 @@ function register() {
           fault(String(data).slice(0, 180))
           break
         case 'reset':
-          stopMic()
+          stopLive('reset')
+          stopMic('reset')
           session.forget()
           break
         case 'quit':
@@ -1946,12 +2238,14 @@ else app.whenReady().then(async () => {
       if (metrics?.length === 1 && metrics[0] === 'workArea') return
       selecting?.destroy()
       if (control) {
+        geminiLive?.notifyDisplayChanged()
         closeSession()
         send('error', '显示器已变化，已退出桌面控制，请重新选择屏幕')
       }
     })
   }
   electron.powerMonitor.on('suspend', () => {
+    stopLive('suspend')
     stopSpeaking('suspend')
     if (control) closeSession()
     else {
