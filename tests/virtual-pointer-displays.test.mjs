@@ -16,7 +16,7 @@ import {
   withOverlayHidden,
 } from '../desktop/virtual-pointer.mjs'
 import { ocrTarget } from '../src/actions.mjs'
-import { clearPanelPosition, viewport } from '../src/viewport.mjs'
+import { clearPanelPosition, rectsOverlap, viewport } from '../src/viewport.mjs'
 
 function makeHarness(t, overrides = {}) {
   const primary = overrides.primary ?? {
@@ -913,4 +913,186 @@ test('Regression 4: ui/app.mjs surfaces error banner on #launchError when #launc
   assert.match(match[0], /!\$\('launch'\)\.hidden/)
   assert.match(match[0], /\$\('launchError'\)\.textContent\s*=\s*t\(data\)/)
   assert.match(match[0], /\$\('launchError'\)\.hidden\s*=\s*false/)
+})
+
+test('rectsOverlap requires positive intersection area and ignores edge-touching rectangles', () => {
+  const a = { x: 0, y: 0, width: 100, height: 100 }
+  assert.equal(rectsOverlap(a, { x: 50, y: 50, width: 100, height: 100 }), true)
+  assert.equal(rectsOverlap(a, { x: 100, y: 0, width: 100, height: 100 }), false)
+  assert.equal(rectsOverlap(a, { x: 0, y: 100, width: 100, height: 100 }), false)
+  assert.equal(rectsOverlap(a, { x: 10, y: 10, width: 0, height: 10 }), false)
+  assert.equal(rectsOverlap(a, null), false)
+})
+
+test('moving the target window across mixed-DPI displays blocks stale clicks and asks for reselection', async (t) => {
+  const primary = {
+    id: 1,
+    scaleFactor: 2,
+    bounds: { x: 0, y: 0, width: 1440, height: 900 },
+    workArea: { x: 0, y: 0, width: 1440, height: 900 },
+  }
+  const secondary = {
+    id: 2,
+    scaleFactor: 1,
+    bounds: { x: 1440, y: 0, width: 1920, height: 1080 },
+    workArea: { x: 1440, y: 0, width: 1920, height: 1080 },
+  }
+  const lost = []
+  let windowRect = { x: 100, y: 100, width: 600, height: 400 }
+  const { state, control } = makeHarness(t, {
+    displays: [primary, secondary],
+    displayId: 1,
+    callbacks: { displayLost: (message) => lost.push(message) },
+    driver: { windowBounds: () => windowRect },
+  })
+  assert.doesNotThrow(() => control.assertDisplay())
+  // Partially overlapping the shared display is still usable.
+  windowRect = { x: 1300, y: 100, width: 400, height: 300 }
+  assert.doesNotThrow(() => control.assertDisplay())
+
+  // The window is dragged entirely onto the second display (different scale).
+  windowRect = { x: 1500, y: 100, width: 600, height: 400 }
+  assert.throws(() => control.assertDisplay(), /目标窗口已移动到其他显示器或共享区域外/)
+  assert.deepEqual(lost, ['目标窗口已移动到其他显示器或共享区域外，已退出桌面控制，请重新选择屏幕'])
+
+  // No stale/out-of-area input is dispatched after the move.
+  const before = state.events.length
+  await assert.rejects(
+    control.perform({ name: 'click', x: 500, y: 500 }, { guide: false, speed: 'fast' }, new AbortController().signal),
+    /目标窗口已移动到其他显示器或共享区域外/,
+  )
+  assert.equal(state.events.length, before)
+
+  // The reselection notice is emitted once per target, not on every guard check.
+  assert.throws(() => control.assertDisplay(), /目标窗口已移动到其他显示器或共享区域外/)
+  assert.equal(lost.length, 1)
+})
+
+test('cropped region blocks a target window that leaves the shared area on the same display', (t) => {
+  const primary = {
+    id: 1,
+    scaleFactor: 1,
+    bounds: { x: 0, y: 0, width: 1440, height: 900 },
+    workArea: { x: 0, y: 0, width: 1440, height: 900 },
+  }
+  const lost = []
+  let windowRect = { x: 150, y: 150, width: 300, height: 200 }
+  const { control } = makeHarness(t, {
+    displays: [primary],
+    displayId: 1,
+    region: { x: 100, y: 100, width: 600, height: 400, displayId: 1 },
+    callbacks: { displayLost: (message) => lost.push(message) },
+    driver: { windowBounds: () => windowRect },
+  })
+  assert.deepEqual(control.area, { x: 100, y: 100, width: 600, height: 400 })
+  assert.doesNotThrow(() => control.assertDisplay())
+  windowRect = { x: 650, y: 300, width: 200, height: 150 }
+  assert.doesNotThrow(() => control.assertDisplay())
+  windowRect = { x: 900, y: 100, width: 300, height: 200 }
+  assert.throws(() => control.assertDisplay(), /目标窗口已移动到其他显示器或共享区域外/)
+  assert.equal(lost.length, 1)
+})
+
+test('a reviewed click cannot follow a moved window even when it still overlaps the selected display', async (t) => {
+  const rect = { x: 200, y: 100, width: 800, height: 600 }
+  const { control, state } = makeHarness(t, { driver: { windowBounds: () => rect } })
+  const click = { name: 'click', x: 500, y: 500 }
+  control.rememberTarget(click)
+  rect.x = 1400
+  await assert.rejects(control.perform(click, { speed: 'fast' }), /目标已变化/)
+  assert.deepEqual(state.events, [])
+  // A new action in the visible part of that same window remains valid.
+  await control.perform({ name: 'click', x: 990, y: 500 }, { speed: 'fast' })
+  assert.equal(state.events.filter(([op]) => op === 'button').length, 2)
+})
+
+test('the final click check detects window motion during asynchronous verification', async (t) => {
+  let x = 200
+  const { control, state } = makeHarness(t, {
+    driver: { windowBounds: () => ({ x, y: 100, width: 800, height: 600 }) },
+  })
+  await assert.rejects(
+    control.perform({ name: 'click', x: 500, y: 500 }, { speed: 'fast' }, null, null, async () => { x = 1300 }),
+    /目标已变化/,
+  )
+  assert.deepEqual(state.events, [])
+})
+
+test('keys check the restored foreground and text checks each native dispatch', async (t) => {
+  const inside = { x: 100, y: 100, width: 500, height: 300 }
+  const outside = { ...inside, x: 1500 }
+  let bounds = inside
+  const lost = []
+  const { control, state, driver } = makeHarness(t, {
+    callbacks: { displayLost: (message) => lost.push(message) },
+    driver: { windowBounds: () => bounds },
+  })
+  state.panelFocused = true
+  driver.activate = () => { bounds = outside }
+  await assert.rejects(control.perform({ name: 'key', key: 'enter' }, {}), /目标窗口已移动/)
+  bounds = inside
+  driver.type = async (text, signal, check) => {
+    bounds = outside
+    check?.()
+    state.events.push(['paste', text])
+  }
+  await assert.rejects(control.perform({ name: 'type', text: 'Hello' }, {}), /目标窗口已移动/)
+  assert.deepEqual(state.events, [])
+  assert.equal(lost.length, 2)
+})
+
+test('an initially unrelated foreground window does not end capture or receive keyboard input', async (t) => {
+  const lost = []
+  const { control, state } = makeHarness(t, {
+    callbacks: { displayLost: (message) => lost.push(message) },
+    driver: { windowBounds: () => ({ x: 1500, y: 100, width: 500, height: 300 }) },
+  })
+  assert.doesNotThrow(() => control.assertDisplay())
+  await assert.rejects(control.perform({ name: 'type', text: 'test' }, {}), /目标窗口不在共享区域/)
+  assert.deepEqual(state.events, [])
+  await control.perform({ name: 'click', x: 500, y: 500 }, { speed: 'fast' })
+  assert.equal(state.events.filter(([op]) => op === 'button').length, 2)
+  assert.deepEqual(lost, [])
+})
+
+test('a foreground change before the next poll uses the live window for keyboard safety', async (t) => {
+  const { control, state } = makeHarness(t, {
+    driver: { windowBounds: (id) => ({ x: id === 10 ? 100 : 1500, y: 100, width: 500, height: 300 }) },
+  })
+  state.foreground = 20
+  await assert.rejects(control.perform({ name: 'key', key: 'enter' }, {}), /目标窗口不在共享区域/)
+  assert.deepEqual(state.events, [])
+})
+
+test('a window leaving the selected display during a drag releases the button before further motion', async (t) => {
+  let x = 200
+  const { control, state, driver } = makeHarness(t, {
+    driver: { windowBounds: () => ({ x, y: 100, width: 800, height: 600 }) },
+  })
+  const button = driver.button
+  driver.button = (...args) => {
+    button(...args)
+    if (args[1]) x = 1500
+  }
+  await assert.rejects(
+    control.perform({ name: 'drag', x: 500, y: 500, x2: 700, y2: 700 }, { speed: 'fast' }),
+    /目标窗口已移动/,
+  )
+  assert.deepEqual(state.events.slice(-2).map((event) => event.slice(0, 3)), [
+    ['button', 'left', true], ['button', 'left', false],
+  ])
+})
+
+test('missing or invalid window bounds fall back to the existing capture-based target recheck', (t) => {
+  const primary = {
+    id: 1,
+    scaleFactor: 1,
+    bounds: { x: 0, y: 0, width: 1440, height: 900 },
+    workArea: { x: 0, y: 0, width: 1440, height: 900 },
+  }
+  for (const windowBounds of [undefined, () => null, () => ({ x: 0, y: 0, width: 0, height: 10 })]) {
+    const { control } = makeHarness(t, { displays: [primary], displayId: 1, driver: { windowBounds } })
+    assert.equal(control.targetWindowBounds(), null)
+    assert.doesNotThrow(() => control.assertDisplay())
+  }
 })

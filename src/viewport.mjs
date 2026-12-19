@@ -1,5 +1,29 @@
 import { toPoint } from './actions.mjs'
 
+export function validRect(rect) {
+  return Boolean(rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) &&
+    rect.width > 0 && rect.height > 0)
+}
+
+export function rectsOverlap(a, b) {
+  return validRect(a) && validRect(b) &&
+    a.x < b.x + b.width && b.x < a.x + a.width &&
+    a.y < b.y + b.height && b.y < a.y + a.height
+}
+
+// Project the whole window into the selected display's coordinate system.
+// Its corners may be on different monitors. Keep the off-screen portion so
+// that moves and resizes remain observable even when the crop stays covered.
+export function projectWindowBounds(rect, display, origin) {
+  const { bounds, scaleFactor } = display
+  return {
+    x: bounds.x + (rect.x - origin.x) / scaleFactor,
+    y: bounds.y + (rect.y - origin.y) / scaleFactor,
+    width: rect.width / scaleFactor,
+    height: rect.height / scaleFactor,
+  }
+}
+
 // Display coordinates use Electron DIPs. Screenshots may have a different pixel density.
 export function viewport(bounds, selection) {
   if (selection == null) return { ...bounds }
