@@ -171,17 +171,28 @@ export function looksLikeSecretText(text) {
 // High-risk verbs/actions with strict English word boundaries so "Bookmarks" is
 // never mistaken for "Book", and "Display"/"Replay" are never mistaken for "Pay".
 // Keywords can ONLY add confirmation; absence of keywords never proves safety.
-const HIGH_RISK_EN_RE =
-  /\b(?:send|submit|post|reply\s+all|forward\s+(?:email|message)|place\s+order|confirm\s+(?:order|purchase|payment|delete|send|transfer|submit|booking)|pay|payment|pay\s+now|purchase|buy|buy\s+now|checkout|check\s+out|transfer\s+(?:money|funds)|wire\s+transfer|charge|subscribe|upgrade\s+plan|donate|withdraw|refund|delete|permanently\s+delete|remove|erase|clear\s+all|empty\s+trash|uninstall|format|wipe|purge|destroy|drop\s+table|revoke|terminate|deactivate|close\s+account|delete\s+account|factory\s+reset|publish|release|broadcast|make\s+public|share\s+publicly|go\s+live|authorize|authorise|grant\s+(?:access|permission)|allow\s+access|approve|sign\s+in|sign\s+out|log\s+out|sudo|run\s+as\s+administrator|install\s+certificate|trust\s+certificate|commit|push|merge|deploy)\b/i
+// Hard high-risk verbs stay blocked across always, smart, and turbo.
+const MESSAGE_SEND_EN_RE = /\b(?:send|confirm\s+send)\b/i
+const MESSAGE_SEND_ZH_RE = /发送/
 
-const HIGH_RISK_ZH_RE =
-  /发送|提交|递交|群发|确认下单|提交订单|立即提交|支付|付款|立即付款|去付款|购买|立即购买|下单|结算|转账|汇款|充值|提现|退款|扣款|开通会员|续费|捐款|删除|永久删除|彻底删除|清空|清除全部|清空回收站|清空废纸篓|卸载|格式化|抹掉|销毁|注销账号|注销账户|停用账号|恢复出厂|移到废纸篓|移至废纸篓|发布|公开发布|正式发布|公开分享|对外发布|授权|授予权限|允许访问|同意授权|批准|审批通过|信任证书|安装证书|管理员权限|关闭防火墙|推送|合并分支|部署/
+const HARD_HIGH_RISK_EN_RE =
+  /\b(?:submit|post|reply\s+all|forward\s+(?:email|message)|place\s+order|confirm\s+(?:order|purchase|payment|delete|transfer|submit|booking)|pay|payment|pay\s+now|purchase|buy|buy\s+now|checkout|check\s+out|transfer\s+(?:money|funds)|wire\s+transfer|charge|subscribe|upgrade\s+plan|donate|withdraw|refund|delete|permanently\s+delete|remove|erase|clear\s+all|empty\s+trash|uninstall|format|wipe|purge|destroy|drop\s+table|revoke|terminate|deactivate|close\s+account|delete\s+account|factory\s+reset|publish|release|broadcast|make\s+public|share\s+publicly|go\s+live|authorize|authorise|grant\s+(?:access|permission)|allow\s+access|approve|sign\s+in|sign\s+out|log\s+out|sudo|run\s+as\s+administrator|install\s+certificate|trust\s+certificate|commit|push|merge|deploy)\b/i
+
+const HARD_HIGH_RISK_ZH_RE =
+  /提交|递交|群发|确认下单|提交订单|立即提交|支付|付款|立即付款|去付款|购买|立即购买|下单|结算|转账|汇款|充值|提现|退款|扣款|开通会员|续费|捐款|删除|永久删除|彻底删除|清空|清除全部|清空回收站|清空废纸篓|卸载|格式化|抹掉|销毁|注销账号|注销账户|停用账号|恢复出厂|移到废纸篓|移至废纸篓|发布|公开发布|正式发布|公开分享|对外发布|授权|授予权限|允许访问|同意授权|批准|审批通过|信任证书|安装证书|管理员权限|关闭防火墙|推送|合并分支|部署/
+
+export function isHardHighRiskText(text) {
+  if (typeof text !== 'string') return false
+  const s = text.trim()
+  if (!s) return false
+  return HARD_HIGH_RISK_EN_RE.test(s) || HARD_HIGH_RISK_ZH_RE.test(s)
+}
 
 export function isHighRiskText(text) {
   if (typeof text !== 'string') return false
   const s = text.trim()
   if (!s) return false
-  return HIGH_RISK_EN_RE.test(s) || HIGH_RISK_ZH_RE.test(s)
+  return isHardHighRiskText(s) || MESSAGE_SEND_EN_RE.test(s) || MESSAGE_SEND_ZH_RE.test(s)
 }
 
 const EDITABLE_ROLES = new Set([
@@ -284,7 +295,14 @@ function collectTargetTexts(a, ctx) {
 
 export function assessSafetyFloor(a, ctx = {}) {
   if (!a || typeof a !== 'object') return { blocked: true, reason: 'risk-unknown', message: FLOOR_MESSAGES['risk-unknown'] }
-  if (a.messageReview) return { blocked: true, reason: 'message-review', message: FLOOR_MESSAGES['message-review'] }
+  if (a.messageReview) {
+    if (looksLikeSecretText(a.messageReview.text)) {
+      return { blocked: true, reason: 'sensitive-field', message: FLOOR_MESSAGES['sensitive-field'] }
+    }
+    if (!ctx.allowTurboSend) {
+      return { blocked: true, reason: 'message-review', message: FLOOR_MESSAGES['message-review'] }
+    }
+  }
   if (a.review) return { blocked: true, reason: 'explicit-review', message: a.review }
   if (ctx.protectedHit) return { blocked: true, reason: 'protected-rect', message: FLOOR_MESSAGES['protected-rect'] }
   if (a.name === 'type' && hasMultilineText(a.text)) {
@@ -322,7 +340,8 @@ export function assessSafetyFloor(a, ctx = {}) {
           ctx.controlLabel,
         ].filter(Boolean)
       : targetTexts
-  if (riskTexts.some(isHighRiskText)) {
+  const checkRiskText = ctx.allowTurboSend ? isHardHighRiskText : isHighRiskText
+  if (riskTexts.some(checkRiskText)) {
     return { blocked: true, reason: 'high-risk-action', message: FLOOR_MESSAGES['high-risk-action'] }
   }
   if (ctx.risk === 'needs_review') {
@@ -395,8 +414,19 @@ export function evaluateApproval(a, config, ctx = {}) {
     }
   }
 
+  const allowTurboSend =
+    policy === 'turbo' &&
+    config.brain === 'single' &&
+    !ctx.crossCheck &&
+    !ctx.local &&
+    !ctx.external &&
+    !ctx.voice &&
+    !ctx.flow
+
   // Stage ②: Unwaivable safety floor across all three policies.
-  const floor = assessSafetyFloor(a, ctx)
+  // Session-only single-brain Turbo permits ordinary message sends while still
+  // enforcing password/secret, terminal, protected, destructive, payment, publish and auth gates.
+  const floor = assessSafetyFloor(a, { ...ctx, allowTurboSend })
   if (floor.blocked) {
     return {
       policy,
@@ -544,8 +574,9 @@ export function evaluateApproval(a, config, ctx = {}) {
   }
 
   // Turbo policy (session-only, single-brain desktop vision):
-  // Safety floor already blocked messageReview, review, protectedRects, sensitive fields,
-  // terminals, high-risk actions, multiline type, and dangerous shortcuts.
+  // Runs ordinary interactions, message sends, and Enter/Shift+Enter automatically.
+  // Hard safety floor still blocks flagged reviews, protectedRects, sensitive/secret
+  // fields, terminals, destructive/payment/publish/auth actions, multiline type, and dangerous shortcuts.
   if (policy === 'turbo') {
     const canTurboBrain = config.brain === 'single' && !ctx.crossCheck
     let ok = false
@@ -555,7 +586,7 @@ export function evaluateApproval(a, config, ctx = {}) {
       } else if (a.name === 'type') {
         ok = ctx.focus != null
       } else if (a.name === 'key') {
-        ok = safeKey
+        ok = ctx.focus != null && (!isSubmitKey(a.key) || allowTurboSend || isVerifiedSearchContext(ctx))
       } else if (a.name === 'drag') {
         // Non-sensitive drag within verified focus/scope and clear of protectedRects.
         ok = ctx.focus != null

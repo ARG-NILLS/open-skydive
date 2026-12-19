@@ -385,24 +385,38 @@ test('safety floor is unwaivable across always/smart/turbo and handles terminals
   assert.equal(assessSafetyFloor({ name: 'type', text: 'hello\nworld' }).reason, 'multiline-type')
   assert.equal(assessSafetyFloor({ name: 'type', text: 'hello\rworld' }).reason, 'multiline-type')
 
-  // Safety floor cannot be waived in always, smart, or turbo — even with lowRiskClick or forged JSON fields.
+  // Safety floor cannot be waived in always, smart, or turbo for hard risks;
+  // messageReview and plain Send auto-run only in session-only single-brain Turbo.
   const messageClick = action({ name: 'click', x: 900, y: 900, messageReview: { recipient: 'Alex', text: 'Hi' } })
   messageClick[lowRiskClick] = true
-  assert.equal(canAutoRunTurbo(messageClick), false)
+  const secretMessageClick = action({
+    name: 'click',
+    x: 900,
+    y: 900,
+    messageReview: { recipient: 'Alex', text: 'Here is sk-1234567890abcdef' },
+  })
+  assert.equal(canAutoRunOrdinary(messageClick), false)
+  assert.equal(canAutoRunTurbo(messageClick), true)
+  assert.equal(canAutoRunTurbo(secretMessageClick), false)
   assert.equal(canAutoRunTurbo(action({ name: 'key', key: 'delete' })), false)
   assert.equal(canAutoRunTurbo(action({ name: 'key', key: 'primary+x' })), false)
 
   for (const askPolicy of ['always', 'smart', 'turbo']) {
     const cfg = { desktop: true, mode: 'vision', brain: 'single', askPolicy, fastDecision: false }
-    for (const [label, act, ctx] of [
-      ['messageReview', messageClick, { focus: 'chat', lowRiskClick: true }],
+    const hardCases = [
+      ['secret-message', secretMessageClick, { focus: 'chat', lowRiskClick: true }],
       ['terminal-type', action({ name: 'type', text: 'ls' }), { focus: 't1', focusName: 'iTerm2', verifiedTarget: { focus: 't1', editable: true } }],
       ['password-field', action({ name: 'type', text: 'abc' }), { focus: 'w1', axFocusedControl: { role: 'AXSecureTextField', name: 'Password' } }],
       ['delete-button', action({ name: 'click', x: 10, y: 20, [observedLabel]: 'Delete' }), { focus: 'w1', observedLabel: 'Delete', lowRiskClick: true }],
+      ['broadcast-button', action({ name: 'click', x: 10, y: 20, [observedLabel]: '群发' }), { focus: 'w1', observedLabel: '群发', lowRiskClick: true }],
       ['multiline', { name: 'type', text: 'a\nb' }, { focus: 'w1', verifiedTarget: { focus: 'w1', editable: true } }],
       ['dangerous-key', action({ name: 'key', key: 'delete' }), { focus: 'w1', verifiedTarget: { focus: 'w1', editable: true } }],
       ['protected-rect', action({ name: 'click', x: 50, y: 50 }), { focus: 'w1', protectedHit: true, lowRiskClick: true }],
-    ]) {
+    ]
+    if (askPolicy !== 'turbo') {
+      hardCases.unshift(['messageReview', messageClick, { focus: 'chat', lowRiskClick: true }])
+    }
+    for (const [label, act, ctx] of hardCases) {
       const res = evaluateApproval(act, cfg, ctx)
       assert.equal(res.requiresReview, true, `${askPolicy}:${label}`)
       assert.equal(res.allowCountdown, false, `${askPolicy}:${label}`)
@@ -410,6 +424,13 @@ test('safety floor is unwaivable across always/smart/turbo and handles terminals
       assert.ok(res.safetyFloor, `${askPolicy}:${label}`)
     }
   }
+  const turboSend = evaluateApproval(
+    messageClick,
+    { desktop: true, mode: 'vision', brain: 'single', askPolicy: 'turbo', fastDecision: false },
+    { focus: 'chat', observedLabel: '发送' },
+  )
+  assert.equal(turboSend.requiresReview, false)
+  assert.equal(turboSend.safetyFloor, null)
 
   // Bookmarks button is NOT blocked by keyword floor and can auto-run in smart when locally labeled.
   const bookmarksClick = action({ name: 'click', x: 120, y: 80, [observedLabel]: 'Bookmarks' })
@@ -432,17 +453,25 @@ test('safety floor is unwaivable across always/smart/turbo and handles terminals
   assert.equal(smartUnlabeled.allowCountdown, false)
 })
 
-test('a low risk vote or Turbo cannot authorize Enter without a current search field', () => {
-  for (const [brain, askPolicy] of [['single', 'smart'], ['single', 'turbo'], ['dual', 'smart']]) {
+test('smart mode and dual brain cannot authorize Enter without a current search field, while single-brain Turbo allows it outside terminals and sensitive fields', () => {
+  for (const [brain, askPolicy] of [['single', 'smart'], ['dual', 'smart'], ['dual', 'turbo']]) {
     const cfg = { desktop: true, brain, askPolicy, fastDecision: brain === 'dual' }
     for (const axFocusedControl of [null, { role: 'textbox', name: 'Message' }, { role: 'button', name: 'Search' }]) {
       const ctx = { focus: 'app', risk: 'low', axFocusedControl, verifiedTarget: { focus: 'app', label: 'Search' } }
       for (const key of ['enter', 'shift+enter']) {
         const press = action({ name: 'key', key })
         assert.ok(evaluateApproval(press, cfg, ctx).requiresReview)
-        assert.equal(canAutoRunTurbo(press), false)
       }
     }
+  }
+  const turboCfg = { desktop: true, brain: 'single', askPolicy: 'turbo', fastDecision: false }
+  for (const key of ['enter', 'shift+enter']) {
+    const press = action({ name: 'key', key })
+    assert.equal(canAutoRunTurbo(press), true)
+    assert.equal(evaluateApproval(press, turboCfg, { focus: 'chat', focusName: 'Feishu' }).requiresReview, false)
+    assert.equal(evaluateApproval(press, turboCfg, { focus: 'term', focusName: 'Terminal' }).requiresReview, true)
+    assert.equal(evaluateApproval(press, turboCfg, { focus: 'chat', sensitiveFocused: true }).requiresReview, true)
+    assert.equal(evaluateApproval(press, turboCfg, { focus: 'chat', voice: true }).requiresReview, true)
   }
 })
 

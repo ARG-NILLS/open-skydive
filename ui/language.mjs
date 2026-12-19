@@ -137,8 +137,8 @@ const translations = {
     'Smart (Recommended): automatically runs low-risk steps with verified control evidence. Unlabeled icons, send, delete, payment, publish, authorization, terminals and password fields always ask.',
   '智能审批（双脑）：仅在独立定位同意、当前动作获低风险票且画面与焦点仍有效时自动执行；复核失败绝不降级，发送与高风险操作始终确认。':
     'Smart (Dual): runs automatically only when independent location agrees, the action has a low-risk verdict, and the screen and focus stay valid. Reviewer failures never downgrade; send and high-risk actions always ask.',
-  'Turbo 仅本次会话生效（切换共享范围、结束控制或重启即清除）：可加速已验证的连续编辑、导航与非敏感拖动；发送消息、终端、密码字段、删除、支付、发布、授权及高风险操作仍逐次确认。':
-    'Turbo applies to this session only (cleared on scope change, exit, or restart): accelerates verified editing, navigation and non-sensitive drags. Sending messages, terminals, password fields, delete, pay, publish, authorize and flagged actions still require confirmation each time.',
+  'Turbo 仅本次会话生效（切换共享范围、结束控制或重启即清除）：自动执行点击、输入、拖拽、Enter 与发送消息；密码字段、终端、删除、支付、发布、授权及高风险操作仍逐次确认。':
+    'Turbo applies to this session only (cleared on scope change, exit, or restart): auto-runs clicks, typing, drags, Enter and sending messages. Password fields, terminals, delete, pay, publish, authorize and flagged actions still require confirmation each time.',
   '发送消息前需要你明确确认。': 'Confirm before sending this message.',
   '该操作已标记为需要人工确认。': 'This action requires manual confirmation.',
   '操作落点位于受保护区域，需要你明确确认。': 'Target is inside a protected region and requires confirmation.',

@@ -562,14 +562,15 @@ export function canAutoRunOrdinary(a) {
 }
 
 export function canAutoRunTurbo(a) {
-  // Sending messages (messageReview), flagged actions, multiline text, dangerous shortcuts,
-  // and safety-floor targets always require explicit confirmation even in Turbo.
-  if (!a || a.review || a.messageReview || a[ocrTarget] || isAxClick(a)) return false
+  // Session-only Turbo permits ordinary interactions, message sends and Enter/Shift+Enter,
+  // while flagged reviews, multiline raw typing, dangerous shortcuts and hard safety-floor targets still ask.
+  if (!a || a.review || a[ocrTarget] || isAxClick(a)) return false
   if (a.name === 'type' && hasMultilineText(a.text)) return false
   if (a.name === 'key' && isDangerousKey(a.key)) return false
-  if (assessSafetyFloor(a, { observedLabel: a[observedLabel], ocrTarget: a[ocrTarget] }).blocked) return false
-  if (canAutoRunOrdinary(a)) return true
-  return a.name === 'drag' || (a.name === 'key' && !isSubmitKey(a.key))
+  if (assessSafetyFloor(a, { observedLabel: a[observedLabel], ocrTarget: a[ocrTarget], allowTurboSend: true }).blocked) {
+    return false
+  }
+  return ordinaryActions.has(a.name) || a.name === 'type' || a.name === 'drag' || a.name === 'key'
 }
 
 export function delay(ms, signal) {

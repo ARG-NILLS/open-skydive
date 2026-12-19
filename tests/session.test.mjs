@@ -1925,7 +1925,7 @@ test('smart askPolicy runs evidenced navigation and draft input without prompts 
   }
 })
 
-test('turbo accelerates verified edits, navigation and non-sensitive drags while STILL requiring manual confirmation for messageReview sends, flagged reviews, dangerous keys, and terminals', async () => {
+test('turbo auto-runs verified edits, navigation, non-sensitive drags, messageReview sends and Enter while STILL requiring manual confirmation for flagged reviews, dangerous keys, secrets, and terminals', async () => {
   const messageReview = { recipient: 'Alex', text: 'Sounds good' }
   const sendClick = { name: 'click', x: 960, y: 950, messageReview }
   const sendEnter = { name: 'key', key: 'enter', messageReview }
@@ -1961,36 +1961,23 @@ test('turbo accelerates verified edits, navigation and non-sensitive drags while
   }
   const work = session.submit('Reply to Alex and send')
   try {
-    // Rounds 1-3 (rightClick, click+type, non-sensitive drag) auto-ran; round 4 messageReview sendClick MUST prompt!
+    // Rounds 1-5 (rightClick, click+type, non-sensitive drag, messageReview sendClick & sendEnter) auto-ran;
+    // round 6 dangerous delete key MUST prompt!
     const r1 = await waitReview()
     assert.equal(r1.phase, 'review')
-    assert.deepEqual(r1.messageReview, messageReview)
     assert.equal(r1.countdownMs, 0)
-    assert.equal(actions.length, 4)
+    assert.equal(actions.length, 6)
     session.review(r1.id, true)
-    // Round 5 messageReview sendEnter MUST ALSO prompt individually!
+    // Round 7 flagged review MUST prompt!
     const r2 = await waitReview(r1.id)
     assert.equal(r2.phase, 'review')
-    assert.deepEqual(r2.messageReview, messageReview)
     assert.equal(r2.countdownMs, 0)
-    assert.equal(actions.length, 5)
-    session.review(r2.id, true)
-    // Round 6 dangerous delete key MUST prompt!
-    const r3 = await waitReview(r2.id)
-    assert.equal(r3.phase, 'review')
-    assert.equal(r3.countdownMs, 0)
-    assert.equal(actions.length, 6)
-    session.review(r3.id, true)
-    // Round 7 flagged review MUST prompt!
-    const r4 = await waitReview(r3.id)
-    assert.equal(r4.phase, 'review')
-    assert.equal(r4.countdownMs, 0)
     assert.equal(actions.length, 7)
-    session.review(r4.id, true)
+    session.review(r2.id, true)
     await work
     assert.equal(session.state.phase, 'done')
     assert.equal(actions.length, 8)
-    assert.equal(states.filter((s) => s.phase === 'review').length, 4)
+    assert.equal(states.filter((s) => s.phase === 'review').length, 2)
   } finally {
     session.stop()
     await work

@@ -475,7 +475,10 @@ export async function checkIncrementalUI(browser, origin, lang) {
   assert(await $('launchAskPolicyRow').isVisible())
   assert.equal(await $('launchAskPolicy').inputValue(), 'smart')
   await $('launchAskPolicy').selectOption('turbo')
-  assert.match(await $('launchPolicyHint').innerText(), lang === 'en' ? /this session only.*Sending messages/i : /仅本次会话生效.*发送消息/)
+  assert.match(
+    await $('launchPolicyHint').innerText(),
+    lang === 'en' ? /this session only.*sending messages.*Password fields/i : /仅本次会话生效.*发送消息.*密码字段/,
+  )
   await $('launchAskPolicy').selectOption('always')
   assert.equal(await $('launchAskPolicy').inputValue(), 'always')
   await $('quickCommand').fill('Tab')
