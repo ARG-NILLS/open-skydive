@@ -2,7 +2,7 @@
 
 [简体中文](getting-started.zh-CN.md) · [Download v0.6.1](../README.md#download) · [Run from source](../README.md#build) · [MCP setup](mcp.md)
 
-> **v0.6.1 installer vs. source checkout:** Sections marked **(source / next release)** describe capabilities currently in the source repository (`npm start`) and queued for the next desktop release. Published **v0.6.1** installers include the offline canvas, local speech, OpenAI / DeepSeek / Anthropic / OpenRouter / manual Ollama & LM Studio / Custom endpoints, Single & Dual verification, grouped keyboard approvals, macOS AX opt-in, and explicit `SKYDIVE_MCP_PORT` + `SKYDIVE_MCP_TOKEN` bridge mode.
+> **Choose a version.** The [v0.6.1 installers](../README.md#download) support offline practice, local speech, Single and Dual verification and manual model setup. Follow [Run from source](../README.md#build) for features marked **source only**.
 
 ## 1. Try the offline practice canvas (no key or permissions)
 
@@ -20,17 +20,20 @@ Check the yellow background, **08.24** and the sticker. **Export** saves an edit
 
 ## 2. Control a browser page without an API key
 
+Use macOS, Windows or Linux X11 for this keyboard exercise. [Wayland](#linux) does not support keyboard input.
+
 1. Download the [sample field guide](field-guide.html?raw=true) and open it in a browser.
-2. In the desktop app, click **Control desktop** to open the desktop control settings, choose the **Target display** (source / next release supports choosing a secondary display; on the welcome screen this selector is labeled **Display**; if two identical-size displays cannot be uniquely matched, Open Skydive stops and asks you to re-select rather than falling back to the primary screen), then click **Select area** and drag around the page.
+2. Click **Control desktop**. In v0.6.1, put the page on your primary display. In the source app, choose **Target display** if you have several displays (**Display** on Welcome). Click **Select area** and drag around the page. If the app cannot match the display uniquely, select it again.
 3. Choose **Local commands**, turn off **Guide only** and click **Enable desktop**.
 4. Click the page to focus it. Enter `find then type "Sunset Ridge"` in the floating bar and press Enter.
 5. Check the target window and **Approve** the Find shortcut and text separately. Look for “Sunset Ridge” highlighted beside **17:40**.
 
-**Virtual pointer, focus and takeover:**
-- The selection limits screenshots and pointer targets. Keystrokes always go to the focused window, and real clicks can focus the target window.
-- **(Source / next release)** While planning and aiming, Open Skydive moves only the blue virtual pointer on a transparent overlay. Real clicks briefly borrow your physical cursor and return it afterward; if you click, type or move to take over, Open Skydive yields immediately and never forces the cursor back.
-- By default, minor mouse bumps during planning are ignored; press a mouse button, type, or press **Esc** to interrupt. You can turn on **Move mouse to take over** in settings if you want pointer motion alone to pause execution.
-- Press **Esc** once to interrupt the task and stop the mic/playback; press **Esc twice within one second** to exit desktop control. Completed actions stay in effect.
+**Virtual pointer, focus and takeover**
+
+- The selection limits screenshots and pointer targets. Real clicks can change focus. Keystrokes go to the focused window.
+- **Source only.** A blue pointer on a transparent overlay shows the target during planning. For a click, the app briefly moves the system pointer and returns it only if you haven’t taken over.
+- To interrupt by moving the mouse during planning, enable **Move mouse to take over**. Small movements are ignored by default.
+- Press **Esc** once to interrupt the task and stop listening and playback. Press **Esc twice within one second** to exit desktop control. Completed actions stay in effect.
 
 With desktop control and local shortcuts enabled, a direct request such as `Open https://example.com in Edge` sends that address to the installed browser. Model-proposed clicks and typing still follow the approval settings.
 
@@ -42,18 +45,18 @@ With desktop control and local shortcuts enabled, a direct request such as `Open
 
 Choose **Connect your desktop** on the welcome screen (from the practice canvas, click **Home** first). Switching providers clears the unsaved key you just entered.
 
-- **Local key detection (source / next release):** Pasting an API key recommends a provider locally only. For shared prefixes such as `sk-`, Open Skydive asks you to pick the destination provider before sending any network request.
-- **OpenAI:** Selected by default with `gpt-6.1-terra`. Paste your [OpenAI API key](https://platform.openai.com/api-keys) and click **Test connection**. Use **More settings → Model connection** to choose `gpt-6-luna`, `gpt-6.2-sol` or a custom model ID supporting Responses image input and JSON output.
+- **Key detection (source only).** Suggestions use the key prefix locally. For a shared prefix such as `sk-`, confirm the destination before sending the key.
+- **OpenAI.** Choose OpenAI to use `gpt-6.1-terra`. Paste your [OpenAI API key](https://platform.openai.com/api-keys) and click **Test connection**. Use **More settings → Model connection** to choose `gpt-6-luna`, `gpt-6.2-sol` or a custom model ID supporting Responses image input and JSON output.
 - **DeepSeek:** Uses DeepSeek V4.1 Flash (`deepseek-flash`). Paste your [DeepSeek API key](https://platform.deepseek.com/api_keys) and click **Test connection**.
-- **Gemini Vision (source / next release):** Uses native Google Gemini Vision (`GEMINI_API_KEY`, default `GEMINI_MODEL=gemini-2.5-flash`). Paste your Google AI Studio key and click **Test connection**.
+- **Gemini Vision (source only).** Paste a Google AI Studio key and click **Test connection**. You can also set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` (default `gemini-2.5-flash`).
 - **Anthropic Claude & OpenRouter:** Dedicated provider options (`ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`).
 - **Local models (Ollama / LM Studio):**
   - **v0.6.1:** Start Ollama or LM Studio locally, enter the installed vision model ID, use the prefilled loopback URL and leave the key blank if unauthenticated.
-  - **Source / next release:** On the welcome screen, clicking **Local models** automatically runs read-only discovery on fixed loopback addresses `127.0.0.1:11434` (Ollama) and `127.0.0.1:1234` (LM Studio) with proxies and redirects disabled (use **Rescan** to refresh), and offers **Verify & use** to test vision capability with a built-in blue-square image. Inside **More settings → Model connection**, click **Scan local models** to populate the model dropdown. Pure local **Single** mode keeps screenshots and transcripts on-device and never falls back to cloud services; enabling remote **Dual** verification explicitly discloses the verifier endpoint before sharing.
-- **Codex account, no API key (source / next release):** Uses local `codex app-server` over stdio in an isolated read-only session (all external tools, MCP, web search and history persistence are disabled; official login runs only when you click **Sign in with Codex**; initial version keeps streaming preview and AX off). **Verified on macOS with `codex-cli 0.172.0`**; Windows and Linux CLI remain pending verification.
-- **Custom endpoint:** Enter the **Base URL** (`HTTPS` for public hosts; `HTTP` allowed only on localhost/private IP and sends requests unencrypted), **Model ID**, optional **API key**, and **API protocol** (**Responses** `/v1/responses` or **Chat Completions** `/v1/chat/completions`).
+  - **Source only.** Click **Local models** on Welcome to scan `127.0.0.1:11434` (Ollama) and `127.0.0.1:1234` (LM Studio). Discovery bypasses proxies and follows no redirects. Click **Rescan** to refresh, then **Verify & use** to test image input. In **More settings → Model connection**, use **Scan local models**. For on-device processing, use a locally hosted model in **Single** and leave cloud features off. Remote **Dual** verification shares screenshots with the displayed verifier.
+- **Codex account (source only).** Install the official Codex CLI, choose **Codex (local CLI)** and click **Sign in with Codex** if needed. Testing sends a built-in image and prompt to OpenAI. Planning sends screenshots and task context through `codex app-server` and uses your account quota. The read-only session disables external tools, MCP, web search and local history. Streaming previews and AX are unavailable. The platform check covered macOS with `codex-cli 0.172.0`. Windows and Linux still need verification.
+- **Custom endpoint.** The setup form requires a **Base URL**, **Model ID**, **API key** and **API protocol** (Responses `/v1/responses` or Chat Completions `/v1/chat/completions`). Use HTTPS for public hosts. Unencrypted HTTP is allowed only on localhost or a private IP. For a keyless local server, choose Ollama or LM Studio.
 
-With a vision model configured, returning launches open directly at the floating bar without starting screen capture or the microphone. Click **Home** to revisit Welcome.
+Returning users with a configured model normally see the floating bar. Select **Home** to reopen Welcome. The optional [tray settings](#tray) control listening when you reveal the panel.
 
 ### Test the connection and choose what to share
 
@@ -61,25 +64,29 @@ With a vision model configured, returning launches open directly at the floating
 2. To share the entire selected display, review the recipient and permissions, then click **Allow screenshots and desktop control**. To limit sharing, open **More settings**, apply the connection, then choose **Select area** and drag around the working window.
 3. With the field guide visible, try `Circle the start time` first, then try a multi-step draft task such as opening search and typing a query.
 
-Keys last until you quit by default. When system encryption is available, you can choose to remember the key. Applying a new connection replaces any saved one. [Launch-time environment variables](../.env.example)
+Keys entered in the app last until you quit by default. You can save a key if system encryption is available. Applying a new connection replaces the saved one. In a source checkout, copy [`.env.example`](../.env.example) to `.env` for model settings and restart. Once loaded, a saved in-app connection takes precedence over these model settings. Set the process-only options listed at the end in the program’s launch environment.
 
-**Privacy & macOS Accessibility (AX):** Vision tasks send screenshots, commands, partial transcripts and recent actions to your chosen provider. With DeepSeek early location enabled, opening the mic sends one screenshot before speech. On macOS in **Single** vision mode, opting into **Share visible control metadata (Accessibility)** for the current session also sends visible control names, parent context, roles, states and normalized geometry within the active workspace (source / next release supports streaming AX in Single vision mode; **Dual + AX** is not yet available). Input values and password fields stay local. Turning the toggle off, changing scope/model/connection, or setting `SKYDIVE_AX_TREE=0` stops AX collection.
+**What the model receives.** Vision tasks can send screenshots, commands, transcript fragments and recent actions. With DeepSeek early location enabled, opening the mic sends a screenshot before speech.
+
+On macOS, supported **Single** vision models offer **Share visible control metadata (Accessibility)** for the current session. This adds visible control names, parent context, roles, states and geometry. Filtering input values out of AX metadata does **not** hide visible text in screenshots. Crop sensitive information out before sharing. Changing scope, model or connection resets consent. Launch with `SKYDIVE_AX_TREE=0` to disable AX. The source app supports streaming with AX. Dual does not support AX.
+
+<a id="approval"></a>
 
 ### Choose Single or Dual and approval tier
 
-Start with **Single** (one vision model plans each step) or switch to **Dual** (by default, **Valen 4B** independently checks intent, click location on an unmarked screenshot, risk and visible outcome; a disagreement blocks the click, and extra requests can add latency and cost).
+Choose **Single** to plan each step with one vision model. In **Dual**, the default Valen 4B verifier independently checks intent, click location on an unmarked screenshot, risk and visible outcome. Disagreement blocks a click. Extra requests may increase latency and cost.
 
-**Approval tiers (`askPolicy`, source / next release):**
+**Source only.** Choose **Approval** with a desktop vision model and **Guide only** turned off. A fresh profile starts with **Smart**. Existing preferences can carry over. Local commands and MCP actions keep their own approval rules.
 
 | Tier | Behavior |
 | --- | --- |
 | **Ask every time** (`always`) | Prompts for explicit confirmation on every real click, drag, text entry and key press. Disables automatic countdown and grouped approvals. |
-| **Smart (Recommended)** (`smart`) | Automatically runs low-risk steps with verified control evidence. In **Dual** mode, requires independent location agreement on an unmarked screenshot plus an explicit low-risk verdict (click approval never carries over to text entry). Reviewer failures never downgrade to Single auto-click. |
-| **Turbo (this session only)** (`turbo`) | **Single mode only** (disabled in Dual mode) and never persisted (cleared on scope change, exit or restart). Accelerates verified continuous editing, navigation and non-sensitive drags while still verifying scope and focus step by step. Sending messages still requires confirmation every time. |
+| **Smart (Recommended)** (`smart`) | Runs verified low-risk steps automatically. In Dual, an automatic click needs independent agreement on an unmarked screenshot and a low-risk verdict. Text entry needs its own verdict. A failed check cannot switch the click to Single. |
+| **Turbo (this session only)** (`turbo`) | Single only. Speeds up verified editing, navigation and non-sensitive drags. Changing scope, leaving desktop control or restarting clears Turbo. |
 
-**Non-waivable safety floor (all three tiers):** Send, delete, payment, publish, authorization, terminals, password/sensitive controls, protected regions, dangerous shortcuts and multiline text input always stop for explicit human confirmation.
+**All three tiers** require confirmation for sending, deleting, paying, publishing, granting access, terminal input, sensitive fields, protected regions, dangerous shortcuts and multiline text.
 
-*(In published **v0.6.1** installers, clicks require confirmation and **Group keyboard approvals** is an opt-in toggle under **Speech and action options** for typed requests.)*
+**v0.6.1** has separate options for typed requests, including **Group keyboard approvals** and, in Single, **Auto-run routine steps**. AX clicks still require confirmation.
 
 For custom Dual verifiers (`SKYDIVE_DUAL_DECIDER=jev` with `TYPESAFE_API_KEY`, `SKYDIVE_DUAL_DECIDER=decisions`, or `SKYDIVE_DUAL_DECIDER=planner`), see [Decision providers](performance.md#decision-providers). During a task, say “Revise: keep the title but use the evening slot” to invalidate pending actions and replan from the current screen.
 
@@ -98,16 +105,21 @@ When goal checks are enabled, the app verifies favorite, unfavorite and reset ac
 
 From Welcome, choose **Set up speech → Download · 134 MB**. The app verifies the SHA-256 digest before extracting. Click **Test mic**, allow access and speak (volume is checked locally and stops after six seconds). Audio stays local. Skip speech setup if you prefer typing.
 
-- **Background speech warmup (source / next release):** Once the speech pack is installed, the ready screen can preload the local recognizer without opening the microphone or recording PCM. Turn it off in Settings or set `SKYDIVE_SPEECH_WARMUP=0`.
-- **Local offline voice playback / TTS (source / next release, off by default):** Automatically selects an available local offline system voice (macOS `say`, Windows SAPI, Linux `spd-say` or `espeak-ng`). Stops immediately when you speak (in Headphone mode), press a key or press **Esc**. Speaker echo protection pauses mic input during playback to prevent self-triggering; passwords and full screens are never read aloud.
+- **Speech warmup (source only).** Once the pack is installed, **Speech and action options → Preload local speech while ready** loads the recognizer without opening the mic. Turn it off there or launch with `SKYDIVE_SPEECH_WARMUP=0`.
+- **Local offline voice playback (source only, off by default).** Enable this under **Speech and action options** for short completion, interruption and approval prompts. Speaker mode pauses mic input during playback. With headphones, enable **Headphone mode** to interrupt by speaking. **Esc** and **Stop speaking** also interrupt playback.
 
-### Optional Gemini Live (source / next release, off by default)
+### Gemini Live (source only, off by default)
 
-Gemini Live is off by default and requires a `GEMINI_API_KEY` (default `GEMINI_LIVE_MODEL=gemini-live-1`) plus separate explicit opt-ins for real-time voice and screen-region sharing (real-time audio/video API fees apply). Without screen sharing enabled, Live stays conversational and executes no desktop actions. When screen sharing is enabled, candidate desktop actions still route through Open Skydive's session verification and approval pipeline and do not bypass Dual verification.
+1. Configure `GEMINI_API_KEY` (default `GEMINI_LIVE_MODEL=gemini-live-1`). Under **Gemini Live Voice**, review the disclosure and choose **Start Live Voice**. This continuously streams microphone audio to Google and may incur charges. Voice alone cannot send screen frames or act on the desktop.
+2. To share images, enable desktop vision or Guide only, then separately approve **Share selected screen (allow verified actions)**. Check the selected display or crop first. Guide only blocks input. Actions in control mode still require session checks and follow the active approval and Dual settings.
+3. Choose **Stop Live Voice** to end the connection.
 
-### Optional tray residency and push-to-talk (source / next release, off by default)
+<a id="tray"></a>
 
-Optional tray residency, **Start silently at login** (macOS and Windows only; hidden on Linux) and in-panel push-to-talk (PTT) are off by default. Hiding Open Skydive to the tray stops the microphone, screen capture, Gemini Live, offline TTS and MCP desktop screen access before hiding; reopening never resumes an unfinished action.
+### Tray and push-to-talk (source only, off by default)
+
+- In **Tray & startup**, enable **Keep in system tray when closed**. Hiding stops active tasks, mic input, capture, Gemini Live, offline playback and desktop bridge access. Reopening requires fresh screen consent and never resumes a task. **Start listening when revealed** is a separate opt-in. **Start silently at login** is available with tray residency on macOS and Windows.
+- In **Speech and action options → Voice trigger**, choose **In-panel push-to-talk (PTT)**. Hold the panel mic button or focus it and hold **Space**. Release to submit. **Esc**, losing focus or disconnecting the mic cancels the utterance. The global shortcut still toggles listening.
 
 <a id="demos"></a>
 
@@ -132,26 +144,35 @@ Optional tray residency, **Start silently at login** (macOS and Windows only; hi
 
 ## 6. Diagnostics, MCP and troubleshooting
 
-Run the read-only environment check from a source checkout:
+Run this read-only check from a source checkout. On macOS, a `macos` warning means you need to check permissions in the desktop app under **System & permission check**. A `speech` warning means the optional speech pack was not found. You can still type.
 
 ```sh
 node tools/doctor.mjs --json
 ```
 
-For connecting **Claude Code**, **Codex**, **Cursor** or **OpenCode** via MCP:
+For **Claude Code**, **Codex**, **Cursor** or **OpenCode**, run these commands from the checkout. Replace `claude` with the client name in lowercase as needed.
 
 ```sh
 node desktop/mcp.mjs --status
 node desktop/mcp.mjs --print-config claude
 ```
 
-- Published **v0.6.0–v0.6.1** installers support the desktop bridge via explicit `SKYDIVE_MCP_PORT` and `SKYDIVE_MCP_TOKEN` environment variables only.
-- Current source / upcoming releases add **Settings → Speech and action options → Allow local MCP auto-discovery** (off by default, writes private `bridge.json` readable by processes under the same OS user account) and the setup skill `skills/open-skydive/SKILL.md`. See [docs/mcp.md](mcp.md).
+- **v0.6.0–v0.6.1 installers** require matching `SKYDIVE_MCP_PORT` and `SKYDIVE_MCP_TOKEN` in the launch environment of both the desktop app and the stdio server. Keep the token private.
+- **Source only.** Enable **Settings → Speech and action options → Allow local MCP auto-discovery** to use `bridge.json` instead. Other processes under the same OS account can read its token. See the [agent skill](../skills/open-skydive/SKILL.md).
+- Inspect `permissions.observe` in `--status`. A new server reporting `standalone-full-screen` can capture the entire primary display. To require the app’s shared area, set `SKYDIVE_MCP_BRIDGE_ONLY=1` on the stdio server. Some tools send images to the configured Valen endpoint. [MCP permissions and data flow](mcp.md)
+
+<a id="linux"></a>
+
+### Linux desktop and packaging
+
+- **X11** with `libX11` and `libXtst` is the verified path for full desktop control.
+- **Wayland (source only)** uses XDG Desktop Portal. Install a portal backend for your desktop, Python 3 and PyGObject. For direct PipeWire capture, install GStreamer with the PipeWire plugin. By default, only ScreenCast is requested for annotations. Pointer control also requires a verified global stop shortcut and RemoteDesktop pointer permission. Keyboard injection and cursor return are disabled. Launch with `SKYDIVE_WAYLAND_PORTAL=0` to disable the portal. There is no XWayland fallback.
+- **AppImage (source only)** is a separate packaging option. On Linux x64, install `appimagetool` on `PATH` or set `APPIMAGETOOL` to its path. Run `npm run package:linux -- --appimage` from the checkout after installing dependencies. GNOME/KDE Wayland sessions and AppImage startup on a clean Linux host still need real-machine verification.
 
 ### Common issues
 
-- **Window won't respond.** macOS requires **Accessibility** and **Screen Recording** under Privacy & Security. On Windows, target a non-elevated window. On Linux, **X11** (`libX11`, `libXtst`) is the verified full desktop control path; Wayland Portal (`xdg-desktop-portal` `RemoteDesktop` + `ScreenCast`, disable with `SKYDIVE_WAYLAND_PORTAL=0`, no XWayland fallback) and Linux x64 AppImage (`npm run package:linux -- --appimage`) are currently **pending real-machine verification** (only protocol simulation and package structure checks completed).
+- **Window won’t respond.** On macOS, grant **Accessibility** and **Screen Recording** under Privacy & Security. On Windows, target a non-elevated window. On Linux, [check your display session](#linux).
 - **Connection fails or local model rejected.** Check network access, API key, quota and model permissions. Local Ollama / LM Studio models must pass the built-in blue-square vision probe (text-only models are rejected).
-- **Codex account unavailable.** Verify `codex` CLI is installed (`codex-cli 0.172.0` verified on macOS; Windows/Linux pending verification) and signed in via **Sign in with Codex**. If read-only isolation cannot be verified, Open Skydive keeps the Codex entry blocked rather than running with external tools enabled.
+- **Codex account unavailable.** Check that the app can find the signed-in CLI. Set `SKYDIVE_CODEX_PATH` in the app’s launch environment if needed. The app blocks planning when it cannot verify read-only isolation.
 - **Wrong target.** Narrow the selected working area while keeping nearby labels visible.
 - **Speech download fails.** Downloads use GitHub directly by default. If slow, set `SKYDIVE_GITHUB_MIRRORS=auto` or [install offline](packaging.md#optional-speech-pack).
