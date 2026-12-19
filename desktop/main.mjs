@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { actionRisk, delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, toPoint, visibleOnly } from '../src/actions.mjs'
+import { actionRisk, delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, visibleOnly } from '../src/actions.mjs'
 import { assessSafetyFloor } from '../src/safety-floor.mjs'
 import { checkReplan, checkRisk, confirmListSelection, createLabelObserver, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, matchObservedLabel, riskReview, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
@@ -19,11 +19,12 @@ import { cancelCodexLogin, closeCodexRuntime, readCodexStatus, startCodexLogin }
 import { discoverLocalModels } from './local-discovery.mjs'
 import { SpeechPool } from './speech-pool.mjs'
 import electron from 'electron'
-import { clearPanelPosition, panelCornerPosition, panelPointsFor, viewport } from '../src/viewport.mjs'
+import { viewport } from '../src/viewport.mjs'
+import { createVoiceTest } from '../src/voice-test.mjs'
 import { canvasGoal, canvasGoalMet, paletteNames } from '../src/canvas-state.mjs'
 import { Session, defaults } from '../src/session.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
-import { snapshot, snapshotWithMeta, visualEvidence, compareEvidence, inspectTarget, isTargetStable, selectionPanels, revalidateAction } from './capture.mjs'
+import { snapshot, snapshotWithMeta, visualEvidence, compareEvidence, inspectTarget, isTargetStable, selectionPanels, revalidateAction, targetPadding } from './capture.mjs'
 import { captureDesktopSample, createAxCollector, observeDesktopFrame } from './ax.mjs'
 import { VisualStream } from './visual-stream.mjs'
 import { watchPlanning } from './planning-watch.mjs'
@@ -153,6 +154,14 @@ const executedActions = new WeakMap()
 const send = (op, value) => {
   if (win && !win.isDestroyed()) win.webContents.send('event', op, value)
 }
+const voiceTest = createVoiceTest({
+  speech,
+  audio,
+  send,
+  busy: () => testingMic || mic || ptt.isActive() || control || pendingPortal || session.controller,
+  allowMic: () => process.platform !== 'darwin' || systemPreferences.askForMediaAccess('microphone'),
+  getConfig: () => ({ path: config.voicePath, speed: session.config.speed }),
+})
 function restrict(w) {
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   w.webContents.on('will-navigate', (e) => e.preventDefault())
@@ -663,7 +672,7 @@ const host = {
   },
   async recheck(before, a, signal, compact) {
     mark({ name: 'clearPreview' })
-    await dodgePanelFor(a, signal)
+    await control?.dodgePanelFor(a, signal, targetPadding(control.area, before))
     // Approval may have been open for minutes. Clear the overlay, acquire
     // a fresh frame after approval, and fail closed if the target moved.
     // Do not start a new video stream underneath the approval marker.
@@ -683,10 +692,6 @@ const host = {
         console.info('timing', 'targetCheck', Number(beforeOk) * 10 + Number(afterOk))
       }
     }
-    // If the floating panel sat close enough to clip the target's verification
-    // patch (~4% viewport radius), move it clear before replanning so the retry
-    // gets an unobstructed baseline instead of looping on targetCheck.
-    await dodgePanelFor(a, signal, 44)
     throw new StalePlan('target')
   },
   observeLabel: createLabelObserver(observedFrames, (frame, signal) => ocr.scan(frame, signal, config.ocrLang)),
@@ -741,6 +746,7 @@ const host = {
     if (!planned?.evidence) return false
     const verifyTarget = !!control && ['click', 'doubleClick', 'rightClick'].includes(a.name)
     mark({ name: 'clearPreview' })
+    if (verifyTarget) await control.dodgePanelFor(a, signal, targetPadding(control.area, planned.evidence))
     return revalidateAction({
       planned, action: a, signal, verifyTarget,
       settle: verifyTarget ? [40, 115, 160] : [0],
@@ -958,20 +964,7 @@ const host = {
     if (cfg.desktop) {
       if (!control) throw Error('桌面控制已退出')
       mark({ name: 'clearPreview' })
-      if (a.name === 'movePanel') {
-        control.assertDisplay()
-        if (win && !win.isDestroyed()) {
-          const next = panelCornerPosition(win.getBounds(), control.display.workArea, a.corner)
-          if (next) {
-            win.setPosition(next.x, next.y)
-            await delay(80, signal)
-          }
-        }
-        if (stream.active) stream.invalidate()
-        timing('movePanel', started)
-        return
-      }
-      await dodgePanelFor(a, signal)
+      await control.dodgePanelFor(a, signal)
       await control.perform(a, cfg, signal, assertFocus, beforePress, verifyAx)
       if (cfg.mode === 'vision' && !cfg.guide && !session.task?.voice && !session.task?.flow) {
         const settleMs =
@@ -989,7 +982,6 @@ const host = {
       timing(a.name === 'scroll' ? `scroll(dy=${a.dy ?? 0},dx=${a.dx ?? 0})` : a.name, started)
       return
     }
-    if (a.name === 'movePanel') return
     await request('perform', { action: a, speed: cfg.speed }, signal)
     timing(a.name, started)
   },
@@ -1041,6 +1033,7 @@ function warmSpeech(speed = preferredWarmSpeed()) {
     !speechWarmupEnabled ||
     mic ||
     testingMic ||
+    voiceTest.active ||
     !win ||
     win.isDestroyed() ||
     !win.isVisible() ||
@@ -1512,6 +1505,7 @@ function setLiveScreenShare(options = {}) {
 }
 
 function stopMic(reason = 'mic-stop') {
+  voiceTest.stop()
   testingMic = false
   stopSpeaking(reason)
   audio.releaseInput('local-mic')
@@ -1661,17 +1655,6 @@ async function chooseRegion(options) {
   } finally {
     if (!picker.isDestroyed()) picker.destroy()
   }
-}
-
-async function dodgePanelFor(a, signal, padding = 10) {
-  if (!control || !win || win.isDestroyed() || isAxClick(a)) return false
-  const points = panelPointsFor(a, control.area, control.sample)
-  if (!points.length) return false
-  const next = clearPanelPosition(win.getBounds(), points, control.display.workArea, padding)
-  if (!next) return false
-  win.setPosition(next.x, next.y)
-  await delay(70, signal)
-  return true
 }
 
 function positionPanel(height, display = control?.display ?? screen.getPrimaryDisplay()) {
@@ -1927,7 +1910,7 @@ async function commitPttMic(pttId) {
 function permissionHandlers() {
   const profile = win.webContents.session
   const audioOnly = (wc, permission, _origin, details) =>
-    wc === win.webContents && permission === 'media' && (mic || liveMic || testingMic) && details?.mediaType !== 'video'
+    wc === win.webContents && permission === 'media' && (mic || liveMic || testingMic || voiceTest.active) && details?.mediaType !== 'video'
   profile.setPermissionCheckHandler(audioOnly)
   profile.setPermissionRequestHandler((wc, permission, callback, details) => {
     callback(!!(audioOnly(wc, permission) && details.mediaTypes?.every((t) => t === 'audio')))
@@ -1991,8 +1974,10 @@ function register() {
   ipcMain.on('reply', (e, id, value) => {
     if (valid(e)) requests.get(id)?.(value)
   })
-  ipcMain.on('pcm', (e, chunk) => {
+  ipcMain.on('pcm', (e, chunk, testId) => {
     if (!valid(e) || !(chunk instanceof Float32Array) || chunk.length > 2400) return
+    // A late test packet must never reach Live or the command recognizer.
+    if (testId !== undefined) return voiceTest.push(testId, chunk)
     if (tts.isGatingMic()) return
     if (liveMic && geminiLive?.ready && audio.inputOwner?.id === 'gemini-live') {
       geminiLive.pushAudio(chunk)
@@ -2019,6 +2004,7 @@ function register() {
     try {
       if (trayController?.captureBlocked() && (
         ['configure', 'submit', 'selectRegion', 'liveStart', 'liveScreenShare', 'resume'].includes(op) ||
+        (op === 'voiceTest' && !data?.stop) ||
         (op === 'testMic' && data) || (op === 'mic' && data && data.action !== 'cancel')
       )) throw Error('应用已暂停，请先唤出窗口')
       switch (op) {
@@ -2031,8 +2017,13 @@ function register() {
         case 'testMic':
           // The volume meter runs locally. Keep the PCM / speech planner gate closed.
           if (data === true) stopSpeaking('test-mic')
-          testingMic = data === true && !mic && !liveMic && !control
+          testingMic = data === true && !mic && !audio.inputOwner && !control
           return testingMic
+        case 'voiceTest':
+          if (!Number.isSafeInteger(data?.id)) return false
+          if (data.stop) return voiceTest.stop(data.id)
+          if (!modelFiles(config.voicePath)) return 'missing'
+          return await voiceTest.start(data.id)
         case 'stopTts':
           return stopSpeaking('ui-stop')
         case 'setSpeechPrefs': {
@@ -2041,7 +2032,7 @@ function register() {
             if (typeof data.ttsHeadphones === 'boolean') tts.setHeadphones(data.ttsHeadphones)
             if (typeof data.speechWarmup === 'boolean' && process.env.SKYDIVE_SPEECH_WARMUP !== '0') {
               speechWarmupEnabled = data.speechWarmup
-              if (!speechWarmupEnabled && !mic) speech.close()
+              if (!speechWarmupEnabled && !mic && !voiceTest.active) speech.close()
               else if (speechWarmupEnabled && (standby || control || practiceReady)) warmSpeech()
             }
             if (typeof data.ttsEnabled === 'boolean') tts.setEnabled(data.ttsEnabled)
@@ -2419,10 +2410,12 @@ else app.whenReady().then(async () => {
     dispose()
   })
   win.on('hide', () => {
+    voiceTest.stop(undefined, { cancelled: true })
     stopSpeaking('window-hide')
     if (!mic) speech.close()
   })
   win.on('minimize', () => {
+    voiceTest.stop(undefined, { cancelled: true })
     stopSpeaking('window-minimize')
     if (!mic) speech.close()
   })
