@@ -85,14 +85,20 @@ export class PttSession {
       return { committed: false, reason: 'already-committing' }
     }
     hold.state = 'committing'
+    let drained = true
     try {
-      if (typeof drain === 'function') await drain()
+      if (drain) drained = (await drain()) !== false
     } catch {
-      // Drain failures still fall back to whatever clean text was already decoded,
-      // unless the hold was explicitly cancelled while draining.
+      drained = false
     }
     if (this.active !== hold || hold.cancelled) {
       return { committed: false, reason: 'cancelled' }
+    }
+    // The undecoded tail could withdraw or correct an otherwise complete command.
+    if (!drained) {
+      this.active = null
+      this.onDiscard?.('incomplete', '')
+      return { committed: false, reason: 'incomplete' }
     }
     const combined = joinUtteranceParts([...hold.segments, hold.partial])
     // Clear active hold BEFORE invoking callbacks so stale speech can never leak.

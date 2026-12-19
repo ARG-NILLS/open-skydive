@@ -19,7 +19,6 @@ export function createPttController({
   let generation = 0
   let activeId = null
   let watchdog = null
-  let releasePending = false
 
   function clearWatchdog() {
     if (watchdog != null) {
@@ -51,27 +50,17 @@ export function createPttController({
     const pttId = gen
     trigger = { kind, token }
     activeId = pttId
-    releasePending = false
     setState('arming')
     armWatchdog(gen)
     try {
       const ok = await onStart?.(pttId)
-      if (gen !== generation) {
-        if (ok) await Promise.resolve(onCancel?.('aborted-while-arming', pttId)).catch(() => {})
-        return false
-      }
+      if (gen !== generation) return false
       if (!ok) {
         clearWatchdog()
         trigger = null
         activeId = null
-        releasePending = false
         setState('idle', { reason: 'start-rejected' })
         return false
-      }
-      if (releasePending) {
-        // Released before microphone finished opening: cancel safely rather than
-        // sticking open or sending an empty/unconfirmed fragment.
-        return await cancel('released-before-ready')
       }
       setState('holding')
       return true
@@ -80,7 +69,6 @@ export function createPttController({
         clearWatchdog()
         trigger = null
         activeId = null
-        releasePending = false
         setState('idle', { reason: 'start-error', error })
       }
       return false
@@ -91,10 +79,7 @@ export function createPttController({
     if (state === 'idle' || state === 'committing') return false
     if (kind && trigger && trigger.kind !== kind) return false
     if (token !== null && trigger && trigger.token !== null && trigger.token !== token) return false
-    if (state === 'arming') {
-      releasePending = true
-      return true
-    }
+    if (state === 'arming') return cancel('released-before-ready')
     const gen = generation
     const pttId = activeId
     clearWatchdog()
@@ -105,7 +90,6 @@ export function createPttController({
     } finally {
       if (gen === generation) {
         activeId = null
-        releasePending = false
         setState('idle', { reason: 'committed' })
       }
     }
@@ -119,14 +103,13 @@ export function createPttController({
     clearWatchdog()
     trigger = null
     activeId = null
-    releasePending = false
     setState('idle', { reason })
     await Promise.resolve(onCancel?.(reason, pttId)).catch(() => {})
     return true
   }
 
   function handlePointerMove(buttons) {
-    if (state === 'holding' && trigger?.kind === 'pointer' && buttons === 0) {
+    if (trigger?.kind === 'pointer' && buttons === 0) {
       void cancel('pointer-lost')
       return true
     }

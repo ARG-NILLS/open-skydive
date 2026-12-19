@@ -23,7 +23,7 @@ export function isSilentLoginLaunch({ platform = process.platform, app = null, a
   if (platform === 'darwin' && typeof app?.getLoginItemSettings === 'function') {
     try {
       const info = app.getLoginItemSettings()
-      if (info?.wasOpenedAsHidden || info?.wasOpenedAtLogin) return true
+      if (info?.wasOpenedAtLogin) return true
     } catch {}
   }
   return false
@@ -32,7 +32,7 @@ export function isSilentLoginLaunch({ platform = process.platform, app = null, a
 function normalizePreferences(raw, openAtLoginSupported) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
   const trayEnabled = input.trayEnabled === true
-  const openAtLogin = openAtLoginSupported && input.openAtLogin === true
+  const openAtLogin = trayEnabled && openAtLoginSupported && input.openAtLogin === true
   const listenOnReveal = input.listenOnReveal === true
   return { trayEnabled, openAtLogin, listenOnReveal }
 }
@@ -81,12 +81,10 @@ export function syncLoginItem(app, platform = process.platform, openAtLogin = fa
   }
   try {
     const enabled = openAtLogin === true
-    const settings = {
-      openAtLogin: enabled,
-      openAsHidden: enabled,
-      ...(platform === 'win32' ? { args: [HIDDEN_LAUNCH_ARG] } : {}),
-    }
-    app.setLoginItemSettings(settings)
+    const options = platform === 'win32' ? { args: [HIDDEN_LAUNCH_ARG] } : {}
+    app.setLoginItemSettings({ openAtLogin: enabled, ...options })
+    if (app.getLoginItemSettings(options).openAtLogin !== enabled)
+      return { supported: true, applied: false, error: '开机启动设置未生效，请检查系统登录项' }
     return { supported: true, applied: true }
   } catch (error) {
     return { supported: true, applied: false, error: error?.message || String(error) }
@@ -221,6 +219,7 @@ export function createTrayController({
   let hidden = false
   let startedHidden = false
   let quitting = false
+  const suspended = new Set()
   let isEnglish = en === true
   let lastLoginSyncError = ''
 
@@ -264,7 +263,7 @@ export function createTrayController({
       refreshMenu()
       return true
     } catch {
-      tray = null
+      destroyTrayIcon()
       return false
     }
   }
@@ -313,6 +312,7 @@ export function createTrayController({
   // Live/TTS hooks, active tasks and suspend MCP bridge desktop access.
   function hideToTray(reason = 'tray-hide') {
     if (hooks.isSelecting?.()) return false
+    if (prefs.trayEnabled && !ensureTray()) return false
     hidden = true
     hooks.onStopAll?.(reason)
     const win = hooks.getWindow?.()
@@ -328,8 +328,8 @@ export function createTrayController({
     return true
   }
 
-  function reveal({ triggerVoice = false, fromSecondInstance = false } = {}) {
-    if (quitting) return false
+  function reveal({ triggerVoice = false, fromSecondInstance = false, allowListen = true } = {}) {
+    if (quitting || suspended.size) return false
     const wasHidden = hidden || !isWindowVisible()
     hidden = false
     hooks.onResumeDesktopGate?.()
@@ -338,8 +338,8 @@ export function createTrayController({
     notifyStatus()
     const shouldStartVoice =
       triggerVoice === true ||
-      (wasHidden && prefs.listenOnReveal === true && Boolean(hooks.canRevealListen?.()))
-    if (shouldStartVoice) {
+      (allowListen && wasHidden && prefs.listenOnReveal === true && Boolean(hooks.canRevealListen?.()))
+    if (shouldStartVoice && isWindowVisible()) {
       hooks.onToggleVoice?.(true, { fromSecondInstance })
       refreshMenu()
     }
@@ -366,20 +366,31 @@ export function createTrayController({
     // cannot boot hidden without a tray icon.
     if (!next.trayEnabled) next.openAtLogin = false
 
-    const loginChanged = next.openAtLogin !== prefs.openAtLogin
+    const previous = prefs
     prefs = next
     lastLoginSyncError = ''
-    if (loginChanged && openAtLoginSupported) {
-      const sync = syncLoginItem(app, platform, prefs.openAtLogin)
-      if (!sync.applied && sync.error) lastLoginSyncError = sync.error
+    if (prefs.trayEnabled && !ensureTray()) {
+      prefs = { ...previous, trayEnabled: false, openAtLogin: false }
+      lastLoginSyncError = '无法创建系统托盘，关闭窗口将退出应用'
+      notifyStatus()
+      return status()
     }
-    saveTrayPreferences(directory, prefs)
+    if (next.openAtLogin !== previous.openAtLogin && openAtLoginSupported) {
+      const sync = syncLoginItem(app, platform, prefs.openAtLogin)
+      if (!sync.applied) {
+        prefs = previous
+        lastLoginSyncError = sync.error
+      }
+    }
+    if (directory && !saveTrayPreferences(directory, prefs)) {
+      lastLoginSyncError = '托盘偏好未保存，重启后将沿用原设置，请检查唤出时自动收音选项'
+    }
     if (prefs.trayEnabled) {
       ensureTray()
     } else {
       destroyTrayIcon()
       // Never strand the user with a hidden window and no tray icon.
-      if (hidden) reveal({ triggerVoice: false })
+      if (hidden) reveal({ allowListen: false })
     }
     notifyStatus()
     return status()
@@ -387,8 +398,11 @@ export function createTrayController({
 
   function handleStartupShow() {
     const silent = isSilentLoginLaunch({ platform, app, argv })
-    if (prefs.trayEnabled) ensureTray()
-    if (silent && prefs.trayEnabled) {
+    if (prefs.trayEnabled && !ensureTray()) {
+      prefs = { ...prefs, trayEnabled: false, openAtLogin: false }
+      lastLoginSyncError = '无法创建系统托盘，关闭窗口将退出应用'
+    }
+    if (silent && prefs.trayEnabled && prefs.openAtLogin) {
       startedHidden = true
       hidden = true
       hooks.onStopAll?.('silent-login-start')
@@ -409,8 +423,8 @@ export function createTrayController({
     if (quitting || !prefs.trayEnabled) {
       return false
     }
+    if (!hideToTray('window-close')) return false
     event?.preventDefault?.()
-    hideToTray('window-close')
     return true
   }
 
@@ -418,13 +432,16 @@ export function createTrayController({
     return reveal({ triggerVoice: false, fromSecondInstance: true })
   }
 
-  function handlePowerSuspend() {
+  function handlePowerSuspend(reason = 'sleep') {
+    suspended.add(reason)
     hooks.onStopAll?.('power-suspend')
     refreshMenu()
     notifyStatus()
   }
 
-  function handlePowerResume() {
+  function handlePowerResume(reason = 'sleep') {
+    suspended.delete(reason)
+    if (suspended.size) return
     // Never auto-start mic, never resume unfinished tasks or desktop sharing.
     if (!hidden) hooks.onResumeDesktopGate?.()
     refreshMenu()
@@ -480,5 +497,6 @@ export function createTrayController({
       quitting = true
     },
     isHidden: () => hidden,
+    captureBlocked: () => hidden || quitting || suspended.size > 0,
   }
 }

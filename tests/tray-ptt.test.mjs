@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { startBridge } from '../desktop/bridge.mjs'
+import { createBridgeController, startBridge } from '../desktop/bridge.mjs'
 import { claimSingleInstance, revealWindow } from '../desktop/single-instance.mjs'
 import { registerShortcuts, shouldMinimizeOnClose } from '../desktop/window-policy.mjs'
 import {
@@ -102,7 +102,7 @@ function makeFakeWindow() {
   }
 }
 
-function makeFakeApp({ platform = 'darwin', wasOpenedAtLogin = false, wasOpenedAsHidden = false } = {}) {
+function makeFakeApp({ platform = 'darwin', wasOpenedAtLogin = false } = {}) {
   const listeners = new Map()
   const loginCalls = []
   let quitCalls = 0
@@ -127,7 +127,10 @@ function makeFakeApp({ platform = 'darwin', wasOpenedAtLogin = false, wasOpenedA
           setLoginItemSettings(opts) {
             loginCalls.push(opts)
           },
-          getLoginItemSettings: () => ({ wasOpenedAtLogin, wasOpenedAsHidden }),
+          getLoginItemSettings: ({ args } = {}) => ({
+            wasOpenedAtLogin,
+            openAtLogin: Boolean(loginCalls.at(-1)?.openAtLogin && (platform !== 'win32' || args?.[0] === '--hidden')),
+          }),
         }),
   }
 }
@@ -193,6 +196,105 @@ test('tray residency, silent login, and listen-on-reveal default to off and disa
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('missing tray or refused OS login registration leaves a visible exit path', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'tray-login-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const app = makeFakeApp({ wasOpenedAtLogin: true })
+  const win = makeFakeWindow()
+  const options = { app, directory, platform: 'darwin', argv: [], hooks: { getWindow: () => win } }
+  const setup = createTrayController({ ...options, electron: makeFakeElectron() })
+  setup.setPreferences({ openAtLogin: true })
+  assert.deepEqual(app.loginCalls.at(-1), { openAtLogin: true })
+  setup.destroy()
+  win.hide()
+  const missing = createTrayController({ ...options, electron: {} })
+  assert.equal(missing.handleStartupShow().shown, true)
+  assert.equal(win.isVisible(), true)
+  assert.equal(missing.handleWindowClose(), false)
+  assert.ok(missing.status().loginSyncError)
+  const refused = createTrayController({ ...options, electron: makeFakeElectron() })
+  app.getLoginItemSettings = () => ({ openAtLogin: true })
+  const unchanged = refused.setPreferences({ openAtLogin: false })
+  assert.equal(unchanged.openAtLogin, true)
+  assert.ok(unchanged.loginSyncError)
+  refused.destroy()
+})
+
+test('a failed tray preference write warns that automatic listening can revert after restart', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'tray-unsaved-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const tray = createTrayController({ directory, platform: 'linux', electron: makeFakeElectron() })
+  const target = join(directory, 'tray-preferences.json')
+  tray.setPreferences({ listenOnReveal: true })
+  assert.equal(loadTrayPreferences(directory).listenOnReveal, true)
+  rmSync(target)
+  mkdirSync(target)
+  const changed = tray.setPreferences({ listenOnReveal: false })
+  assert.equal(changed.listenOnReveal, false)
+  assert.match(changed.loginSyncError, /未保存.*自动收音/)
+  rmSync(target, { recursive: true })
+  assert.equal(tray.setPreferences({ listenOnReveal: false }).loginSyncError, undefined)
+  assert.equal(loadTrayPreferences(directory).listenOnReveal, false)
+})
+
+test('unlock and wake must both complete before a hidden tray can start listening', () => {
+  const win = makeFakeWindow()
+  let starts = 0
+  const tray = createTrayController({
+    electron: makeFakeElectron(),
+    platform: 'linux',
+    hooks: {
+      getWindow: () => win,
+      onRevealWindow: () => revealWindow(win),
+      canRevealListen: () => true,
+      onToggleVoice: () => starts++,
+    },
+  })
+  tray.setPreferences({ trayEnabled: true, listenOnReveal: true })
+  tray.hideToTray()
+  tray.handlePowerSuspend('lock')
+  tray.handlePowerSuspend()
+  tray.handlePowerResume()
+  assert.equal(tray.reveal({ triggerVoice: true }), false)
+  assert.equal(tray.captureBlocked(), true)
+  tray.handlePowerResume('lock')
+  tray.setPreferences({ trayEnabled: false })
+  assert.equal(tray.captureBlocked(), false)
+  assert.equal(win.isVisible(), true)
+  assert.equal(starts, 0)
+})
+
+test('bridge controller suspends newly started endpoints and interrupts a pending annotation batch', async (t) => {
+  const token = 'tray-controller-test'
+  const first = Promise.withResolvers()
+  const gate = Promise.withResolvers()
+  let count = 0
+  const bridge = createBridgeController({
+    env: { SKYDIVE_MCP_PORT: '0', SKYDIVE_MCP_TOKEN: token },
+    handlers: {
+      status: () => ({ desktop: true, sharing: true }),
+      observe: () => 'frame',
+      annotate: async () => { count++; first.resolve(); await gate.promise },
+    },
+  })
+  t.after(() => bridge.close())
+  bridge.suspendDesktop('hidden')
+  const { port } = await bridge.startFromEnv()
+  const get = (path, opts) => fetch('http://127.0.0.1:' + port + '/v1/' + path, {
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, ...opts,
+  })
+  assert.equal((await get('observe')).status, 403)
+  assert.equal((await (await get('status')).json()).sharing, false)
+  bridge.resumeDesktop()
+  const pending = get('annotate', { method: 'POST', body: JSON.stringify({ actions: [{ name: 'clear' }, { name: 'clear' }] }) })
+  await first.promise
+  bridge.abortDesktop('sleep')
+  gate.resolve()
+  assert.equal((await pending).status, 403)
+  assert.equal(count, 1)
+  assert.equal((await get('observe')).status, 200)
 })
 
 test('hiding to tray stops mic, desktop capture, active tasks, and cuts off MCP bridge capture (including in-flight)', async () => {
@@ -399,14 +501,12 @@ test('quit while recording, power suspend/resume, multi-instance wake-up, and pl
       assert.equal(setupTray.status().openAtLogin, true)
       assert.deepEqual(winApp.loginCalls.at(-1), {
         openAtLogin: true,
-        openAsHidden: true,
         args: [HIDDEN_LAUNCH_ARG],
       })
       // Verify turning off openAtLogin on Windows passes matching args: ['--hidden'] to remove the registry entry.
       setupTray.setPreferences({ openAtLogin: false })
       assert.deepEqual(winApp.loginCalls.at(-1), {
         openAtLogin: false,
-        openAsHidden: false,
         args: [HIDDEN_LAUNCH_ARG],
       })
       // Re-enable for the silent reboot simulation below.
@@ -646,11 +746,40 @@ test('createPttController prevents stuck mic across blur, Esc, lost keyup watchd
   const startPromise = racing.start('pointer', 1)
   assert.equal(racing.state(), 'arming')
   assert.equal(await racing.release('pointer', 1), true)
+  assert.equal(racing.state(), 'idle')
   gate.resolve(true)
   await startPromise
   assert.equal(racing.state(), 'idle')
   assert.equal(armingCommits.length, 0)
   assert.deepEqual(armingCancels, ['released-before-ready'])
+})
+
+test('a timed out or superseded drain never submits a partial command or stops a newer run', async () => {
+  class StalledWorker extends EventEmitter {
+    postMessage() {}
+  }
+  const pool = new SpeechPool(StalledWorker)
+  const commits = []
+  const ptt = new PttSession({ onCommit: (text) => commits.push(text) })
+  const start = (id) => {
+    pool.start({ path: '/fake', onText: () => {} })
+    ptt.begin(id)
+    ptt.onTranscript('click Save', false)
+  }
+  start(1)
+  const expired = await ptt.commit(1, { drain: () => pool.drain(10) })
+  assert.equal(expired.committed, false)
+  start(2)
+  const older = ptt.commit(2, { drain: () => pool.drain(50) })
+  const generation = pool.generation
+  start(3)
+  pool.worker.emit('message', { generation, drained: true })
+  assert.equal((await older).committed, false)
+  assert.equal(pool.state, 'running')
+  assert.equal(ptt.currentId(), 3)
+  assert.equal((await ptt.commit(3, { drain: async () => { throw Error('worker stopped') } })).committed, false)
+  assert.deepEqual(commits, [])
+  pool.close()
 })
 
 test('SpeechPool.drain finalizes pending speech for the active generation without colliding with flush', async () => {
