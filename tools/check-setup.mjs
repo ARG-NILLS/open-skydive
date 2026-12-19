@@ -398,24 +398,89 @@ try {
     await $('apiKey').fill('sk-proxy-second-key')
     assert(await $('testConnection').isDisabled())
     assert(await $('saveConnection').isDisabled())
-    // Selecting a discovered local model under the same provider clears residual apiKey when baseUrl changes.
-    await $('provider').selectOption('ollama')
-    await $('baseUrl').fill('http://192.168.1.20:11434/v1')
-    await $('apiKey').fill('lan-ollama-secret')
-    await p.evaluate(() => {
-      const select = document.getElementById('localModelList')
-      select.hidden = false
-      select.replaceChildren(new Option('Discovered', ''))
-      const opt = new Option('Ollama · qwen2.5vl:7b', 'qwen2.5vl:7b')
-      opt.dataset.provider = 'ollama'
-      opt.dataset.baseUrl = 'http://127.0.0.1:11434/v1'
-      select.append(opt)
-      select.value = 'qwen2.5vl:7b'
-      select.dispatchEvent(new Event('change'))
+    // Only the explicitly confirmed endpoint may receive a key. No real local service is contacted.
+    await app.evaluate(() => {
+      globalThis.testOriginalFetch = globalThis.fetch
+      globalThis.localProbes = []
+      globalThis.fetch = async (url, init) => {
+        const { model, messages } = JSON.parse(init.body)
+        globalThis.localProbes.push([url.origin, !!init.headers.Authorization])
+        if (!messages[0].content[1]?.image_url?.url?.startsWith('data:image/png;')) throw Error('Missing test image')
+        const content = model === 'text-only' ? 'No image' : '{"color":"blue"}'
+        return Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] })
+      }
     })
-    assert.equal(await $('baseUrl').inputValue(), 'http://127.0.0.1:11434/v1')
-    assert.equal(await $('modelId').inputValue(), 'qwen2.5vl:7b')
-    assert.equal(await $('apiKey').inputValue(), '')
+    try {
+      const testLocal = async () => {
+        await $('testConnection').click()
+        await p.waitForFunction(() => !document.getElementById('testConnection').disabled)
+      }
+      for (const provider of ['lmstudio', 'ollama']) {
+        await $('provider').selectOption(provider)
+        await $('baseUrl').fill('http://192.168.1.20:11434/v1')
+        await $('apiKey').fill('sk-shared-fixture')
+        assert(await $('testConnection').isDisabled())
+        assert(await $('saveConnection').isDisabled())
+        const confirm = $('providerKeyDetect').locator('button')
+        assert.match(await confirm.innerText(), /http:\/\/192\.168\.1\.20:11434/)
+        await confirm.click()
+        assert(await $('testConnection').isEnabled())
+        await $('apiKey').fill('AIzaAnotherFixture')
+        assert(await $('testConnection').isDisabled())
+        await confirm.click()
+        await $('baseUrl').fill('http://192.168.1.21:11434/v1')
+        assert.equal(await $('apiKey').inputValue(), '')
+      }
+      assert.deepEqual(await app.evaluate(() => globalThis.localProbes), [])
+      // Selecting a discovered model also clears an explicitly authorized LAN credential.
+      await $('apiKey').fill('lan-ollama-secret')
+      await $('providerKeyDetect').locator('button').click()
+      await testLocal()
+      assert(await $('saveConnection').isEnabled())
+      await p.evaluate(() => {
+        const select = document.getElementById('localModelList')
+        select.hidden = false
+        select.replaceChildren(new Option('Discovered', ''))
+        const opt = new Option('Ollama · qwen2.5vl:7b', 'qwen2.5vl:7b')
+        opt.dataset.provider = 'ollama'
+        opt.dataset.baseUrl = 'http://127.0.0.1:11434/v1'
+        select.append(opt)
+        select.value = 'qwen2.5vl:7b'
+        select.dispatchEvent(new Event('change'))
+      })
+      assert.equal(await $('baseUrl').inputValue(), 'http://127.0.0.1:11434/v1')
+      assert.equal(await $('modelId').inputValue(), 'qwen2.5vl:7b')
+      assert.equal(await $('apiKey').inputValue(), '')
+      assert(await $('saveConnection').isDisabled())
+      const remoteSave = (model) => p.evaluate((model) => window.sky.call('saveConnection', {
+        provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', token: '', model,
+      }), model)
+      assert.match((await remoteSave('qwen2.5vl:7b')).error, /image before saving/)
+      await $('modelId').fill('text-only')
+      await testLocal()
+      assert(await $('saveConnection').isDisabled())
+      assert.match(await $('testResult').innerText(), /不支持图片|text-only/)
+      await $('modelId').fill('qwen2.5vl:7b')
+      await testLocal()
+      assert(await $('saveConnection').isEnabled())
+      assert.match((await remoteSave('text-only')).error, /image before saving/)
+      await $('modelId').fill('another-model')
+      assert(await $('saveConnection').isDisabled())
+      await $('modelId').fill('qwen2.5vl:7b')
+      await testLocal()
+      assert.deepEqual(await app.evaluate(() => globalThis.localProbes), [
+        ['http://192.168.1.21:11434', true],
+        ['http://127.0.0.1:11434', false],
+        ['http://127.0.0.1:11434', false],
+        ['http://127.0.0.1:11434', false],
+      ])
+    } finally {
+      await app.evaluate(() => {
+        globalThis.fetch = globalThis.testOriginalFetch
+        delete globalThis.testOriginalFetch
+        delete globalThis.localProbes
+      })
+    }
     await $('saveConnection').click()
     await p.waitForFunction(() => document.getElementById('mode').value === 'chat')
     const localState = await boot()
@@ -426,6 +491,7 @@ try {
     await $('brain').selectOption('single')
     assert.match(await $('notice').innerText(), /127\.0\.0\.1:11434/)
     assert.match(await $('notice').innerText(), /不回退|never fall back/)
+    assert.match(await $('notice').innerText(), /可能转发数据|may forward your data/)
     await $('brain').selectOption('dual')
     if (localState.fastDecider) {
       assert.match(await $('notice').innerText(), /远端核验|remote verifier/)
@@ -501,6 +567,22 @@ try {
   await panel.locator('#launchBack').click()
   await panel.locator('#welcome').waitFor()
   assert.equal(await panel.evaluate(async () => (await window.sky.call('boot')).standby), false)
+  await app.close()
+  app = await launch({
+    ...process.env,
+    DEEPSEEK_API_KEY: '', OPENAI_API_KEY: '', AUTH_TOKEN: '', ANTHROPIC_API_KEY: '',
+    GEMINI_API_KEY: 'AIzaMisplacedFixture', GEMINI_MODEL: 'models/AIzaMisplacedFixture',
+    CHAT_API_KEY: '', CHAT_BASE_URL: 'http://127.0.0.1:11434/v1', CHAT_MODEL: 'qwen3-vl:235b-cloud',
+  })
+  const cloud = await app.firstWindow()
+  await cloud.waitForSelector('body.standby[data-ready=yes] #quickCommand')
+  const bootState = await cloud.evaluate(() => window.sky.call('boot'))
+  assert.equal(bootState.defaultVisionSlot, 'chat')
+  assert(!JSON.stringify(bootState).includes('AIzaMisplacedFixture'))
+  assert.match(await cloud.locator('#launchDisclosure').textContent(), /Ollama Cloud/)
+  await cloud.locator('#launchSettings').click()
+  await cloud.locator('#settings').waitFor()
+  assert.match(await cloud.locator('#notice').innerText(), /Ollama Cloud/)
   console.log('Session-only setup, URL validation, model consent, secret isolation and restore passed')
 } finally {
   await app?.close()

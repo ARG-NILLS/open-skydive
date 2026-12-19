@@ -2,7 +2,7 @@ import { draftConfig } from './setup.mjs'
 import { selectModel } from './config.mjs'
 import { ANTHROPIC_URL } from './anthropic.mjs'
 import { isDeepSeekVisionModel } from './chat-vision.mjs'
-import { geminiEndpoint, GEMINI_SAFETY_REASONS, isGemini25Flash } from './gemini-vision.mjs'
+import { extractGeminiText, geminiEndpoint, isGemini25Flash } from './gemini-vision.mjs'
 
 // A blue square on a light background, generated for the probe.
 const testImageData =
@@ -239,22 +239,12 @@ async function checkConnection(config, signal, send, { openai, gemini, customCha
     return imageResult(text)
   }
   if (isGemini) {
-    if (result?.promptFeedback?.blockReason) return 'invalid'
-    const candidate = Array.isArray(result?.candidates) && result.candidates.length === 1 ? result.candidates[0] : null
-    const reason = candidate?.finishReason
-    const unfinished = !reason || reason === 'FINISH_REASON_UNSPECIFIED'
-    if (
-      !candidate ||
-      (!unfinished && (GEMINI_SAFETY_REASONS.has(reason) || reason !== 'STOP'))
-    ) {
+    let text
+    try {
+      text = extractGeminiText(result)
+    } catch {
       return 'invalid'
     }
-    const parts = Array.isArray(candidate.content?.parts) ? candidate.content.parts : []
-    const text = parts
-      .filter((p) => p && !p.thought && typeof p.text === 'string')
-      .map((p) => p.text)
-      .join('')
-    if (!nonempty(text)) return 'invalid'
     return imageResult(text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''))
   }
   const choice = result?.choices?.[0]

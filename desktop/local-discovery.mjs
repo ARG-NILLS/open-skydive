@@ -161,6 +161,11 @@ async function fetchViaCustomTransport(send, service, signal) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
+// Ollama can route cloud models through its loopback API, including renamed models.
+export function isOllamaCloudModel(id, metadata) {
+  return Boolean(metadata?.remote_host || metadata?.remote_model || /[:-]cloud(?::latest)?$/i.test(id))
+}
+
 function parseServiceModels(provider, data) {
   const rawList =
     provider === 'ollama'
@@ -178,6 +183,7 @@ function parseServiceModels(provider, data) {
     const rawId = provider === 'ollama' ? (item?.name ?? item?.model) : item?.id
     const id = typeof rawId === 'string' ? rawId.trim() : ''
     if (!id || !MODEL_ID_PATTERN.test(id) || seen.has(id)) continue
+    if (provider === 'ollama' && isOllamaCloudModel(id, item)) continue
     seen.add(id)
     const families =
       provider === 'ollama'

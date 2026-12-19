@@ -2,7 +2,8 @@ import { parseEnv } from 'node:util'
 import { readFileSync } from 'node:fs'
 import { DEFAULT_VALEN_MODEL, DEFAULT_VALEN_URL } from './valen-decision.mjs'
 import { DEFAULT_ANTHROPIC_MODEL } from './anthropic.mjs'
-import { DEFAULT_GEMINI_MODEL, GEMINI_ORIGIN } from './gemini-vision.mjs'
+import { DEFAULT_GEMINI_MODEL, GEMINI_ORIGIN, normalizeGeminiModel } from './gemini-vision.mjs'
+import { isOllamaCloudModel } from './local-discovery.mjs'
 import { isLoopbackUrl, isPrivateNetworkUrl } from './chat-vision.mjs'
 import { isDeepSeekTextModel } from './text-model.mjs'
 import { DEFAULT_OPENAI_MODEL } from '../src/openai-models.mjs'
@@ -43,8 +44,14 @@ export function loadConfig(file, env = process.env) {
   const valenModel = opts.VALEN_MODEL?.trim() || DEFAULT_VALEN_MODEL
   const anthropicKey = opts.ANTHROPIC_API_KEY?.trim() || ''
   const anthropicModel = opts.ANTHROPIC_MODEL?.trim() || DEFAULT_ANTHROPIC_MODEL
-  const geminiKey = opts.GEMINI_API_KEY?.trim() || ''
-  const geminiModel = opts.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL
+  let geminiKey = opts.GEMINI_API_KEY?.trim() || ''
+  let geminiModel = DEFAULT_GEMINI_MODEL
+  try {
+    geminiModel = normalizeGeminiModel(opts.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL, geminiKey)
+  } catch {
+    // Omit a misconfigured profile before sending model names to the renderer or doctor.
+    geminiKey = ''
+  }
   const customChat = Boolean(opts.CHAT_BASE_URL?.trim())
   const openrouterKey = opts.OPENROUTER_API_KEY?.trim() || ''
   const chatBase = customChat
@@ -150,6 +157,8 @@ export function selectModel(config, slot = 'primary') {
 // Explicit allowlist for renderer IPC. Do not forward a config or URL object.
 export function modelMenu(config) {
   const describe = ({ model, textOnly }) => ({ model, textOnly })
+  const loopback = config.chatUrl && isLoopbackUrl(config.chatUrl)
+  const ollamaCloud = loopback && isOllamaCloudModel(config.chatModel)
   return {
     ...describe(config),
     alternate: config.alternate ? describe(config.alternate) : null,
@@ -167,7 +176,8 @@ export function modelMenu(config) {
       chat: {
         ...describe(selectModel(config, 'chat')),
         endpoint: config.chatUrl.origin,
-        local: isLoopbackUrl(config.chatUrl),
+        local: loopback && !ollamaCloud,
+        ...(ollamaCloud && { ollamaCloud: true }),
       },
     }),
     ...(config.deepseekKey && {

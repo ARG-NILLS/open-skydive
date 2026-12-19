@@ -67,7 +67,7 @@ test('Gemini validates model IDs and puts credentials only in x-goog-api-key hea
     'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
   )
   let sent = 0
-  for (const bad of ['', '   ', '../other', 'gemini?key=x', 'gemini/flash']) {
+  for (const bad of ['', '   ', '../other', 'gemini?key=x', 'gemini/flash', provider.geminiKey, 'models/' + provider.geminiKey]) {
     await assert.rejects(
       planGemini({ geminiKey: provider.geminiKey, model: bad }, baseTask, IMAGE, new AbortController().signal, () => {
         sent++
@@ -204,6 +204,26 @@ test('Gemini handles SSE duplicate events, rejects conflicting replays, switched
     ),
     /流式响应无效/,
   )
+})
+
+test('Gemini requires STOP for a buffered action and skips previews from rejected SSE events', async () => {
+  const text = '{"actions":[{"name":"click","x":100,"y":200}]}'
+  for (const finishReason of [undefined, '', 'FINISH_REASON_UNSPECIFIED']) {
+    const send = async () => Response.json({ candidates: [{ finishReason, content: { parts: [{ text }] } }] })
+    await assert.rejects(
+      planGemini(provider, { ...baseTask, onStreamAction: undefined }, IMAGE, new AbortController().signal, send),
+      /没有完成响应/,
+    )
+  }
+  for (const reason of ['SAFETY', 'MAX_TOKENS', 'RECITATION', 'OTHER']) {
+    const seen = []
+    const task = { ...baseTask, onStreamAction: (action) => seen.push(action) }
+    await assert.rejects(
+      planGemini(provider, task, IMAGE, new AbortController().signal, async () => sse(chunk([{ text }], reason))),
+      /安全策略拦截|流式响应无效/,
+    )
+    assert.deepEqual(seen, [], reason)
+  }
 })
 
 test('Gemini rejects truncated streams, MAX_TOKENS, safety refusals, and functionCall without retry', async () => {
@@ -416,7 +436,7 @@ test('Gemini sets dynamic-thinking token budgets safely, treats unspecified fini
       Response.json({
         candidates: [
           {
-            finishReason: 'FINISH_REASON_UNSPECIFIED',
+            finishReason: 'STOP',
             content: { parts: [{ text: '{"actions":[{"name":"done","text":"ok"}]}' }] },
           },
         ],

@@ -52,12 +52,12 @@ const translations = {
   '正在用内置蓝方块图片验证视觉能力…': 'Verifying vision support with built-in blue-square image…',
   '该本机模型不支持图片输入或不是视觉模型。请改选视觉模型（如 Qwen2.5-VL、Gemma 3、LLaVA）。':
     'This local model appears to be text-only or rejected image JSON input. Choose a vision model (e.g. Qwen2.5-VL, Gemma 3, LLaVA).',
-  '请使用本机地址或内网 IP。测试会发送内置蓝方块图片和固定短文本检验视觉能力，并附带已填写的密钥。HTTP 为明文传输。':
-    'Use localhost or a private IP address. The test sends a built-in blue-square image and fixed prompt to verify vision support, plus any key you enter. HTTP is unencrypted.',
-  '同一本机模型独立核对点击位置，数据留在本机，不回退云端。':
-    'The same local model checks clicks independently on this device without cloud fallback.',
-  '当前为纯本机单脑，截图与转写不发往云端。':
-    'Pure local single-brain mode: screenshots and transcripts stay on this device and never fall back to cloud services.',
+  '请使用本机地址或内网 IP。保存前须通过图片测试。测试会发送内置蓝方块图片、固定短文本和已填写的密钥。HTTP 为明文传输。':
+    'Use localhost or a private IP address. Pass the image test before saving. It sends a built-in blue-square image, a fixed prompt and any key you enter. HTTP is unencrypted.',
+  '同一个本机服务独立核对点击位置，不回退云端。':
+    'The same local endpoint checks clicks independently without cloud fallback.',
+  '请确认该服务在本机推理，服务本身可能转发数据。':
+    'Check that inference runs locally. The service itself may forward your data.',
   '粘贴 Google AI Studio 创建的 Gemini API 密钥（通常以 AIza 开头）。':
     'Paste the Gemini API key created in Google AI Studio (usually starts with AIza).',
   '创建 Gemini API 密钥': 'Create a Gemini API key',
@@ -100,6 +100,31 @@ const translations = {
   语音与操作选项: 'Speech and action options',
   语音分步执行: 'Act as you speak',
   '边说边执行，点击需确认。': 'Steps can run as you speak. Clicks need approval.',
+  '边说边执行，并按当前审批档位核验。': 'Steps can run as you speak and follow your active approval policy.',
+  审批档位: 'Approval',
+  每次询问: 'Ask every time',
+  '智能审批（推荐）': 'Smart (Recommended)',
+  'Turbo（仅本次生效）': 'Turbo (this session only)',
+  智能: 'Smart',
+  未知的审批策略: 'Unknown approval policy.',
+  '每次询问：每次真实点击、拖动、键入和按键都需明确确认，禁用自动倒计时与合并批准。':
+    'Ask every time: every real click, drag, text entry and key press requires confirmation. Countdown and grouped approvals are disabled.',
+  '智能审批（推荐）：仅自动执行控件与后果可判定的低风险操作；无标签图标、发送、删除、支付、发布、授权、终端及密码字段始终确认。':
+    'Smart (Recommended): automatically runs low-risk steps with verified control evidence. Unlabeled icons, send, delete, payment, publish, authorization, terminals and password fields always ask.',
+  '智能审批（双脑）：仅在独立定位同意、当前动作获低风险票且画面与焦点仍有效时自动执行；复核失败绝不降级，发送与高风险操作始终确认。':
+    'Smart (Dual): runs automatically only when independent location agrees, the action has a low-risk verdict, and the screen and focus stay valid. Reviewer failures never downgrade; send and high-risk actions always ask.',
+  'Turbo 仅本次会话生效（切换共享范围、结束控制或重启即清除）：可加速已验证的连续编辑、导航与非敏感拖动；发送消息、终端、密码字段、删除、支付、发布、授权及高风险操作仍逐次确认。':
+    'Turbo applies to this session only (cleared on scope change, exit, or restart): accelerates verified editing, navigation and non-sensitive drags. Sending messages, terminals, password fields, delete, pay, publish, authorize and flagged actions still require confirmation each time.',
+  '发送消息前需要你明确确认。': 'Confirm before sending this message.',
+  '该操作已标记为需要人工确认。': 'This action requires manual confirmation.',
+  '操作落点位于受保护区域，需要你明确确认。': 'Target is inside a protected region and requires confirmation.',
+  '包含换行的文本输入可能触发提交或执行，需要你明确确认。': 'Multiline text input may submit or execute and requires confirmation.',
+  '该快捷键可能删除或中断内容，需要你明确确认。': 'This shortcut may delete or interrupt content and requires confirmation.',
+  '检测到终端应用，终端输入始终需要你明确确认。': 'Terminal app detected. Terminal input always requires confirmation.',
+  '检测到敏感或密码相关控件，需要你明确确认。': 'Sensitive or password control detected. Confirmation is required.',
+  '检测到发送、删除、支付、发布或授权类操作，需要你明确确认。': 'Send, delete, payment, publish, or authorization action detected. Confirmation is required.',
+  '风险核验判定该操作需要你明确确认。': 'Risk check requires manual confirmation for this action.',
+  '无法确认当前操作风险，需要你明确确认。': 'Action risk could not be confirmed. Manual confirmation is required.',
   合并确认连续键盘输入: 'Group keyboard approvals',
   '自动执行常规操作（仅发送与高风险前确认）': 'Auto-run routine steps (confirm send & risky actions only)',
   'Turbo 全自动（含发送与 Enter，仅本次生效）': 'Turbo auto-run (includes send & Enter, this session only)',
@@ -173,8 +198,8 @@ const translations = {
   已就绪: 'Ready',
   '从 GitHub 下载，仅用文字可跳过': 'Download from GitHub. Optional for typed commands.',
   下载失败: 'Download failed',
-  '开麦时先发一张主屏截图给 DeepSeek，提前定位控件':
-    'Send DeepSeek one main screen image when I open the mic, before I speak, to find controls early',
+  '开麦时先将所选范围的截图发给 DeepSeek，提前定位控件':
+    'Send DeepSeek a screenshot of the selected area when I open the mic, before I speak, to find controls early',
   '当前连接使用明文 HTTP。': ' This connection uses unencrypted HTTP.',
   允许截图并开启桌面控制: 'Allow screenshots and desktop control',
   '允许截图并仅绘制标注（不点击或输入）': 'Allow screenshots and draw annotations only (no clicking or typing)',
@@ -357,7 +382,7 @@ const translations = {
   '例如：每次只执行一步，用中文回答': 'Example: work one step at a time.',
   重置记忆: 'Forget history',
   应用: 'Apply',
-  开启主屏控制: 'Enable desktop',
+  开启桌面控制: 'Enable desktop',
   同意并启用: 'Agree and enable',
   收起: 'Dismiss',
   取消: 'Cancel',
@@ -460,11 +485,26 @@ const translations = {
   '指针已偏移，已取消点击': 'Pointer drifted before click. Cancelled.',
   '缺少无障碍命中复检能力，已取消点击': 'Missing accessibility hit-test verification. Click cancelled.',
   '无障碍目标绑定已失效': 'Accessibility target binding expired.',
+  共享屏幕: 'Display',
+  桌面屏幕: 'Desktop display',
+  目标显示器: 'Target display',
+  移动鼠标即接管: 'Move mouse to take over',
+  '所选显示器不可用，请重新选择屏幕': 'Selected display is unavailable. Please choose a display again.',
+  '所选工作区不属于当前显示器，请重新框选': 'Selected workspace does not match this display. Please select it again.',
+  '显示器已变化，已退出桌面控制，请重新选择屏幕': 'Display changed. Exited desktop control; please select a screen again.',
+  '无法唯一确定所选显示器画面，请重新选择屏幕（不会回退到主屏）':
+    'Could not uniquely identify the selected display source. Please choose a display again (will not fall back to the primary screen).',
+  '无法获取所选显示器画面，请检查录屏权限或重新选择屏幕（不会回退到主屏）':
+    'Could not capture the selected display. Check screen recording access or re-select a display (will not fall back to the primary screen).',
+  '检测到手动输入，已取消点击': 'Manual input detected. Click cancelled.',
+  '检测到鼠标移动，已取消点击': 'Mouse movement detected. Click cancelled.',
 }
 const setupErrors = {
   'Choose a provider.': '请选择服务商',
   'Choose an API protocol.': '请选择 API 协议',
   'Enter a valid API key.': '请输入有效的 API 密钥',
+  'Choose a local Ollama model.': '请改选本机运行的 Ollama 模型。',
+  'Test this local model with an image before saving.': '保存前请先对该本机模型进行图片测试。',
   'Enter a valid model ID.': '请检查模型名称',
   'Use an HTTPS base URL or HTTP with localhost or a private IP address.': '请使用 HTTPS 服务地址。HTTP 仅限本机或内网 IP 地址。',
   'Secure storage is unavailable.': '系统加密存储不可用',

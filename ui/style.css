@@ -1738,7 +1738,7 @@ body:not(.desktop) #status {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-#panelTurbo {
+#panelPolicy {
   font-size: 11.5px;
   font-weight: 600;
   padding: 2px 8px;
@@ -1746,20 +1746,43 @@ body:not(.desktop) #status {
   border: 1px solid var(--line);
   color: var(--muted);
   background: transparent;
+  max-width: 92px;
+  cursor: pointer;
   transition: background 0.14s, color 0.14s, border-color 0.14s;
 }
-#panelTurbo:hover {
-  border-color: #d97706;
-  color: #b45309;
+#panelPolicy:hover {
+  border-color: var(--blue);
+  color: var(--blue);
 }
-#panelTurbo[aria-pressed='true'] {
+#panelPolicy[data-policy='smart'] {
+  border-color: rgba(37, 99, 235, 0.35);
+  color: var(--blue);
+}
+#panelPolicy[data-policy='turbo'] {
   background: #f59e0b;
   border-color: #d97706;
   color: #fff;
 }
-.launchTurbo,
-.turboSetting {
-  color: #b45309;
+.launchPolicy {
+  margin-top: 10px;
+}
+.launchPolicy .between {
+  gap: 8px;
+  align-items: center;
+}
+.launchPolicy label {
+  font-size: 13px;
+  font-weight: 550;
+}
+.launchPolicy select {
+  max-width: 62%;
+  font-size: 12.5px;
+}
+#askPolicyNote {
+  margin: 4px 0 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
 }
 #launchDisclosure,
 #launchError {

@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { devNull } from 'node:os'
 import { join } from 'node:path'
+import { isOllamaCloudModel } from './local-discovery.mjs'
 import { loadConfig } from './config.mjs'
 import { isLoopbackUrl, isPrivateNetworkUrl } from './chat-vision.mjs'
 import { DEFAULT_GEMINI_MODEL, normalizeGeminiModel } from './gemini-vision.mjs'
@@ -54,10 +55,9 @@ function connection(input) {
     const rawModel = input.model == null || (typeof input.model === 'string' && !input.model.trim())
       ? DEFAULT_GEMINI_MODEL
       : input.model
-    const candidate = modelId(rawModel)
     let model
     try {
-      model = normalizeGeminiModel(candidate)
+      model = normalizeGeminiModel(rawModel, token)
     } catch {
       throw Error('Enter a valid model ID.')
     }
@@ -69,6 +69,7 @@ function connection(input) {
     return { provider, token, model, alternate: '', baseUrl: 'https://openrouter.ai/api/v1' }
   }
   if (localProvider) {
+    if (provider === 'ollama' && isOllamaCloudModel(model)) throw Error('Choose a local Ollama model.')
     const url = proxyUrl(input.baseUrl || LOCAL_DEFAULTS[provider])
     if (!isLoopbackUrl(url) && !isPrivateNetworkUrl(url)) throw Error(invalidUrl)
     return { provider, token, model, alternate: '', baseUrl: url }

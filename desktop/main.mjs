@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, toPoint } from '../src/actions.mjs'
-import { checkReplan, checkRisk, confirmListSelection, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, riskReview, routeSpeech } from './dual-brain.mjs'
+import { actionRisk, delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, toPoint } from '../src/actions.mjs'
+import { assessSafetyFloor } from '../src/safety-floor.mjs'
+import { checkReplan, checkRisk, confirmListSelection, createLabelObserver, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, matchObservedLabel, riskReview, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
 import { DuplexPreview } from './duplex-preview.mjs'
 import { speechEvidence, SpeechTurns } from './duplex.mjs'
@@ -27,6 +28,14 @@ import { watchPlanning } from './planning-watch.mjs'
 import { VoiceFlow, awaitingReplacement, literalClicks } from './voice-flow.mjs'
 import { cancelled, unfinished, voiceLabel } from './voice-intent.mjs'
 import { Control } from './control.mjs'
+import {
+  createOverlayCaptureGuard,
+  findDisplayById,
+  listDisplays,
+  resolveDisplay,
+  sameDisplayMetrics,
+  shouldTakeOver,
+} from './virtual-pointer.mjs'
 import { defaultVisionSlot, loadConfig, modelMenu, selectModel } from './config.mjs'
 import { createOcrReader, resolveLabel } from './ocr.mjs'
 import { screenRows, textPlan } from './text-model.mjs'
@@ -101,6 +110,7 @@ let mic = false,
 const requests = new Map()
 const canvasStarts = new WeakMap()
 const decisionScenes = new WeakMap()
+const observedFrames = new WeakMap()
 const executedActions = new WeakMap()
 const send = (op, value) => {
   if (win && !win.isDestroyed()) win.webContents.send('event', op, value)
@@ -134,7 +144,7 @@ function request(op, value, signal) {
 async function image(signal, compact = false) {
   if (control) {
     control.assertDisplay()
-    return snapshot(electron, control, win, session.config.region, signal, compact)
+    return snapshot(electron, control, win, session.config.region, signal, compact, { overlay: overlayCaptureGuard })
   }
   const box = await request('bounds', null, signal)
   const native = await win.webContents.capturePage(box)
@@ -166,7 +176,7 @@ async function observeFrame(task, signal, compact) {
     !task.config.localOcr &&
     (task.flow || task.config.brain === 'dual' || isAxClick(previous))
   const literal = checking && !task.flow && !requiresSave(task.goal) && literalClicks(task)
-  return observeDesktopFrame({
+  const frame = await observeDesktopFrame({
     task,
     signal,
     compact,
@@ -195,7 +205,9 @@ async function observeFrame(task, signal, compact) {
         },
         captureWithMeta: async (sig, cmp) => {
           control.assertDisplay()
-          const meta = await snapshotWithMeta(electron, control, win, session.config.region, sig, cmp)
+          const meta = await snapshotWithMeta(electron, control, win, session.config.region, sig, cmp, {
+            overlay: overlayCaptureGuard,
+          })
           after = performance.now()
           return meta
         },
@@ -232,6 +244,8 @@ async function observeFrame(task, signal, compact) {
       return true
     },
   })
+  if (control && frame) observedFrames.set(task.activity, frame)
+  return frame
 }
 
 const focusToken = () => control && (win.isFocused() ? control.target : control.driver.foreground())
@@ -269,7 +283,7 @@ function recentImage(signal, compact = false, after = -Infinity) {
     : image(signal, compact)
 }
 function startStream(turn) {
-  if (control && session.config.continuous) stream.start(turn, !session.config.localOcr)
+  if (control && session.config.continuous && !session.config.axTree) stream.start(turn, !session.config.localOcr)
 }
 const fingerprint = (value) => digest(JSON.stringify(value))
 
@@ -310,6 +324,15 @@ function prepareSpeech(turn) {
     stage: (stage) => send('voiceStage', stage),
     preview: (a) => (control ? mark(a) : send('voicePreview', a)),
     async read(signal, intent) {
+      // Partial speech only gets local feedback. The committed clause captures
+      // its own frame and AX bindings, even if the spoken label is unchanged.
+      if (settings.axTree) {
+        const result = await getAxCollector()?.snapshot(
+          { pid: focusToken(), area: control.area, panels: [win.getBounds()], display: control.display, budgetMs: 65 },
+          signal,
+        )
+        return result?.observation
+      }
       if (settings.prelocate && intent && !intent.desired) {
         const goal = (intent.gesture === 'mark' ? 'Mark ' : 'Click ') + intent.label
         if (targets.hasCandidate(goal)) {
@@ -441,7 +464,7 @@ async function unitPlan(task, frame, signal) {
   }
   if (unit.gesture === 'click') {
     const raw = frame
-    if (!indexed || task.config.brain === 'dual') frame = tagStep(step, unit, frame)
+    if (!task.config.axTree && (!indexed || task.config.brain === 'dual')) frame = tagStep(step, unit, frame)
     bindReview(step, task.config.fastDecision ? raw : frame, signal, frame)
   }
   if (indexed) return flow.issueWhenReady(unit, [indexed], signal)
@@ -463,6 +486,15 @@ async function decisionScene(task, frame, signal, tagged = false) {
   const readSignal = shouldRead && AbortSignal.any([signal, AbortSignal.timeout(700)])
   const labels = shouldRead ? await ocr.scan(frame, readSignal, config.ocrLang).catch(() => null) : null
   signal.throwIfAborted()
+  const focusedApp = control ? (() => {
+    try {
+      const token = focusToken()
+      const name = token == null ? null : control.driver.focusName?.(token)
+      return typeof name === 'string' && name.trim() && name.trim() !== String(token).trim() ? name.trim() : null
+    } catch {
+      return null
+    }
+  })() : null
   const state = controls ? {
     theme: controls.themeLabel,
     themeNames: paletteNames[controls.selected],
@@ -471,6 +503,7 @@ async function decisionScene(task, frame, signal, tagged = false) {
     hasAnnotations: controls.hasAnnotations,
     focusedTarget: controls.focusedTarget,
   } : {
+    ...(focusedApp && { focusedApp }),
     ...((save || labels?.length && task.distantChange) && {
       ocrRows: screenRows(labels ?? []).map((row) => row.map(([, text]) => text)),
     }),
@@ -555,6 +588,7 @@ const host = {
     currentDraft(task)?.cancel()
     task.flow?.discardProposal()
     decisionScenes.delete(task.activity)
+    observedFrames.delete(task.activity)
     if (stream.active) stream.invalidate()
     mark({ name: 'clearPreview' })
   },
@@ -565,7 +599,11 @@ const host = {
     return resolveLabel(command, labels)
   },
   previewAnnotation(a) {
-    if (control) mark(a)
+    if (!control) return
+    mark(a)
+    if (a?.x != null && a.name !== 'pointer') {
+      mark({ name: 'pointer', state: 'aim', x: a.x, y: a.y, preview: true })
+    }
   },
   clearPreview() {
     mark({ name: 'clearPreview' })
@@ -600,21 +638,51 @@ const host = {
     }
     throw new StalePlan('target')
   },
+  observeLabel: createLabelObserver(observedFrames, (frame, signal) => ocr.scan(frame, signal, config.ocrLang)),
   async assessAction(a, task, signal, groupKeyboard) {
-    const scene = decisionScenes.get(task.activity)
+    let scene = decisionScenes.get(task.activity)
     if (!scene) throw Error('没有当前界面，已取消操作')
-    if (a.name === 'click' && !a[ocrTarget] && scene.labels?.length) {
-      const matching = scene.labels.filter((b) =>
-        Math.abs(a.x - b.x) <= b.width / 2 && Math.abs(a.y - b.y) <= b.height / 2,
-      )
-      if (matching.length === 1) a[observedLabel] = matching[0].text
+    if (control && task.inputAt != null && scene.capturedAfter !== task.inputAt) {
+      const freshFrame = await recentImage(signal, true, task.inputAt)
+      signal.throwIfAborted()
+      scene = await decisionScene(task, freshFrame, signal)
+      signal.throwIfAborted()
+      scene.capturedAfter = task.inputAt
+      decisionScenes.set(task.activity, scene)
     }
-    const risk = await (task.reviewer?.preparedRisk?.(a, scene) ??
-      checkRisk(fastDecider, { action: a, scene, signal, activity: task.activity }))
+    if (a.name === 'click' && !a[ocrTarget] && scene.labels?.length) {
+      const matched = matchObservedLabel(a, scene.labels)
+      if (matched) a[observedLabel] = matched
+    }
+    const appName = scene.state?.focusedApp ?? (task.focus != null ? host.focusName(task.focus) : null) ?? null
+    const controlLabel =
+      a[ocrTarget] ??
+      a[observedLabel] ??
+      scene.state?.focusedTarget ??
+      (task.verifiedTarget?.focus != null && task.verifiedTarget.focus === task.focus ? task.verifiedTarget.label : null) ??
+      null
+    const localFloor = assessSafetyFloor(a, {
+      focusName: appName,
+      observedLabel: a[observedLabel],
+      ocrTarget: a[ocrTarget],
+      controlLabel,
+    })
+    const risk = localFloor.blocked
+      ? 'needs_review'
+      : await (task.reviewer?.preparedRisk?.(a, scene) ??
+          checkRisk(fastDecider, {
+            action: a,
+            scene,
+            signal,
+            activity: task.activity,
+            focusName: appName,
+            control: controlLabel,
+          }))
     signal.throwIfAborted()
+    Object.defineProperty(a, actionRisk, { value: risk, enumerable: false, configurable: true })
     const reason = riskReview(a, risk, fastProvider.name, groupKeyboard)
     if (reason) a.review = reason
-    if (a.name === 'click' && risk === 'low') a[lowRiskClick] = true
+    if (a.name === 'click' && risk === 'low' && !localFloor.blocked) a[lowRiskClick] = true
     return a
   },
   async revalidatePlan(a, task, signal) {
@@ -665,12 +733,10 @@ const host = {
       } else await flow.wait(signal)
       if (flow.finalText) task.useGoal(flow.finalText)
       if (flow.tail) {
-        task = {
-          ...task,
-          goal: flow.tail.goal,
-          history: task.history.slice(flow.tail.offset),
-          rounds: task.rounds - flow.tail.offset,
-        }
+        // Keep the live axContext getter until observeFrame registers this frame.
+        task.goal = flow.tail.goal
+        task.history = task.history.slice(flow.tail.offset)
+        task.rounds -= flow.tail.offset
       }
     }
     const started = performance.now()
@@ -812,7 +878,7 @@ const host = {
         return indexed.name === 'mark' ? [indexed, { name: 'done', text: '已标注' }] : [indexed]
       }
     }
-    if (draft?.route === 'vision') {
+    if (draft?.route === 'vision' && !(control && task.config.axTree)) {
       const controls = control ? undefined : await request('controls', null, signal)
       const prepared = await draft.match(task.goal, { id: digest(frame), controls }, signal)
       signal.throwIfAborted()
@@ -862,7 +928,7 @@ const host = {
     timing(a.name, started)
   },
   preview(a) {
-    if (a.x != null)
+    if (a.x != null) {
       mark({
         name: 'mark',
         x: a.x,
@@ -874,6 +940,8 @@ const host = {
         label: '待确认',
         preview: true,
       })
+      mark({ name: 'pointer', state: 'aim', x: a.x, y: a.y, preview: true })
+    }
   },
   cancel() {
     session.task?.flow?.cancel()
@@ -900,7 +968,24 @@ const session = new Session(host, (state) => {
   )
 })
 
+const overlayCaptureGuard = createOverlayCaptureGuard({
+  isAlive: () => Boolean(overlay && !overlay.isDestroyed()),
+  clearPointer: () => mark({ name: 'pointer', state: 'clear', preview: true }),
+  hideWindow() {
+    overlay.webContents.send('mark', { name: 'overlayVisibility', hidden: true })
+    overlay.setOpacity?.(0)
+    overlay.hide?.()
+  },
+  restoreWindow() {
+    overlay.webContents.send('mark', { name: 'overlayVisibility', hidden: false })
+    overlay.setOpacity?.(1)
+    overlay.showInactive?.()
+  },
+})
+
 function mark(a) {
+  if (!a || typeof a !== 'object') return
+  overlayCaptureGuard.noteMark(a)
   if (overlay && !overlay.isDestroyed()) overlay.webContents.send('mark', a)
 }
 
@@ -1078,6 +1163,7 @@ function dispose() {
   control = null
   if (overlay && !overlay.isDestroyed()) overlay.destroy()
   overlay = null
+  overlayCaptureGuard.reset()
 }
 
 function closeSession() {
@@ -1098,11 +1184,12 @@ function fault(reason) {
   send('error', reason)
 }
 
-async function chooseRegion(language) {
+async function chooseRegion(options) {
   if (selecting) return
   stopMic()
   session.takeOver()
-  const display = screen.getPrimaryDisplay()
+  const request = typeof options === 'string' ? { language: options } : (options ?? {})
+  const display = resolveDisplay(screen, request.displayId ?? null)
   const picker = (selecting = new BrowserWindow({
     ...display.bounds,
     frame: false,
@@ -1115,20 +1202,24 @@ async function chooseRegion(language) {
     webPreferences: prefs('picker.cjs'),
   }))
   restrict(picker)
+  picker.setBounds(display.bounds)
   picker.setAlwaysOnTop(true, 'screen-saver')
-  const lang = language === 'zh' ? 'zh' : 'en'
+  const lang = request.language === 'zh' ? 'zh' : 'en'
   const result = Promise.withResolvers()
   function onSelect(event, region) {
     if (event.sender !== picker.webContents || event.senderFrame !== picker.webContents.mainFrame) return
-    if (region && screen.getPrimaryDisplay().id === display.id) {
+    const current = findDisplayById(screen, display.id)
+    if (region && sameDisplayMetrics(current, display)) {
       try {
-        viewport(display.bounds, region)
+        viewport(current.bounds, region)
         result.resolve({
           ...region,
-          displayId: display.id,
-          scale: display.scaleFactor,
-          screenWidth: display.bounds.width,
-          screenHeight: display.bounds.height,
+          displayId: current.id,
+          scale: current.scaleFactor,
+          screenWidth: current.bounds.width,
+          screenHeight: current.bounds.height,
+          screenX: current.bounds.x,
+          screenY: current.bounds.y,
         })
       } catch {
         result.resolve(null)
@@ -1145,9 +1236,11 @@ async function chooseRegion(language) {
   })
   picker.webContents.on('render-process-gone', () => picker.destroy())
   try {
-    await picker.loadFile(join(root, 'ui/select.html'), { query: { lang } })
+    const query = { lang, ...(request.label ? { display: String(request.label).slice(0, 80) } : {}) }
+    await picker.loadFile(join(root, 'ui/select.html'), { query })
     if (!picker.isDestroyed()) {
       win.hide()
+      picker.setBounds(display.bounds)
       picker.show()
       picker.focus()
     }
@@ -1167,8 +1260,8 @@ async function dodgePanelFor(a, signal) {
   await delay(70, signal)
 }
 
-function positionPanel(height) {
-  const { workArea } = screen.getPrimaryDisplay()
+function positionPanel(height, display = control?.display ?? screen.getPrimaryDisplay()) {
+  const { workArea } = display
   const width = Math.min(510, workArea.width)
   win.setMinimumSize(300, 60)
   win.setResizable(false)
@@ -1184,7 +1277,7 @@ function positionPanel(height) {
 
 function makePanel() {
   standby = false
-  positionPanel(144)
+  positionPanel(144, control.display)
   overlay = new BrowserWindow({
     ...control.area,
     frame: false,
@@ -1197,10 +1290,19 @@ function makePanel() {
     webPreferences: prefs('overlay.cjs'),
   })
   restrict(overlay)
+  overlay.setBounds(control.area)
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    overlay.setContentProtection?.(true)
+  }
   overlay.setIgnoreMouseEvents(true, { forward: true })
   overlay.setAlwaysOnTop(true, 'pop-up-menu')
   overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-  overlay.loadFile(join(root, 'ui/overlay.html')).then(() => overlay?.showInactive())
+  overlay.loadFile(join(root, 'ui/overlay.html')).then(() => {
+    if (overlay && !overlay.isDestroyed()) {
+      overlay.setBounds(control.area)
+      overlay.showInactive()
+    }
+  })
 }
 
 function makeStudio() {
@@ -1223,23 +1325,30 @@ function makeStudio() {
 async function configure(options, notify = true) {
   const settings = configureExecution(options, config, deciders, app.isPackaged)
   const { region } = settings
+  const targetDisplay = settings.desktop
+    ? resolveDisplay(screen, settings.displayId ?? region?.displayId ?? null)
+    : null
+  if (targetDisplay) settings.displayId = targetDisplay.id
   if (region) {
-    const d = screen.getPrimaryDisplay()
     if (
-      d.id !== region.displayId ||
-      d.scaleFactor !== region.scale ||
-      d.bounds.width !== region.screenWidth ||
-      d.bounds.height !== region.screenHeight
+      String(targetDisplay.id) !== String(region.displayId) ||
+      targetDisplay.scaleFactor !== region.scale ||
+      targetDisplay.bounds.width !== region.screenWidth ||
+      targetDisplay.bounds.height !== region.screenHeight ||
+      (region.screenX != null && targetDisplay.bounds.x !== region.screenX) ||
+      (region.screenY != null && targetDisplay.bounds.y !== region.screenY)
     )
       throw Error('请重新框选屏幕区域')
-    viewport(d.bounds, region)
+    viewport(targetDisplay.bounds, region)
   }
   const wasDesktop = !!control
   dispose()
   try {
     if (settings.desktop) {
       control = new Control(electron, win, {
+        displayId: targetDisplay.id,
         region,
+        timing,
         overlay: mark,
         locate: host.locate,
         focus: (id) => session.observeFocus(id),
@@ -1249,21 +1358,23 @@ async function configure(options, notify = true) {
             session.escape()
           }
         },
-        user: ({ onPanel, changedFocus, moved }) => {
-          // The OS is opening an explicit URL. There is no pending pointer or
-          // keyboard input for physical mouse movement to take over.
-          if (session.task?.navigation) return
-          // Ignore trackpad micro-jitter and in-panel cursor movement while only
-          // waiting for the model (no cursor or keyboard input is executing yet).
-          if (session.state.phase === 'thinking' && !changedFocus && (onPanel || (moved ?? Infinity) <= 4)) return
+        user: ({ onPanel, changedFocus, duringInput, jitter }) => {
           if (
-            session.state.phase !== 'review' ||
-            changedFocus ||
-            (session.state.countdownMs > 0 && !onPanel)
-          ) {
-            if (!onPanel && (changedFocus || turns.acoustic || (turns.current && !turns.current.committed))) supersedeSpeech()
-            session.takeOver()
-          }
+            !shouldTakeOver({
+              phase: session.state.phase,
+              countdownMs: session.state.countdownMs,
+              navigation: Boolean(session.task?.navigation),
+              moveTakeover: Boolean(session.config.moveTakeover),
+              onPanel,
+              changedFocus,
+              duringInput,
+              jitter,
+            })
+          )
+            return
+          if (!onPanel && (changedFocus || turns.acoustic || (turns.current && !turns.current.committed)))
+            supersedeSpeech()
+          session.takeOver()
         },
         fault: (reason) => {
           closeSession()
@@ -1355,6 +1466,7 @@ function capabilities() {
     hotkey: shortcut,
     voiceHotkey: voiceShortcut,
     platform: process.platform,
+    displays: listDisplays(screen),
     axTree: {
       supported: axSupported,
       disabledByEnv: process.env.SKYDIVE_AX_TREE === '0',
@@ -1365,6 +1477,10 @@ function capabilities() {
 
 function register() {
   let probing = false
+  let verifiedLocal = null
+  // Bind a successful image test to this exact connection without retaining the key.
+  const localProbeId = ({ provider, baseUrl, model, token }) =>
+    digest(JSON.stringify([provider, baseUrl, model, token]))
   let discovering = null
   const valid = (e) =>
     !win.isDestroyed() &&
@@ -1458,7 +1574,12 @@ function register() {
           if (probing) return 'busy'
           probing = true
           try {
-            return await probeConnection(data)
+            verifiedLocal = null
+            const code = await probeConnection(data)
+            if (code === 'vision' && (data.provider === 'ollama' || data.provider === 'lmstudio')) {
+              verifiedLocal = localProbeId(data)
+            }
+            return code
           } finally {
             probing = false
           }
@@ -1466,6 +1587,9 @@ function register() {
         case 'unlockConnection':
         case 'clearConnection':
           if (control || selecting) throw Error('请先退出桌面控制')
+          if (op === 'saveConnection' && (data.provider === 'ollama' || data.provider === 'lmstudio') &&
+              verifiedLocal !== localProbeId(data)) throw Error('Test this local model with an image before saving.')
+          verifiedLocal = null
           if (op === 'saveConnection') setup.save(data)
           else if (op === 'unlockConnection') setup.unlock()
           else setup.clear()
@@ -1496,11 +1620,13 @@ function register() {
             }
           }
           return capabilities()
+        case 'displays':
+          return listDisplays(screen)
         case 'selectRegion':
           return await chooseRegion(data)
         case 'layout':
           if ((control || standby) && Number.isFinite(data)) {
-            const area = screen.getPrimaryDisplay().workArea
+            const area = (control?.display ?? screen.getPrimaryDisplay()).workArea
             const bounds = win.getBounds()
             const height = Math.min(area.height, Math.max(82, Math.ceil(data)))
             if (height !== bounds.height)
@@ -1658,10 +1784,14 @@ else app.whenReady().then(async () => {
   app.on('activate', () => revealWindow(win))
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) {
     screen.on(event, (_event, _display, metrics) => {
+      send('displays', listDisplays(screen))
       // The menu bar and Dock can change the work area without changing capture coordinates.
       if (metrics?.length === 1 && metrics[0] === 'workArea') return
       selecting?.destroy()
-      if (control) closeSession()
+      if (control) {
+        closeSession()
+        send('error', '显示器已变化，已退出桌面控制，请重新选择屏幕')
+      }
     })
   }
   electron.powerMonitor.on('suspend', () => {
@@ -1682,7 +1812,9 @@ else app.whenReady().then(async () => {
         status: () => ({ desktop: !!control, guide: session.config.guide, phase: session.state.phase }),
         observe: (signal) => {
           if (!control) throw Error('请先开启桌面控制或桌面标注')
-          return snapshot(electron, control, win, session.config.region, signal)
+          return snapshot(electron, control, win, session.config.region, signal, false, {
+            overlay: overlayCaptureGuard,
+          })
         },
         annotate: (a) => {
           if (!control || !overlay || overlay.isDestroyed()) throw Error('请先开启桌面控制或桌面标注')

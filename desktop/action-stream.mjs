@@ -266,6 +266,13 @@ function gemini(plan) {
     const candidate = event.candidates[0]
     if (!candidate || typeof candidate !== 'object') invalid()
     if (candidate.index != null && candidate.index !== 0) invalid()
+    // A rejected event may still contain a complete action. Never preview it.
+    const reason = candidate.finishReason
+    const pending = !reason || reason === 'FINISH_REASON_UNSPECIFIED'
+    if (GEMINI_SAFETY_REASONS.has(reason)) {
+      throw new StreamError('Gemini 响应被安全策略拦截，已停止')
+    }
+    if (!pending && reason !== 'STOP') invalid({ truncated: reason === 'MAX_TOKENS' })
     const parts = candidate.content?.parts
     if (parts != null) {
       if (!Array.isArray(parts)) invalid()
@@ -279,12 +286,7 @@ function gemini(plan) {
         }
       }
     }
-    const reason = candidate.finishReason
-    if (reason == null || reason === '' || reason === 'FINISH_REASON_UNSPECIFIED') return
-    if (GEMINI_SAFETY_REASONS.has(reason)) {
-      throw new StreamError('Gemini 响应被安全策略拦截，已停止')
-    }
-    if (reason !== 'STOP') invalid({ truncated: reason === 'MAX_TOKENS' })
+    if (pending) return
     finished = true
     const text = plan.complete()
     return {

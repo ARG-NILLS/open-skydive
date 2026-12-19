@@ -226,6 +226,18 @@ test('Gemini probes the official generateContent endpoint with x-goog-api-key an
     })
   }
   assert.equal(await probeConnection(input, { send }), 'vision')
+  for (const finishReason of [undefined, '', 'FINISH_REASON_UNSPECIFIED', 'SAFETY', 'MAX_TOKENS']) {
+    const unfinished = async () => Response.json({
+      candidates: [{ finishReason, content: { parts: [{ text: '{"color":"blue"}' }] } }],
+    })
+    assert.equal(await probeConnection(input, { send: unfinished }), 'invalid')
+  }
+  let sent = false
+  await assert.rejects(
+    probeConnection({ ...input, model: 'models/' + input.token }, { send: () => { sent = true } }),
+    /model ID/,
+  )
+  assert.equal(sent, false)
   // Non-2.5-flash Gemini models must not send thinkingConfig (avoids 400 on gemini-2.5-pro / gemini-2.0-flash).
   for (const model of ['gemini-2.5-pro', 'gemini-2.0-flash']) {
     let seenConfig
@@ -236,7 +248,7 @@ test('Gemini probes the official generateContent endpoint with x-goog-api-key an
           send: async (_url, init) => {
             seenConfig = JSON.parse(init.body).generationConfig
             return Response.json({
-              candidates: [{ finishReason: 'FINISH_REASON_UNSPECIFIED', content: { parts: [{ text: '{"color":"blue"}' }] } }],
+              candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"color":"blue"}' }] } }],
             })
           },
         },

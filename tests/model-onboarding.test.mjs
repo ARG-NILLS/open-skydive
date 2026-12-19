@@ -13,7 +13,7 @@ import {
   LOCAL_SERVICES,
   rankLocalModels,
 } from '../desktop/local-discovery.mjs'
-import { loadConfig, selectModel } from '../desktop/config.mjs'
+import { loadConfig, modelMenu, selectModel } from '../desktop/config.mjs'
 import { draftConfig } from '../desktop/setup.mjs'
 import { buildDeciders, configureExecution } from '../desktop/decision-provider.mjs'
 import { nativePlanner } from '../desktop/native-route.mjs'
@@ -87,6 +87,10 @@ test('local discovery probes only literal loopback endpoints with redirect:error
             { name: 'llama3.2:latest', details: { family: 'llama', families: ['llama'] } },
             { name: 'qwen2.5vl:7b', details: { family: 'qwen25vl', families: ['qwen25vl', 'clip'] } },
             { name: 'bad model id with spaces' },
+            { name: 'qwen3-vl:235b-cloud' },
+            { name: 'qwen3-vl:cloud' },
+            { name: 'my-vision:latest', remote_host: 'https://ollama.com', remote_model: 'qwen3-vl:235b' },
+            { name: 'renamed:latest', remote_model: 'qwen3-vl:235b' },
             { name: 'llava:13b', details: { family: 'llama', families: ['llama', 'clip'] } },
           ],
         })
@@ -206,6 +210,31 @@ test('local discovery rejects redirects, oversized responses, slow hangs, and em
     ]).map((m) => m.id),
     ['qwen2.5vl:7b', 'llava:7b', 'zeta-text'],
   )
+})
+
+test('environment profiles do not expose Gemini keys or label cloud models as local', () => {
+  const key = 'AIzaSyntheticFixtureOnly'
+  for (const model of [key, 'models/' + key]) {
+    const config = loadConfig(devNull, {
+      GEMINI_API_KEY: key, GEMINI_MODEL: model,
+      CHAT_BASE_URL: 'http://127.0.0.1:11434/v1', CHAT_MODEL: 'qwen3-vl:235b-cloud',
+    })
+    const menu = modelMenu(config)
+    assert.equal(menu.gemini, undefined)
+    assert.equal(JSON.stringify(menu).includes(key), false)
+    assert.equal(config.geminiModel.includes(key), false)
+    assert.equal(menu.chat.local, false)
+    assert.equal(menu.chat.ollamaCloud, true)
+  }
+  const valid = loadConfig(devNull, { GEMINI_API_KEY: key, GEMINI_MODEL: 'models/gemini-2.5-pro' })
+  assert.equal(modelMenu(valid).gemini.model, 'gemini-2.5-pro')
+})
+
+test('manual Ollama setup cannot reintroduce cloud tags omitted from discovery', () => {
+  for (const model of ['qwen3-vl:235b-cloud', 'qwen3-vl:cloud', 'vision-cloud:latest']) {
+    assert.throws(() => draftConfig({ provider: 'ollama', model }), /local Ollama model/)
+  }
+  assert.equal(draftConfig({ provider: 'ollama', model: 'qwen3-vl:8b' }).chatModel, 'qwen3-vl:8b')
 })
 
 test('pure local single-brain mode never falls back to cloud services when local server fails', async (t) => {

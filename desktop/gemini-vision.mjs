@@ -13,9 +13,9 @@ export const GEMINI_SAFETY_REASONS = new Set([
   'IMAGE_SAFETY',
 ])
 
-export function normalizeGeminiModel(value) {
+export function normalizeGeminiModel(value, key) {
   const raw = typeof value === 'string' ? value.trim().replace(/^models\//i, '') : ''
-  if (!raw || !/^[a-z0-9][a-z0-9._-]{0,127}$/i.test(raw)) throw Error('Gemini 模型名称无效')
+  if (!raw || raw === key || !/^[a-z0-9][a-z0-9._-]{0,127}$/i.test(raw)) throw Error('Gemini 模型名称无效')
   return raw
 }
 
@@ -44,11 +44,10 @@ export function extractGeminiText(data) {
   const candidate = Array.isArray(data?.candidates) && data.candidates.length === 1 ? data.candidates[0] : null
   if (!candidate) throw Error('Gemini 没有完成响应，已停止')
   const reason = candidate.finishReason
-  const unfinished = !reason || reason === 'FINISH_REASON_UNSPECIFIED'
-  if (!unfinished && GEMINI_SAFETY_REASONS.has(reason)) {
+  if (GEMINI_SAFETY_REASONS.has(reason)) {
     throw Error('Gemini 响应被安全策略拦截，已停止')
   }
-  if (!unfinished && reason !== 'STOP') {
+  if (reason !== 'STOP') {
     throw Error('Gemini 没有完成响应，已停止')
   }
   const parts = candidate.content?.parts
@@ -72,7 +71,7 @@ export async function planGemini(provider, task, image, signal, send = fetch) {
   signal?.throwIfAborted()
   const key = provider?.geminiKey?.trim()
   if (!key) throw Error('未配置 Gemini API 密钥')
-  const model = normalizeGeminiModel(provider.model === undefined ? DEFAULT_GEMINI_MODEL : provider.model)
+  const model = normalizeGeminiModel(provider.model === undefined ? DEFAULT_GEMINI_MODEL : provider.model, key)
   const { mimeType, data: imgData } = splitImage(image)
   const shortReview = Boolean(task.reviewing || task.verifyingGoal)
   const body = {
