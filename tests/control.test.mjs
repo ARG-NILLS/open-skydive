@@ -66,6 +66,28 @@ function harness(t, overrides = {}) {
   return { state, control, driver }
 }
 
+test('panel movement uses the latest pointer for scrolling and never injects input or draws an overlay', async (t) => {
+  const { state, control } = harness(t, { panel: {
+    isDestroyed: () => false,
+    setPosition(x, y) {
+      state.panelBounds = { ...state.panelBounds, x, y }
+      state.events.push(['panel', x, y])
+    },
+  } })
+  control.display.workArea = control.display.bounds
+  const signal = new AbortController().signal
+  const run = async (a) => {
+    await control.dodgePanelFor(a, signal)
+    await control.perform(a, { speed: 'fast' }, signal)
+  }
+  state.sample = { ...state.sample, x: 510, y: 40 }
+  await run({ name: 'scroll', dy: -320 })
+  assert.deepEqual(state.events.filter(([kind]) => kind !== 'overlay'), [['panel', 784, 14], ['wheel', -320]])
+  state.events.length = 0
+  await run({ name: 'movePanel', corner: 'bottom-left' })
+  assert.deepEqual(state.events, [['panel', 16, 904]])
+})
+
 test('Control observes focus loss without treating panel focus as a new target', (t) => {
   const seen = []
   const { control, state } = harness(t, { callbacks: { focus: (id) => seen.push(id) } })

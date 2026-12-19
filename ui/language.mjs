@@ -3,6 +3,13 @@ const requested =
 export const en = !requested.toLowerCase().startsWith('zh')
 
 const translations = {
+  移动控制条: 'Move panel',
+  移动控制条到左上角: 'Move panel to top left',
+  移动控制条到右上角: 'Move panel to top right',
+  移动控制条到左下角: 'Move panel to bottom left',
+  移动控制条到右下角: 'Move panel to bottom right',
+  只能在桌面模式下移动控制条: 'The panel can only be moved in desktop mode.',
+  移动控制条后请重新观察屏幕再提交动作: 'Observe the screen again after moving the panel before submitting more actions.',
   启动引导: 'Getting started',
   欢迎使用: 'Welcome to',
   '说一句话，或输入一条指令，让电脑跟上你的想法。': 'Speak or type a command to guide your desktop.',

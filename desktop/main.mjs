@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { actionRisk, delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, toPoint, visibleOnly } from '../src/actions.mjs'
+import { actionRisk, delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, visibleOnly } from '../src/actions.mjs'
 import { assessSafetyFloor } from '../src/safety-floor.mjs'
 import { checkReplan, checkRisk, confirmListSelection, createLabelObserver, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, matchObservedLabel, riskReview, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
@@ -19,12 +19,12 @@ import { cancelCodexLogin, closeCodexRuntime, readCodexStatus, startCodexLogin }
 import { discoverLocalModels } from './local-discovery.mjs'
 import { SpeechPool } from './speech-pool.mjs'
 import electron from 'electron'
-import { clearPanelPosition, viewport } from '../src/viewport.mjs'
+import { viewport } from '../src/viewport.mjs'
 import { createVoiceTest } from '../src/voice-test.mjs'
 import { canvasGoal, canvasGoalMet, paletteNames } from '../src/canvas-state.mjs'
 import { Session, defaults } from '../src/session.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
-import { snapshot, snapshotWithMeta, visualEvidence, compareEvidence, inspectTarget, isTargetStable, selectionPanels, revalidateAction } from './capture.mjs'
+import { snapshot, snapshotWithMeta, visualEvidence, compareEvidence, inspectTarget, isTargetStable, selectionPanels, revalidateAction, targetPadding } from './capture.mjs'
 import { captureDesktopSample, createAxCollector, observeDesktopFrame } from './ax.mjs'
 import { VisualStream } from './visual-stream.mjs'
 import { watchPlanning } from './planning-watch.mjs'
@@ -672,7 +672,7 @@ const host = {
   },
   async recheck(before, a, signal, compact) {
     mark({ name: 'clearPreview' })
-    await dodgePanelFor(a, signal)
+    await control?.dodgePanelFor(a, signal, targetPadding(control.area, before))
     // Approval may have been open for minutes. Clear the overlay, acquire
     // a fresh frame after approval, and fail closed if the target moved.
     // Do not start a new video stream underneath the approval marker.
@@ -746,6 +746,7 @@ const host = {
     if (!planned?.evidence) return false
     const verifyTarget = !!control && ['click', 'doubleClick', 'rightClick'].includes(a.name)
     mark({ name: 'clearPreview' })
+    if (verifyTarget) await control.dodgePanelFor(a, signal, targetPadding(control.area, planned.evidence))
     return revalidateAction({
       planned, action: a, signal, verifyTarget,
       settle: verifyTarget ? [40, 115, 160] : [0],
@@ -963,7 +964,7 @@ const host = {
     if (cfg.desktop) {
       if (!control) throw Error('桌面控制已退出')
       mark({ name: 'clearPreview' })
-      await dodgePanelFor(a, signal)
+      await control.dodgePanelFor(a, signal)
       await control.perform(a, cfg, signal, assertFocus, beforePress, verifyAx)
       if (cfg.mode === 'vision' && !cfg.guide && !session.task?.voice && !session.task?.flow) {
         const settleMs =
@@ -1654,16 +1655,6 @@ async function chooseRegion(options) {
   } finally {
     if (!picker.isDestroyed()) picker.destroy()
   }
-}
-
-async function dodgePanelFor(a, signal) {
-  if (!control || !win || win.isDestroyed() || a.x == null || isAxClick(a)) return
-  const points = [toPoint(a, control.area)]
-  if (a.x2 != null) points.push(toPoint({ x: a.x2, y: a.y2 }, control.area))
-  const next = clearPanelPosition(win.getBounds(), points, control.display.workArea)
-  if (!next) return
-  win.setPosition(next.x, next.y)
-  await delay(70, signal)
 }
 
 function positionPanel(height, display = control?.display ?? screen.getPrimaryDisplay()) {

@@ -77,12 +77,24 @@ function distance(a, b) {
   )
 }
 
+const targetRadius = (width, height) => Math.max(4, Math.round(Math.min(width, height) * 0.04))
+
+// Convert the verification patch, rounding allowance and the four-pixel
+// capture mask border back to the display's coordinate system.
+export function targetPadding(area, evidence) {
+  const { width, height, sourceWidth, sourceHeight } = evidence
+  const radius = targetRadius(width, height) + 1
+  const patch = radius * Math.max(area.width / width, area.height / height)
+  const border = 4 * Math.max(area.width / sourceWidth, area.height / sourceHeight)
+  return Math.max(10, Math.ceil(patch + border))
+}
+
 function targetArea({ width, height }, action) {
   const { x, y } = action ?? {}
   if (![x, y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1000)) return null
   const cx = Math.round((x * (width - 1)) / 1000)
   const cy = Math.round((y * (height - 1)) / 1000)
-  const radius = Math.max(4, Math.round(Math.min(width, height) * 0.04))
+  const radius = targetRadius(width, height)
   return {
     left: Math.max(0, cx - radius),
     right: Math.min(width - 1, cx + radius),

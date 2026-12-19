@@ -318,6 +318,10 @@ function oneInteraction(batch) {
 // Share the same validation for ordinary JSON and a completed stream suffix.
 function modelBatch(batch, adaptive, before, frame, allowUnchanged = false) {
   if (batch.slice(0, -1).some((a) => a.name === 'done')) throw Error('结束动作必须排在最后')
+  // Moving the mask invalidates the rest of the frame, even for guide-only
+  // annotations and planners that do not use adaptive input batching.
+  const panel = batch.findIndex((a) => a.name === 'movePanel')
+  if (panel >= 0) batch = batch.slice(0, panel + 1)
   // An input must be observed before a completion claim can be trusted.
   if (batch.at(-1)?.name === 'done' && batch.some(isInput)) batch.pop()
   const firstAx = batch.findIndex(isAxClick)
@@ -938,6 +942,8 @@ export class Session {
       throw Error('结束动作必须排在最后')
     }
     if (validated.at(-1).name !== 'done') validated.push({ name: 'done', text: '已完成' })
+    if (validated.slice(0, -2).some((a) => a.name === 'movePanel'))
+      throw Error('移动控制条后请重新观察屏幕再提交动作')
     return this.#startExternal(validated, goal, onAccepted)
   }
 
@@ -1132,6 +1138,7 @@ export class Session {
         signal.throwIfAborted()
         if (a.name !== task.pending[0].gesture) throw Error('文字定位结果无效')
       }
+      if (a.name === 'movePanel' && !cfg.desktop) throw Error('只能在桌面模式下移动控制条')
       if (cfg.guide && !visibleOnly.has(a.name)) throw Error('仅标注模式下不能操作界面，请改用“圈出”或“指出”')
       if (!task.local) checkModelStep(task, a, cfg)
       if (a.name === 'done') {
@@ -1359,7 +1366,7 @@ export class Session {
           clicks.has(a.name) &&
           this.host.recheck &&
           (review || decision.policy === 'smart' || decision.policy === 'turbo'))
-      if (task.turn && a.name !== 'wait') {
+      if (task.turn && a.name !== 'wait' && a.name !== 'movePanel') {
         if (!cfg.fastDecision || !isInput(a)) await task.turn.check(a)
         signal.throwIfAborted()
         task.turn.preview = !!(review && a.x != null && this.host.preview)
@@ -1397,9 +1404,14 @@ export class Session {
       } else if (crossCheck) await untilAbort(verifyTarget(), signal)
       signal.throwIfAborted()
       if (review || crossCheck) task.reviewer = null
-      // A wait is also a boundary. Do not take a subsequent click from
+      // A wait or panel move is also a boundary. Do not take a subsequent click from
       // the old frame just because the two actions arrived separately.
-      if (task.turn && (!visibleOnly.has(a.name) || (a.name === 'wait' && task.turn.streaming))) {
+      if (
+        task.turn &&
+        (!visibleOnly.has(a.name) ||
+          a.name === 'movePanel' ||
+          (a.name === 'wait' && task.turn.streaming))
+      ) {
         const suffix = await task.turn.finish()
         signal.throwIfAborted()
         if (suffix) {
@@ -1409,7 +1421,9 @@ export class Session {
           signature = batchSignature(task, cfg)
         }
         if (axClick && !resolveAxBinding(a, task.axContext)) throw new StalePlan('ax')
-        if (a.name !== 'wait') {
+        if (a.name === 'movePanel') {
+          task.turn.stopWatching()
+        } else if (a.name !== 'wait') {
           // The approval badge masks the point. Remove it before looking
           // there again. The native click checks below already do this and
           // wait for the compositor, so avoid a duplicate acquisition.
@@ -1603,9 +1617,10 @@ export class Session {
         task.live.inputStarted = false
         task.live.executedActions = task.history.slice()
       }
-      // An explicit wait already settled the screen for the next observation.
+      // An explicit wait or panel move already settled the screen for the next observation.
       if (
         a.name !== 'wait' &&
+        a.name !== 'movePanel' &&
         ((!task.local && !task.pending.length && !(task.adaptive && isInput(a))) ||
           task.pending[0]?.name === 'locate')
       ) {

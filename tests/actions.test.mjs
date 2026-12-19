@@ -158,6 +158,12 @@ test('scroll, mark, needsReview, describe and toPoint handle boundary values', (
   assert.equal(describe({ name: 'scroll', dy: 100, dx: 200 }), '向下向右滚动')
   assert.deepEqual(action({ name: 'key', key: 'shift+enter' }), { name: 'key', key: 'shift+enter' })
   assert.deepEqual(action({ name: 'key', key: 'primary+x' }), { name: 'key', key: 'primary+x' })
+  assert.deepEqual(action({ name: 'movePanel' }), { name: 'movePanel' })
+  assert.deepEqual(action({ name: 'movePanel', corner: 'bottom-left' }), { name: 'movePanel', corner: 'bottom-left' })
+  assert.throws(() => action({ name: 'movePanel', corner: 'center' }), /动作格式无效/)
+  assert.equal(describe({ name: 'movePanel' }), '移动控制条')
+  assert.equal(describe({ name: 'movePanel', corner: 'bottom-left' }), '移动控制条到左下角')
+  assert.equal(needsReview({ name: 'movePanel', corner: 'bottom-left' }, { desktop: true }), false)
   assert.equal(canShareTaskApproval(action({ name: 'key', key: 'shift+enter' })), false)
   assert.equal(canShareTaskApproval(action({ name: 'key', key: 'primary+x' })), false)
   assert.deepEqual(toPoint({ x: 500, y: 500 }, { x: 100, y: 200, width: 1001, height: 501 }), {
