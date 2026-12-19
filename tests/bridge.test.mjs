@@ -430,6 +430,16 @@ test('icacls descriptor parsing distinguishes a D: drive path from the DACL', ()
   assert.equal(verifyWindowsSddl(`${path}(A;;FA;;;${sid})\r\nD:P(A;;FA;;;BA)`, sid).ok, false)
 })
 
+test('the LA trustee must resolve to the exact current Windows identity', () => {
+  const local = 'S-1-5-21-111111111-222222222-333333333-500'
+  const other = 'S-1-5-21-111111111-222222222-444444444-500'
+  const dacl = 'D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;LA)'
+  assert.equal(verifyWindowsSddl(dacl, local, () => local).ok, true)
+  assert.equal(verifyWindowsSddl(dacl, other, () => local).ok, false)
+  assert.equal(verifyWindowsSddl(dacl, local, () => '').ok, false)
+  assert.equal(verifyWindowsSddl(dacl + '(A;;FR;;;WD)', local, () => local).ok, false)
+})
+
 test('Windows SDDL verifier and Windows ACL discovery checks accept private user ACLs and reject broad ACLs', () => {
   const sid = 'S-1-5-21-111111111-222222222-333333333-1001'
   assert.equal(verifyWindowsSddl(`D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${sid})`, sid).ok, true)

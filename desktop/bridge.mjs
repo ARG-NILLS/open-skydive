@@ -98,7 +98,25 @@ export function bridgeDiscoveryPath(options = {}) {
   return options.platform === 'win32' ? win32.join(dir, DISCOVERY_FILE) : join(dir, DISCOVERY_FILE)
 }
 
-export function verifyWindowsSddl(sddl, currentUserSid) {
+// Windows may serialize the current account as LA. Resolve it on this
+// machine: a domain account can have the same final RID as the local one.
+let cachedLocalAdminSid
+function localAdminSid() {
+  if (cachedLocalAdminSid) return cachedLocalAdminSid
+  const exe = win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  try {
+    cachedLocalAdminSid = execFileSync(
+      exe,
+      ['-NoProfile', '-NonInteractive', '-Command', "[System.Security.Principal.SecurityIdentifier]::new('LA').Value"],
+      { encoding: 'utf8', windowsHide: true, timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] },
+    ).trim()
+    return cachedLocalAdminSid
+  } catch {
+    return ''
+  }
+}
+
+export function verifyWindowsSddl(sddl, currentUserSid, resolveAdmin = localAdminSid) {
   if (typeof currentUserSid !== 'string' || !SID_PATTERN.test(currentUserSid)) {
     return { ok: false, error: 'Could not determine current Windows user SID.' }
   }
@@ -125,8 +143,12 @@ export function verifyWindowsSddl(sddl, currentUserSid) {
       return { ok: false, error: 'Unrecognized Windows ACE format in bridge discovery ACL.' }
     }
     const [aceType, , , , , trustee] = parts
-    const sid = trustee.trim().toUpperCase()
     if (aceType === 'A' || aceType === 'OA') {
+      let sid = trustee.trim().toUpperCase()
+      if (sid === 'LA') {
+        if (resolveAdmin() !== currentUserSid) return { ok: false, error: 'Local administrator is not the current user.' }
+        sid = currentUserSid
+      }
       if (!sid || !allowed.has(sid)) {
         return { ok: false, error: `Bridge discovery ACL grants access to non-private principal (${sid || 'unknown'}).` }
       }
