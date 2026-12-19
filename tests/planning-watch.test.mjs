@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { visualEvidence } from '../desktop/capture.mjs'
 import { watchPlanning } from '../desktop/planning-watch.mjs'
 import { PlanningTurn } from '../src/planning-turn.mjs'
+import { actionRisk, observedLabel, ocrTarget } from '../src/actions.mjs'
 import { defaults, Session } from '../src/session.mjs'
 
 function picture(kind = 'base', width = 160) {
@@ -219,7 +220,11 @@ test('ordinary clicks tolerate minor distant activity and blinking text carets w
         const caret = mode === 'caret' && x === 370 && y >= 251 && y <= 261
         // 4.5% distant band in top-left/mid-left cells (outside the center target box).
         const sideFeed = mode === 'sideFeed' && x >= 80 && x < 240 && y >= 60 && y < 170
-        if (border || placeholder || caret || sideFeed) {
+        if (mode === 'mask' && x >= 376 && x <= 386 && y >= 254 && y <= 263) {
+          bitmap.set([239, 233, 228], (y * width + x) * 4)
+        } else if (mode === 'dot' && x === 380 && y === 261) {
+          bitmap.fill(16, (y * width + x) * 4, (y * width + x) * 4 + 3)
+        } else if (border || placeholder || caret || sideFeed) {
           const v = sideFeed ? 110 : 28
           bitmap.fill(v, (y * width + x) * 4, (y * width + x) * 4 + 3)
         }
@@ -232,49 +237,59 @@ test('ordinary clicks tolerate minor distant activity and blinking text carets w
   const fieldCaret = paintField('caret')
   const fieldSide = paintField('sideFeed')
 
-  // Ordinary click survives both blinking caret and 4.5% distant feed update.
-  for (const next of [fieldCaret, fieldSide]) {
+  const inspect = async (next, candidate, options) => {
     const events = []
     const watcher = watchPlanning({
       ...stable,
       baseline: fieldBase,
-      action: () => click,
+      action: () => candidate,
       read: async () => next,
       invalidate: (r) => events.push(r),
+      ...options,
     })
     await watcher.check()
     watcher.stop()
-    assert.deepEqual(events, [])
+    return events
   }
 
-  // Sensitive/send click (messageReview) remains strict on both.
-  const sendClick = { ...click, messageReview: { recipient: 'Team', text: 'Hello' } }
-  for (const [next, expected] of [
-    [fieldCaret, 'target'],
-    [fieldSide, 'body'],
+  assert.deepEqual(await inspect(fieldCaret, click), [])
+  assert.deepEqual(await inspect(fieldSide, click), [])
+  assert.deepEqual(await inspect(fieldSide, undefined), [])
+  assert.deepEqual(await inspect(paintField('mask'), click), ['target'])
+  assert.deepEqual(await inspect(paintField('dot'), click), ['target'])
+  assert.deepEqual(await inspect(fieldCaret, click, { strict: () => true }), ['target'])
+  assert.deepEqual(await inspect(fieldSide, undefined, { strict: () => true }), ['body'])
+  for (const candidate of [
+    { ...click, messageReview: { recipient: 'Team', text: 'Hello' } },
+    { ...click, review: 'Confirm' },
+    { ...click, [observedLabel]: 'Delete' },
+    { ...click, [ocrTarget]: 'Settings' },
+    { ...click, [actionRisk]: 'needs_review' },
+    { ...click, name: 'rightClick' },
+    { ...click, name: 'doubleClick' },
   ]) {
-    const events = []
-    const watcher = watchPlanning({
-      ...stable,
-      baseline: fieldBase,
-      action: () => sendClick,
-      read: async () => next,
-      invalidate: (r) => events.push(r),
-    })
-    await watcher.check()
-    watcher.stop()
-    assert.deepEqual(events, [expected])
+    assert.deepEqual(await inspect(fieldCaret, candidate), ['target'])
+    assert.deepEqual(await inspect(fieldSide, candidate), ['body'])
   }
+  assert.deepEqual(await inspect(fieldSide, { name: 'key', key: 'enter' }), ['body'])
+  assert.deepEqual(await inspect(fieldSide, { name: 'type', text: 'draft' }), ['body'])
+})
 
-  // Configurable captureTimeoutMs still trips stale('capture') if capture hangs.
+test('a hanging capture releases the final check and invalidates exactly once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const timedOut = []
+  const capture = Promise.withResolvers()
   const hanging = watchPlanning({
     ...stable,
     captureTimeoutMs: 30,
-    read: () => new Promise(() => {}),
+    read: () => capture.promise,
     invalidate: (r) => timedOut.push(r),
   })
-  await sleep(70)
-  hanging.stop()
-  assert.deepEqual(timedOut, ['capture'])
+  const check = hanging.check()
+  t.mock.timers.tick(30)
+  assert.deepEqual(timedOut, ['capture_timeout'])
+  await check
+  capture.resolve(picture('modal'))
+  await hanging.check()
+  assert.deepEqual(timedOut, ['capture_timeout'])
 })

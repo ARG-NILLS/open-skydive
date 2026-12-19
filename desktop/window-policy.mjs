@@ -69,3 +69,14 @@ export function shouldMinimizeOnClose(platform, shortcut, voiceShortcut, trayEna
   if (trayEnabled) return false
   return platform !== 'darwin' && !shortcut && !voiceShortcut
 }
+
+// An app started while locked may only see "idle" and miss the lock event.
+export function assertScreenUnlocked(powerMonitor, nativeLocked) {
+  let locked
+  try {
+    locked = powerMonitor?.getSystemIdleState(1) === 'locked' || nativeLocked?.()
+  } catch {
+    throw Error('无法确认屏幕状态，已暂停桌面控制')
+  }
+  if (locked) throw Error('屏幕已锁定，请解锁后再开启桌面控制')
+}

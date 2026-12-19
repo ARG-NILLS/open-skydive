@@ -30,7 +30,7 @@ export const ACTION_OUTPUT_SCHEMA = {
         additionalProperties: false,
         required: [
           'name', 'x', 'y', 'x2', 'y2', 'width', 'height', 'shape',
-          'points', 'dx', 'dy', 'text', 'key', 'ms', 'color', 'label',
+          'points', 'dx', 'dy', 'text', 'key', 'ms', 'color', 'label', 'corner',
           'target', 'observationId', 'expectedEffect', 'note', 'review', 'messageReview',
         ],
         properties: {
@@ -38,7 +38,7 @@ export const ACTION_OUTPUT_SCHEMA = {
             type: 'string',
             enum: [
               'move', 'click', 'doubleClick', 'rightClick', 'drag', 'scroll',
-              'type', 'key', 'wait', 'mark', 'arrow', 'draw', 'clear', 'done',
+              'type', 'key', 'wait', 'movePanel', 'mark', 'arrow', 'draw', 'clear', 'done',
             ],
           },
           x: { type: ['integer', 'null'] },
@@ -56,6 +56,7 @@ export const ACTION_OUTPUT_SCHEMA = {
           ms: { type: ['integer', 'null'] },
           color: { type: ['string', 'null'] },
           label: { type: ['string', 'null'] },
+          corner: { type: ['string', 'null'], enum: ['top-left', 'top-right', 'bottom-left', 'bottom-right', null] },
           target: { type: ['string', 'null'] },
           observationId: { type: ['string', 'null'] },
           expectedEffect: { type: ['string', 'null'] },

@@ -6,7 +6,7 @@
 
 ## 1. Try the offline practice canvas (no key or permissions)
 
-Launch **Open Skydive** and click **Try the demo**. Watch the canvas change colors, rename the poster to Golden Hour and circle the favorite button. Choose **Open practice canvas** to try your own commands. The [standalone HTML](open-skydive.html?raw=true) supports in-page exercises only.
+Launch **Open Skydive** and click **Try the demo**. Watch the canvas change colors, rename the poster to Golden Hour and circle the favorite button. Choose **Open practice canvas** to try your own commands. For in-page exercises only, download the [latest standalone HTML](https://github.com/Valen-Team/open-skydive/releases/latest/download/open-skydive.html) and open it in your browser.
 
 <img src="media/launch-en.png" width="560" alt="Welcome with the demo, speech setup and desktop connection options">
 

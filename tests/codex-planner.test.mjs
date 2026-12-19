@@ -281,6 +281,19 @@ function defaultRpcHandler({
   }
 }
 
+test('Codex can plan movePanel with a specific corner or the default opposite corner', () => {
+  const schema = ACTION_OUTPUT_SCHEMA.properties.actions.items
+  assert.ok(schema.properties.name.enum.includes('movePanel'))
+  assert.ok(schema.required.includes('corner'))
+  for (const corner of [null, 'top-left', 'top-right', 'bottom-left', 'bottom-right']) {
+    assert.ok(schema.properties.corner.enum.includes(corner))
+    const raw = JSON.stringify({ actions: [{ name: 'movePanel', corner }] })
+    assert.deepEqual(parseResult(normalizeStructuredActions(raw)), [
+      corner ? { name: 'movePanel', corner } : { name: 'movePanel' },
+    ])
+  }
+})
+
 test('ACTION_OUTPUT_SCHEMA obeys strict OpenAI schema rules and normalizeStructuredActions strips null and empty optional strings', () => {
   assert.equal('minItems' in ACTION_OUTPUT_SCHEMA.properties.actions, false)
   assert.equal('maxItems' in ACTION_OUTPUT_SCHEMA.properties.actions, false)

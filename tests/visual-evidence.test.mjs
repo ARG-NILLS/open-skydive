@@ -286,7 +286,7 @@ test('inspectTarget with tolerateCaret allows a blinking text caret in a full-si
     return border || placeholder ? 40 : 248
   }
   const before = evidence(field, 768, 512)
-  const caret = evidence((x, y) => (x === 370 && y >= 251 && y <= 261 ? 20 : field(x, y)), 768, 512)
+  const caret = evidence((x, y) => (x === 370 && y >= 251 && y <= 259 ? 20 : field(x, y)), 768, 512)
   const shifted = evidence((x, y) => field(x + 1, y), 768, 512)
   const popup = evidence((x, y) => (x >= 378 && x <= 392 && y >= 250 && y <= 262 ? 60 : field(x, y)), 768, 512)
   const maskedPatch = evidence(
@@ -298,6 +298,23 @@ test('inspectTarget with tolerateCaret allows a blinking text caret in a full-si
   assert.equal(inspectTarget(before, before, click), true)
   assert.equal(inspectTarget(before, caret, click), false)
   assert.equal(inspectTarget(before, caret, click, { tolerateCaret: true }), true)
+  assert.equal(inspectTarget(caret, before, click, { tolerateCaret: true }), true)
+  assert.equal(isTargetStable(before, caret, click), false)
+  const movedCaret = evidence((x, y) => (x === 371 && y >= 251 && y <= 259 ? 20 : field(x, y)), 768, 512)
+  const indicator = evidence((x, y) => (x >= 380 && x < 383 && y >= 260 && y < 263 ? 16 : field(x, y)), 768, 512)
+  const dot = evidence((x, y) => (x === 380 && y === 261 ? 16 : field(x, y)), 768, 512)
+  assert.equal(inspectTarget(caret, movedCaret, click, { tolerateCaret: true }), false)
+  assert.equal(inspectTarget(before, indicator, click, { tolerateCaret: true }), false)
+  assert.equal(inspectTarget(before, dot, click, { tolerateCaret: true }), false)
+  // Downsampling a caret can leave a faint, incomplete adjacent column.
+  const softened = evidence((x, y) => {
+    if (x === 370 && y >= 251 && y <= 261) return 168
+    if (x === 369 && y >= 251 && y <= 260) return 216
+    return field(x, y)
+  }, 768, 512)
+  const broken = evidence((x, y) => (x === 370 && y >= 251 && y <= 261 && y !== 255 ? 20 : field(x, y)), 768, 512)
+  assert.equal(inspectTarget(before, softened, click, { tolerateCaret: true }), true)
+  assert.equal(inspectTarget(before, broken, click, { tolerateCaret: true }), false)
   assert.equal(inspectTarget(before, shifted, click, { tolerateCaret: true }), false)
   assert.equal(inspectTarget(before, popup, click, { tolerateCaret: true }), false)
   assert.equal(inspectTarget(before, maskedPatch, click, { tolerateCaret: true }), false)

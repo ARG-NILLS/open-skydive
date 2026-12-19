@@ -1,3 +1,5 @@
+import { actionRisk, canAutoRunOrdinary } from '../src/actions.mjs'
+import { untilAbort } from '../src/planning-turn.mjs'
 import { compareEvidence, inspectTarget } from './capture.mjs'
 
 // Watch a single acquisition, never a moving baseline. Slow transitions
@@ -11,6 +13,7 @@ export function watchPlanning({
   baseline,
   evidence,
   action,
+  strict = () => false,
   invalidate,
   intervalMs = 100,
   captureTimeoutMs = 4000,
@@ -51,20 +54,21 @@ export function watchPlanning({
     if (current.sourceWidth !== baseline.sourceWidth || current.sourceHeight !== baseline.sourceHeight)
       return stale('display')
     const candidate = action()
-    const sensitive = Boolean(candidate?.review || candidate?.messageReview)
-    // Tolerate minor distant activity (incoming chat items, auto-hiding dock,
-    // side-window output) unless a large transition occurs or the action is sensitive.
-    const change = compareEvidence(baseline, current, candidate, { bodyFraction: sensitive ? 0.03 : 0.08 })
+    const relaxed =
+      !strict() &&
+      (!candidate ||
+        (candidate.name === 'click' &&
+          (!candidate[actionRisk] || candidate[actionRisk] === 'low') &&
+          canAutoRunOrdinary(candidate)))
+    const change = compareEvidence(baseline, current, candidate, { bodyFraction: relaxed ? 0.08 : 0.03 })
     if (change.body) return stale('body')
     if (change.target) return stale('target')
-    // Compare fine details of a click only when it was originally legible.
-    // A clock tick elsewhere or a blinking caret in a text field must not
-    // invalidate an ordinary click whose target did not move.
+    // The broad change count ignores masks and small edits. Always check the
+    // actual patch for a previously legible target.
     if (
-      change.changed &&
       ['click', 'doubleClick', 'rightClick'].includes(candidate?.name) &&
       inspectTarget(baseline, baseline, candidate) &&
-      !inspectTarget(baseline, current, candidate, { tolerateCaret: !sensitive })
+      !inspectTarget(baseline, current, candidate, { tolerateCaret: relaxed })
     )
       return stale('target')
   }
@@ -72,9 +76,9 @@ export function watchPlanning({
     if (active.aborted) return
     if (flight) return flight
     clearTimeout(timer)
-    timeout = setTimeout(() => stale('capture'), captureTimeoutMs)
+    timeout = setTimeout(() => stale('capture_timeout'), captureTimeoutMs)
     timeout.unref?.()
-    flight = inspect()
+    flight = untilAbort(inspect(), active)
       .catch(() => stale('capture'))
       .finally(() => {
         clearTimeout(timeout)

@@ -30,10 +30,10 @@ jobs:
       - name: Install locked dependencies without package scripts
         run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
-      - name: Verify the downloadable HTML matches the sources
+      - name: Build the offline canvas and verify both field guides
         run: |
           npm run build:demo -- --docs
-          git diff --exit-code -- docs/open-skydive.html docs/field-guide.html docs/field-guide-zh.html
+          git diff --exit-code -- docs/field-guide.html docs/field-guide-zh.html
       - name: Exercise both languages on desktop and mobile layouts
         run: PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)" npm run test:ui
 
