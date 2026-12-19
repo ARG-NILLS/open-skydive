@@ -219,31 +219,23 @@ function ensurePrivateDir({
     if (requireWindowsUserRoot && !isWithinWindowsUserPrivateRoots(dir, env)) {
       throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
     }
-    const existing = lstatSync(dir, { throwIfNoEntry: false })
-    if (existing) {
-      if (existing.isSymbolicLink() || !existing.isDirectory()) throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
-    } else {
-      mkdirSync(dir, { recursive: true })
-    }
+    // Only set permissions on directories we created. Overrides can point
+    // to an existing folder whose access rules belong to the user.
+    const created = !lstatSync(dir, { throwIfNoEntry: false }) && mkdirSync(dir, { recursive: true })
     const st = lstatSync(dir)
     if (st.isSymbolicLink() || !st.isDirectory()) throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
     const sid = windowsAcl.getCurrentUserSid()
-    windowsAcl.restrict(dir, true, sid)
+    if (created) windowsAcl.restrict(dir, true, sid)
     const check = verifyWindowsSddl(windowsAcl.readSddl(dir), sid)
     if (!check.ok) throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
     return { sid }
   }
 
   const uid = currentUid(getuid)
-  const existing = lstatSync(dir, { throwIfNoEntry: false })
-  if (existing) {
-    if (existing.isSymbolicLink() || !existing.isDirectory()) throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
-    if (uid !== null && existing.uid !== uid) throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
-  } else {
+  if (!lstatSync(dir, { throwIfNoEntry: false })) {
     mkdirSync(dirname(dir), { recursive: true })
     mkdirSync(dir, { mode: 0o700 })
   }
-  chmodSync(dir, 0o700)
   const verified = lstatSync(dir)
   if (
     verified.isSymbolicLink() ||

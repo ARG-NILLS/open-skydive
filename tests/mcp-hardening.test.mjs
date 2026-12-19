@@ -1170,6 +1170,7 @@ test('handleMessage supports notifications/cancelled directly for in-flight requ
 
 test('unusable discovery files (broad perms, stale PID, invalid JSON) fail closed with zero fallback to full-screen capture', async () => {
   const base = mkdtempSync(join(tmpdir(), 'skydive-mcp-harden-disc-'))
+  const env = { LOCALAPPDATA: base }
   const dir = join(base, 'mcp')
   let captures = 0
   const valen = {
@@ -1179,9 +1180,9 @@ test('unusable discovery files (broad perms, stale PID, invalid JSON) fail close
 
   try {
     // 1. Stale PID in bridge.json fails closed across observe, locate, decide, verify, annotate, live act.
-    writeBridgeDiscovery({ dir, pid: 999999999, port: 45555, token: generateBridgeToken() })
+    writeBridgeDiscovery({ dir, env, pid: 999999999, port: 45555, token: generateBridgeToken() })
     const staleServer = createMcpServer({
-      env: {},
+      env,
       bridgeDir: dir,
       capture: async () => {
         captures++
@@ -1212,10 +1213,10 @@ test('unusable discovery files (broad perms, stale PID, invalid JSON) fail close
 
     // 2. Broad file permissions (0644 on POSIX) fail closed without fallback.
     if (process.platform !== 'win32') {
-      const { file } = writeBridgeDiscovery({ dir, pid: process.pid, port: 45556, token: generateBridgeToken() })
+      const { file } = writeBridgeDiscovery({ dir, env, pid: process.pid, port: 45556, token: generateBridgeToken() })
       chmodSync(file, 0o644)
       const permServer = createMcpServer({
-        env: {},
+        env,
         bridgeDir: dir,
         capture: async () => {
           captures++
@@ -1233,7 +1234,7 @@ test('unusable discovery files (broad perms, stale PID, invalid JSON) fail close
     // 3. Corrupt JSON fails closed without fallback.
     writeFileSync(join(dir, 'bridge.json'), '{not-valid-json', { mode: 0o600 })
     const badJsonServer = createMcpServer({
-      env: {},
+      env,
       bridgeDir: dir,
       capture: async () => {
         captures++
@@ -1328,4 +1329,60 @@ test('setting SKYDIVE_MCP_TOKEN without SKYDIVE_MCP_PORT fails closed without fa
   assert.match(st.bridge.error, /SKYDIVE_MCP_PORT is required/)
   assert.equal(st.permissions.observe, 'blocked-bridge-unavailable')
   assert.equal(JSON.stringify(st).includes(token), false)
+})
+
+test('a lost response never replays a desktop operation after discovery rotates', async () => {
+  for (const [tool, args] of [
+    ['skydive_act', { live: true, actions: [{ name: 'scroll', dy: 20 }] }],
+    ['skydive_act', { live: true, command: 'scroll down' }],
+    ['skydive_annotate', { actions: [{ name: 'mark', x: 120, y: 140 }] }],
+    ['skydive_stop', {}],
+  ]) {
+    const deliveries = []
+    let port = 43210
+    const server = createMcpServer({
+      env: {},
+      bridgeDir: '/virtual/mcp',
+      discovery: () => ({ ok: true, port, token: 'fixture' }),
+      fetcher: async (url, init) => {
+        assert.equal(init.method, 'POST')
+        deliveries.push(new URL(url).port)
+        if (deliveries.length === 1) {
+          port++
+          throw new TypeError('Response lost after acceptance')
+        }
+        return Response.json({ ok: true, count: 1 })
+      },
+    })
+    await assert.rejects(server.runTool(tool, args), /Response lost/)
+    assert.deepEqual(deliveries, ['43210'])
+    // A separate, intentional request can use the new bridge.
+    await server.runTool(tool, args)
+    assert.deepEqual(deliveries, ['43210', '43211'])
+  }
+})
+
+test('locate never annotates a new session with coordinates from a previous capture', async () => {
+  let token = 'first'
+  const sent = []
+  const server = createMcpServer({
+    env: {},
+    bridgeDir: '/virtual/mcp',
+    discovery: () => ({ ok: true, port: 43210, token }),
+    fetcher: async (url, init) => {
+      sent.push(init.method)
+      return Response.json({ ok: true, image: SAMPLE_IMG, count: 1 })
+    },
+    valen: {
+      locate: async () => {
+        token = 'second'
+        return { x: 100, y: 80, width: 40, height: 30 }
+      },
+    },
+  })
+  const args = { target: 'Save', annotate: true }
+  await assert.rejects(server.runTool('skydive_locate', args), /bridge changed/i)
+  assert.deepEqual(sent, ['GET'])
+  await server.runTool('skydive_locate', args)
+  assert.deepEqual(sent, ['GET', 'GET', 'POST'])
 })

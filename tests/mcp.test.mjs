@@ -788,6 +788,7 @@ test('skydive_verify reports failed, verified, and uncertain outcomes without re
 
 test('single MCP client handles full discovery lifecycle: off -> on -> connect -> restart -> revoke -> reconnect without silent full-screen fallback', async () => {
   const base = mkdtempSync(join(tmpdir(), 'skydive-mcp-lifecycle-'))
+  const env = { LOCALAPPDATA: base }
   const dir = join(base, 'mcp')
   let nativeCaptures = 0
   const marked = []
@@ -805,7 +806,7 @@ test('single MCP client handles full discovery lifecycle: off -> on -> connect -
 
   const makeController = () =>
     createBridgeController({
-      env: {},
+      env,
       dir,
       handlers: {
         status: () => ({
@@ -840,7 +841,7 @@ test('single MCP client handles full discovery lifecycle: off -> on -> connect -
 
   let ctrl = makeController()
   const server = createMcpServer({
-    env: {},
+    env,
     bridgeDir: dir,
     capture: async () => {
       nativeCaptures++
@@ -859,7 +860,7 @@ test('single MCP client handles full discovery lifecycle: off -> on -> connect -
 
     // 2. Enable bridge discovery in desktop -> same MCP client discovers and connects automatically.
     const st1 = await ctrl.setDiscovery(true)
-    const rec1 = readBridgeDiscovery({ dir })
+    const rec1 = readBridgeDiscovery({ dir, env })
     assert.equal(rec1.ok, true)
 
     const obs1 = await server.runTool('skydive_observe', {})
@@ -897,7 +898,7 @@ test('single MCP client handles full discovery lifecycle: off -> on -> connect -
     await ctrl.close()
     ctrl = makeController()
     const st2 = await ctrl.setDiscovery(true)
-    const rec2 = readBridgeDiscovery({ dir })
+    const rec2 = readBridgeDiscovery({ dir, env })
     assert.equal(rec2.ok, true)
     assert.notEqual(rec2.token, rec1.token)
     assert.notEqual(st2.port, st1.port)
@@ -913,7 +914,7 @@ test('single MCP client handles full discovery lifecycle: off -> on -> connect -
 
     // 4. User disables bridge (revokes access) -> same MCP client MUST NOT fall back to full-screen capture!
     await ctrl.setDiscovery(false)
-    assert.equal(readBridgeDiscovery({ dir }).reason, 'missing')
+    assert.equal(readBridgeDiscovery({ dir, env }).reason, 'missing')
     await assert.rejects(server.runTool('skydive_observe', {}), /refusing to fall back to standalone full-screen/i)
     await assert.rejects(
       server.runTool('skydive_act', { actions: [{ name: 'click', x: 100, y: 100 }], live: true }),
@@ -934,10 +935,11 @@ test('single MCP client handles full discovery lifecycle: off -> on -> connect -
 
 test('explicit SKYDIVE_MCP_PORT and SKYDIVE_MCP_TOKEN take priority over bridge.json discovery', async () => {
   const base = mkdtempSync(join(tmpdir(), 'skydive-mcp-env-prio-'))
+  const env = { LOCALAPPDATA: base }
   const dir = join(base, 'mcp')
   const hits = []
   const discCtrl = createBridgeController({
-    env: {},
+    env,
     dir,
     handlers: {
       observe: async () => {
@@ -974,10 +976,11 @@ test('explicit SKYDIVE_MCP_PORT and SKYDIVE_MCP_TOKEN take priority over bridge.
 
 test('CLI --status and --print-config report accurate read-only status and client snippets without leaking secrets', async () => {
   const base = mkdtempSync(join(tmpdir(), 'skydive-mcp-cli-'))
+  const env = { LOCALAPPDATA: base }
   const dir = join(base, 'mcp')
   let observeCalls = 0
   const ctrl = createBridgeController({
-    env: {},
+    env,
     dir,
     handlers: {
       status: () => ({
@@ -1002,7 +1005,7 @@ test('CLI --status and --print-config report accurate read-only status and clien
 
     // Offline / standalone status
     const offStatus = await getMcpStatus({
-      env: { VALEN_API_KEY: valenSecret, SKYDIVE_OCR_LANG: 'eng+chi_sim' },
+      env: { ...env, VALEN_API_KEY: valenSecret, SKYDIVE_OCR_LANG: 'eng+chi_sim' },
       bridgeDir: dir,
       exec: fakeExec,
     })
@@ -1018,9 +1021,9 @@ test('CLI --status and --print-config report accurate read-only status and clien
 
     // Discovery online status
     await ctrl.setDiscovery(true)
-    const rec = readBridgeDiscovery({ dir })
+    const rec = readBridgeDiscovery({ dir, env })
     const onStatus = await getMcpStatus({
-      env: { VALEN_API_KEY: valenSecret },
+      env: { ...env, VALEN_API_KEY: valenSecret },
       bridgeDir: dir,
       exec: fakeExec,
     })
@@ -1064,4 +1067,23 @@ test('CLI --status and --print-config report accurate read-only status and clien
     await ctrl.close()
     rmSync(base, { recursive: true, force: true })
   }
+})
+
+test('CLI status preserves unknown legacy scope and OCR and distinguishes blocked annotations from dry runs', async () => {
+  const exec = async () => ({ stdout: '' })
+  const legacy = await getMcpStatus({
+    env: { SKYDIVE_MCP_PORT: '43210', SKYDIVE_MCP_TOKEN: 'fixture' },
+    fetcher: async () => Response.json({ ok: true, desktop: true, guide: true, phase: 'idle' }),
+    exec,
+  })
+  assert.equal(legacy.desktop.scope, 'unknown')
+  assert.equal(legacy.desktop.localOcr, null)
+  assert.equal(legacy.permissions.observe, 'desktop-shared')
+  const env = { SKYDIVE_MCP_BRIDGE_ONLY: '1' }
+  const blocked = await getMcpStatus({ env, exec })
+  assert.equal(blocked.permissions.annotate, 'blocked-bridge-unavailable')
+  const args = { actions: [{ name: 'mark', x: 100, y: 100 }] }
+  await assert.rejects(createMcpServer({ env }).runTool('skydive_annotate', args), /offline/)
+  const standalone = await getMcpStatus({ env: {}, exec })
+  assert.equal(standalone.permissions.annotate, 'dry-run-only')
 })

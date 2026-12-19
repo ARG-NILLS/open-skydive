@@ -488,7 +488,6 @@ export function createMcpServer({
         client: cachedDiscovery.client,
         source: 'discovery',
         state: 'ready',
-        record: found,
         error: null,
       }
     }
@@ -512,24 +511,6 @@ export function createMcpServer({
       source: 'discovery',
       state: found.reason,
       error: `${found.error || 'Desktop bridge discovery file cannot be trusted.'} Refusing to fall back to standalone full-screen capture.`,
-    }
-  }
-
-  async function callBridge(resolved, fn, signal) {
-    try {
-      return await fn(resolved.client)
-    } catch (err) {
-      if (resolved.source === 'discovery' && isRetryableDiscoveryError(err, signal)) {
-        const fresh = resolveBridge()
-        if (
-          fresh.client &&
-          fresh.record &&
-          (fresh.record.port !== resolved.record.port || fresh.record.token !== resolved.record.token)
-        ) {
-          return await fn(fresh.client)
-        }
-      }
-      throw err
     }
   }
 
@@ -579,22 +560,32 @@ export function createMcpServer({
   }
 
   async function getImage(args = {}, signal) {
-    if (args.image_url !== undefined) {
-      splitDataUrl(args.image_url)
-      return { dataUrl: args.image_url, source: 'input', captureScope: 'supplied-image' }
-    }
-    if (args.image_path !== undefined) {
-      return { dataUrl: await readImageFile(args.image_path), source: 'input', captureScope: 'supplied-image' }
+    if (args.image_url !== undefined || args.image_path !== undefined) {
+      if (args.image_url !== undefined) splitDataUrl(args.image_url)
+      const client = args.annotate ? resolveBridge().client : null
+      const dataUrl = args.image_url ?? (await readImageFile(args.image_path))
+      return { dataUrl, source: 'input', captureScope: 'supplied-image', client }
     }
     const resolved = resolveBridge()
-    if (resolved.client) {
-      const dataUrl = await callBridge(resolved, (client) => client.observe(signal), signal)
-      return { dataUrl, source: 'bridge', captureScope: 'desktop-shared' }
+    if (resolved.error) throw Error(resolved.error)
+    if (!resolved.client) {
+      return { dataUrl: await capture(signal), source: 'native', captureScope: 'full-screen', client: null }
     }
-    if (resolved.error) {
-      throw Error(resolved.error)
+
+    // Only a read can be retried. A lost response does not tell us whether
+    // the previous desktop already accepted an action, annotation or stop.
+    let { client } = resolved
+    let dataUrl
+    try {
+      dataUrl = await client.observe(signal)
+    } catch (err) {
+      if (resolved.source !== 'discovery' || !isRetryableDiscoveryError(err, signal)) throw err
+      const fresh = resolveBridge()
+      if (!fresh.client || fresh.client === client) throw err
+      client = fresh.client
+      dataUrl = await client.observe(signal)
     }
-    return { dataUrl: await capture(signal), source: 'native', captureScope: 'full-screen' }
+    return { dataUrl, source: 'bridge', captureScope: 'desktop-shared', client }
   }
 
   async function runTool(name, args = {}, signal) {
@@ -639,7 +630,7 @@ export function createMcpServer({
       if (args.model !== undefined && (typeof args.model !== 'string' || !args.model.trim())) {
         throw Error('model must be a non-empty string')
       }
-      const { dataUrl, source, captureScope } = await getImage(args, signal)
+      const { dataUrl, source, captureScope, client } = await getImage(args, signal)
       signal.throwIfAborted()
       const result = {
         ...(await valen.locate({
@@ -665,11 +656,11 @@ export function createMcpServer({
           ...(label && { label }),
         })
         const resolved = resolveBridge()
-        if (resolved.client) {
-          await callBridge(resolved, (client) => client.annotate([markAction], signal), signal)
+        if (resolved.error) throw Error(resolved.error)
+        if (resolved.client !== client) throw Error('Desktop bridge changed during locate. Run locate again.')
+        if (client) {
+          await client.annotate([markAction], signal)
           result.annotated = true
-        } else if (resolved.error) {
-          throw Error(resolved.error)
         } else {
           result.annotated = false
           result.annotation = markAction
@@ -755,7 +746,7 @@ export function createMcpServer({
           ],
         }
       }
-      const res = await callBridge(resolved, (client) => client.annotate(list, signal), signal)
+      const res = await resolved.client.annotate(list, signal)
       return {
         content: [
           {
@@ -790,7 +781,7 @@ export function createMcpServer({
         // local OCR and post-hover verifyOcrClick execute against the live screen.
         const planned = planLocal(cmd).filter((a) => a.name !== 'done')
         if (!planned.length || planned.length > 8) throw Error('Command did not produce 1 to 8 actions')
-        const res = await callBridge(resolved, (client) => client.submit(cmd, signal), signal)
+        const res = await resolved.client.submit(cmd, signal)
         return {
           content: [
             {
@@ -858,11 +849,7 @@ export function createMcpServer({
             'Desktop bridge not configured. Enable local MCP auto-discovery in Open Skydive Settings, or set SKYDIVE_MCP_PORT and SKYDIVE_MCP_TOKEN on both Open Skydive and the MCP server.',
         )
       }
-      const res = await callBridge(
-        resolved,
-        (client) => client.act(resolvedActions, args.goal || 'MCP action', signal),
-        signal,
-      )
+      const res = await resolved.client.act(resolvedActions, args.goal || 'MCP action', signal)
       return {
         content: [
           {
@@ -949,7 +936,7 @@ export function createMcpServer({
           content: [{ type: 'text', text: JSON.stringify({ mode: 'dry-run', stopped: false }, null, 2) }],
         }
       }
-      await callBridge(resolved, (client) => client.stop(args.clear !== false, signal), signal)
+      await resolved.client.stop(args.clear !== false, signal)
       return {
         content: [{ type: 'text', text: JSON.stringify({ mode: 'live', stopped: true }, null, 2) }],
       }
@@ -1255,12 +1242,8 @@ export async function getMcpStatus({
       bridge.online = true
       if (Number.isInteger(data?.pid) && data.pid > 0) bridge.pid = data.pid
       const sharing = Boolean(data?.sharing ?? data?.desktop)
-      const scope =
-        typeof data?.scope === 'string' && ['none', 'region', 'screen'].includes(data.scope)
-          ? data.scope
-          : sharing
-            ? 'screen'
-            : 'none'
+      // Older bridges report that sharing is on, but omit its scope and OCR setting.
+      const scope = !sharing ? 'none' : ['screen', 'region'].includes(data.scope) ? data.scope : 'unknown'
       const region =
         sharing && Number.isFinite(data?.region?.width) && Number.isFinite(data?.region?.height)
           ? { width: Math.round(data.region.width), height: Math.round(data.region.height) }
@@ -1270,7 +1253,7 @@ export async function getMcpStatus({
         scope,
         region,
         guideOnly: Boolean(data?.guide),
-        localOcr: Boolean(data?.localOcr),
+        localOcr: typeof data?.localOcr === 'boolean' ? data.localOcr : null,
         phase: typeof data?.phase === 'string' ? data.phase : 'unknown',
       }
     } catch (err) {
@@ -1293,9 +1276,9 @@ export async function getMcpStatus({
   const permissions = {
     observe: bridge.online
       ? desktop?.sharing
-        ? desktop.scope === 'region'
-          ? 'desktop-shared-region'
-          : 'desktop-shared-screen'
+        ? desktop.scope === 'unknown'
+          ? 'desktop-shared'
+          : `desktop-shared-${desktop.scope}`
         : 'blocked-not-sharing'
       : bridgeBlocked
         ? 'blocked-bridge-unavailable'
@@ -1304,7 +1287,9 @@ export async function getMcpStatus({
       ? desktop?.sharing
         ? 'live'
         : 'blocked-not-sharing'
-      : 'dry-run-only',
+      : bridgeBlocked
+        ? 'blocked-bridge-unavailable'
+        : 'dry-run-only',
     act: bridge.online
       ? !desktop?.sharing
         ? 'blocked-not-sharing'

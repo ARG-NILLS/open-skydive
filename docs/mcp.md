@@ -114,7 +114,7 @@ After either setup method, run `opencode mcp list` from the same project. Look f
 
 Before granting live desktop access, verify your MCP wiring with a synthetic image and dry-run action:
 
-1. Run `node /path/to/open-skydive/desktop/mcp.mjs --status` and check `bridge`, `permissions`, and `tesseract`.
+1. Run `node /path/to/open-skydive/desktop/mcp.mjs --status` and check `bridge`, `permissions`, and `tesseract`. Older desktops may report sharing without its scope. In that case, `desktop.scope` is `unknown` and `permissions.observe` is `desktop-shared`. An unreported OCR setting appears as `null`.
 2. Call `skydive_observe` with `{"image_path": "/path/to/open-skydive/tests/note.jpg"}` (or a small base64 PNG `image_url`) to confirm image loading without capturing the live screen.
 3. Call `skydive_act` with:
 
@@ -153,7 +153,7 @@ To let MCP observe your shared desktop region, draw live annotations, or execute
    - **macOS**: `~/Library/Application Support/open-skydive/mcp/bridge.json` (`0700` dir, `0600` file, symlinks rejected)
    - **Linux**: `${XDG_CONFIG_HOME:-~/.config}/open-skydive/mcp/bridge.json` (`0700` dir, `0600` file, symlinks rejected)
    - **Windows**: `%LOCALAPPDATA%\open-skydive\mcp\bridge.json` (verified current-user private NTFS ACL, symlinks rejected)
-3. `desktop/mcp.mjs` checks `bridge.json` dynamically on each bridge call—so turning discovery on, restarting Open Skydive (new port & token), or turning it off and back on works within the same MCP client session without restarting the coding agent.
+3. `desktop/mcp.mjs` checks `bridge.json` dynamically on each bridge call—so turning discovery on, restarting Open Skydive (new port & token), or turning it off and back on works within the same MCP client session without restarting the coding agent. Only a read-only observation can retry after a restart. If a live action loses its response, check the desktop before submitting it again. If the bridge changes during a lookup, run the lookup again to annotate the new screen.
 4. **Trust boundary & instant revocation**: Other local processes running under the **same OS user account** can read `bridge.json` while discovery is enabled. Turning the switch off or quitting Open Skydive immediately revokes the token, aborts in-flight bridge requests, stops listening, and deletes `bridge.json` only if its `pid` and `token` match that instance. If private file permissions cannot be verified on your filesystem, Open Skydive refuses to write `bridge.json` and instructs you to use Option B below.
 
 In the app, choose **Annotate desktop** or **Control desktop** and select a working area. Enabling MCP discovery never starts desktop sharing or widens your selected region. Keep **Guide only** enabled for annotations. To run a command that clicks a text label, enable **Find labels with local OCR** and turn off **Guide only**. Commands use the local parser even when a cloud model is selected. After taking over, submit a new command to continue.
@@ -180,5 +180,5 @@ Pass the same two environment variables (`SKYDIVE_MCP_PORT` and `SKYDIVE_MCP_TOK
 | `SKYDIVE_OCR_LANG` | `eng` | Default Tesseract language code (e.g. `eng+chi_sim`). |
 | `SKYDIVE_MCP_PORT` | *(disabled)* | Explicit loopback port for the Open Skydive desktop bridge (`127.0.0.1`); overrides `bridge.json`. |
 | `SKYDIVE_MCP_TOKEN` | *(disabled)* | Explicit shared Bearer secret for the desktop bridge; overrides `bridge.json`. |
-| `SKYDIVE_MCP_DIR` | *(platform user dir)* | Optional override directory for `bridge.json` discovery. |
+| `SKYDIVE_MCP_DIR` | *(platform user dir)* | Optional private directory for `bridge.json`. Existing directories must already have private permissions. Open Skydive leaves their permissions unchanged. |
 | `SKYDIVE_MCP_BRIDGE_ONLY` | *(unset)* | Set to `1` to require a desktop bridge from the first call and forbid standalone full-screen capture. |

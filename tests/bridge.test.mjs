@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import {
   createBridgeController,
   generateBridgeToken,
@@ -344,6 +344,7 @@ test('bridge act and submit only supersede speech after Session accepts the requ
 
 test('bridge discovery enforces 0700/0600 POSIX permissions, rejects symlinks and stale PIDs, and cleans up only matching instance', () => {
   const base = mkdtempSync(join(tmpdir(), 'skydive-bridge-disc-'))
+  const env = { LOCALAPPDATA: base }
   try {
     const dir = join(base, 'mcp')
     const tokenA = generateBridgeToken()
@@ -351,14 +352,14 @@ test('bridge discovery enforces 0700/0600 POSIX permissions, rejects symlinks an
     assert.match(tokenA, /^[0-9a-f]{64}$/)
     assert.notEqual(tokenA, tokenB)
 
-    const written = writeBridgeDiscovery({ dir, pid: process.pid, port: 41234, token: tokenA })
+    const written = writeBridgeDiscovery({ dir, env, pid: process.pid, port: 41234, token: tokenA })
     assert.equal(written.port, 41234)
     if (process.platform !== 'win32') {
       assert.equal(lstatSync(dir).mode & 0o777, 0o700)
       assert.equal(lstatSync(written.file).mode & 0o777, 0o600)
     }
 
-    const ok = readBridgeDiscovery({ dir })
+    const ok = readBridgeDiscovery({ dir, env })
     assert.equal(ok.ok, true)
     assert.equal(ok.port, 41234)
     assert.equal(ok.token, tokenA)
@@ -372,16 +373,18 @@ test('bridge discovery enforces 0700/0600 POSIX permissions, rejects symlinks an
     if (process.platform !== 'win32') {
       // Broad file permissions (0644) must be rejected.
       chmodSync(written.file, 0o644)
-      const broadFile = readBridgeDiscovery({ dir })
+      const broadFile = readBridgeDiscovery({ dir, env })
       assert.equal(broadFile.ok, false)
       assert.equal(broadFile.reason, 'insecure')
       chmodSync(written.file, 0o600)
 
       // Broad directory permissions (0755) must be rejected.
       chmodSync(dir, 0o755)
-      const broadDir = readBridgeDiscovery({ dir })
+      const broadDir = readBridgeDiscovery({ dir, env })
       assert.equal(broadDir.ok, false)
       assert.equal(broadDir.reason, 'insecure')
+      assert.throws(() => writeBridgeDiscovery({ dir, env, port: 41235, token: tokenB }), /SKYDIVE_MCP_PORT/)
+      assert.equal(lstatSync(dir).mode & 0o777, 0o755)
       chmodSync(dir, 0o700)
 
       // Symlinked bridge.json must be rejected for both read and write.
@@ -403,14 +406,14 @@ test('bridge discovery enforces 0700/0600 POSIX permissions, rejects symlinks an
     }
 
     // Stale PID is flagged as stale.
-    const stale = readBridgeDiscovery({ dir, pidAlive: () => false })
+    const stale = readBridgeDiscovery({ dir, env, pidAlive: () => false })
     assert.equal(stale.ok, false)
     assert.equal(stale.reason, 'stale')
 
     // Matching PID + token deletes only this instance's file.
     assert.equal(removeBridgeDiscovery({ dir, pid: process.pid, token: tokenA }), true)
     assert.equal(existsSync(written.file), false)
-    assert.equal(readBridgeDiscovery({ dir }).reason, 'missing')
+    assert.equal(readBridgeDiscovery({ dir, env }).reason, 'missing')
   } finally {
     rmSync(base, { recursive: true, force: true })
   }
@@ -429,9 +432,12 @@ test('Windows SDDL verifier and Windows ACL discovery checks accept private user
     const dir = join(base, 'mcp')
     const token = generateBridgeToken()
     let sddl = `D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;${sid})`
+    const restrictedDirs = []
     const mockAcl = {
       getCurrentUserSid: () => sid,
-      restrict: () => {},
+      restrict: (target, isDir) => {
+        if (isDir) restrictedDirs.push(target)
+      },
       readSddl: () => sddl,
     }
     const env = { LOCALAPPDATA: base }
@@ -470,6 +476,9 @@ test('Windows SDDL verifier and Windows ACL discovery checks accept private user
         }),
       /SKYDIVE_MCP_PORT/,
     )
+
+    // A pre-existing directory must be checked without rewriting its ACL.
+    assert.deepEqual(restrictedDirs, [dir])
 
     // Directory outside user private profile is rejected on Windows.
     sddl = `D:P(A;;FA;;;${sid})`
@@ -527,9 +536,10 @@ test('bridge close immediately revokes token and aborts in-flight requests', { t
 
 test('createBridgeController defaults off, rotates tokens, keeps env priority, and never leaks token in status', async () => {
   const base = mkdtempSync(join(tmpdir(), 'skydive-bridge-ctrl-'))
+  const env = { LOCALAPPDATA: base }
   const dir = join(base, 'mcp')
   const controller = createBridgeController({
-    env: {},
+    env,
     dir,
     handlers: {
       status: () => ({ desktop: true, guide: true, phase: 'idle' }),
@@ -549,7 +559,7 @@ test('createBridgeController defaults off, rotates tokens, keeps env priority, a
       startedAt: null,
       file: null,
     })
-    assert.equal(readBridgeDiscovery({ dir }).reason, 'missing')
+    assert.equal(readBridgeDiscovery({ dir, env }).reason, 'missing')
 
     // Enable discovery -> writes 0600 bridge.json, status has no token.
     const on1 = await controller.setDiscovery(true)
@@ -557,7 +567,7 @@ test('createBridgeController defaults off, rotates tokens, keeps env priority, a
     assert.equal(on1.mode, 'discovery')
     assert.ok(on1.port > 0)
     assert.equal('token' in on1, false)
-    const rec1 = readBridgeDiscovery({ dir })
+    const rec1 = readBridgeDiscovery({ dir, env })
     assert.equal(rec1.ok, true)
     assert.equal(rec1.port, on1.port)
     assert.equal(JSON.stringify(on1).includes(rec1.token), false)
@@ -566,11 +576,11 @@ test('createBridgeController defaults off, rotates tokens, keeps env priority, a
     const off = await controller.setDiscovery(false)
     assert.equal(off.enabled, false)
     assert.equal(off.mode, 'off')
-    assert.equal(readBridgeDiscovery({ dir }).reason, 'missing')
+    assert.equal(readBridgeDiscovery({ dir, env }).reason, 'missing')
 
     // Re-enable -> fresh token generated; old token rejected with 401.
     const on2 = await controller.setDiscovery(true)
-    const rec2 = readBridgeDiscovery({ dir })
+    const rec2 = readBridgeDiscovery({ dir, env })
     assert.equal(rec2.ok, true)
     assert.notEqual(rec2.token, rec1.token)
     const oldTokRes = await fetch(`http://127.0.0.1:${on2.port}/v1/status`, {
@@ -584,9 +594,9 @@ test('createBridgeController defaults off, rotates tokens, keeps env priority, a
 
     // If a newer instance overwrites bridge.json, closing the old controller must NOT delete the new file.
     const newerToken = generateBridgeToken()
-    writeBridgeDiscovery({ dir, pid: process.pid + 1, port: 54321, token: newerToken })
+    writeBridgeDiscovery({ dir, env, pid: process.pid + 1, port: 54321, token: newerToken })
     await controller.close()
-    const remaining = readBridgeDiscovery({ dir, pidAlive: () => true })
+    const remaining = readBridgeDiscovery({ dir, env, pidAlive: () => true })
     assert.equal(remaining.ok, true)
     assert.equal(remaining.token, newerToken)
 
@@ -614,6 +624,7 @@ test('createBridgeController defaults off, rotates tokens, keeps env priority, a
 
 test('removeBridgeDiscovery refuses symlinked parent dirs, disposeSync prevents mid-start orphan bridge.json, and revoke stops queued external MCP tasks', async () => {
   const base = mkdtempSync(join(tmpdir(), 'skydive-bridge-edge-'))
+  const env = { LOCALAPPDATA: base }
   try {
     // 1. removeBridgeDiscovery must never follow a symlinked parent dir.
     if (process.platform !== 'win32') {
@@ -632,7 +643,7 @@ test('removeBridgeDiscovery refuses symlinked parent dirs, disposeSync prevents 
     let orphanClosed = false
     const raceDir = join(base, 'race-mcp')
     const raceCtrl = createBridgeController({
-      env: {},
+      env,
       dir: raceDir,
       start: async () => {
         started.resolve()
@@ -652,7 +663,7 @@ test('removeBridgeDiscovery refuses symlinked parent dirs, disposeSync prevents 
     const afterRace = await pendingEnable
     assert.equal(afterRace.enabled, false)
     assert.equal(orphanClosed, true)
-    assert.equal(readBridgeDiscovery({ dir: raceDir }).reason, 'missing')
+    assert.equal(readBridgeDiscovery({ dir: raceDir, env }).reason, 'missing')
 
     // 3. platform option is resolved before default dir in createBridgeController.
     const winSid = 'S-1-5-21-111111111-222222222-333333333-1001'
@@ -673,6 +684,8 @@ test('removeBridgeDiscovery refuses symlinked parent dirs, disposeSync prevents 
       assert.ok(winStatus.file.includes('open-skydive'))
     } finally {
       await winCtrl.close()
+      // A simulated Windows path is a single directory name on POSIX.
+      if (process.platform !== 'win32') rmdirSync(win32.join(winRoot, 'open-skydive', 'mcp'))
     }
 
     // 4. Revoking discovery via setDiscovery(false) stops a queued external MCP Session task immediately.
@@ -688,7 +701,7 @@ test('removeBridgeDiscovery refuses symlinked parent dirs, disposeSync prevents 
     session.config = { ...session.config, desktop: true, guide: false, fastClicks: false }
     const taskDir = join(base, 'task-mcp')
     const taskCtrl = createBridgeController({
-      env: {},
+      env,
       dir: taskDir,
       onRevoke: () => {
         if (session.task?.external && !session.task.navigation) {
@@ -705,7 +718,7 @@ test('removeBridgeDiscovery refuses symlinked parent dirs, disposeSync prevents 
     })
     try {
       const on = await taskCtrl.setDiscovery(true)
-      const rec = readBridgeDiscovery({ dir: taskDir })
+      const rec = readBridgeDiscovery({ dir: taskDir, env })
       const res = await fetch(`http://127.0.0.1:${on.port}/v1/act`, {
         method: 'POST',
         headers: { authorization: `Bearer ${rec.token}`, 'content-type': 'application/json' },
