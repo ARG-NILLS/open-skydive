@@ -10,6 +10,7 @@ const providerButtons = {
   launchOpenAI: 'openai',
   launchDeepSeek: 'deepseek',
   launchGemini: 'gemini',
+  launchCodex: 'codex',
   launchLocal: 'local',
   launchCustom: 'proxy',
 }
@@ -606,9 +607,11 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
           ? t('DeepSeek 视觉')
           : slot === 'gemini'
             ? 'Gemini · ' + model.model
-            : localPlanner
-              ? (en ? 'Local · ' : '本地 · ') + model.model
-              : model.model
+            : slot === 'codex'
+              ? model.model && model.model !== 'codex' ? 'Codex · ' + model.model : 'Codex'
+              : localPlanner
+                ? (en ? 'Local · ' : '本地 · ') + model.model
+                : model.model
         : t('请选择视觉模型')
     const endpoint = ['primary', 'alternate'].includes(slot) ? caps.endpoint : model?.endpoint
     const recipient = needsKey
@@ -617,7 +620,9 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
         ? 'DeepSeek (' + endpoint + ')'
         : slot === 'gemini'
           ? 'Gemini (' + endpoint + ')'
-          : model?.ollamaCloud ? 'Ollama Cloud (' + endpoint + ')' : endpoint
+          : slot === 'codex'
+            ? en ? 'OpenAI (Codex CLI)' : 'OpenAI（Codex CLI）'
+            : model?.ollamaCloud ? 'Ollama Cloud (' + endpoint + ')' : endpoint
     const canGuide = keyMode || ready
     const displays = Array.isArray(caps.displays) ? caps.displays : []
     selectedDisplayId = syncDisplayOptions($('launchDisplay'), caps.displays, selectedDisplayId)
@@ -670,7 +675,9 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
       : '实际点击会短暂借用光标并可能切换目标前台窗口。'
     const endpointNote = localPlanner
       ? t('请确认该服务在本机推理，服务本身可能转发数据。')
-      : en ? 'API fees may apply.' : '可能计费。'
+      : slot === 'codex'
+        ? en ? 'Uses your Codex plan.' : '使用你的 Codex 账号额度。'
+        : en ? 'API fees may apply.' : '可能计费。'
     const shared = en
       ? `Audio stays local. ${recipient} receives ${axEnabled ? '' : 'partial transcripts, '}commands, recent actions and images of ${launchArea}. ${endpointNote}`
       : `语音在本机识别。${recipient} 接收${axEnabled ? '' : '转写片段、'}指令、近期操作和${launchArea}截图。${endpointNote}`
@@ -933,7 +940,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
   for (const [id, name] of Object.entries(providerButtons)) {
     $(id).onclick = () => {
       const configured = $('launchCredentials').hidden && $('launchLocalPanel').hidden
-      if (name === 'proxy' || configured) return openSettings(null, name === 'local' ? 'ollama' : name)
+      if (name === 'proxy' || name === 'codex' || configured) return openSettings(null, name === 'local' ? 'ollama' : name)
       if (provider !== name) {
         provider = name
         $('launchKey').value = ''

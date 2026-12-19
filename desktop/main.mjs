@@ -14,6 +14,7 @@ import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { createSetup } from './setup.mjs'
 import { probeConnection } from './probe.mjs'
+import { cancelCodexLogin, closeCodexRuntime, readCodexStatus, startCodexLogin } from './codex-planner.mjs'
 import { discoverLocalModels } from './local-discovery.mjs'
 import { SpeechPool } from './speech-pool.mjs'
 import electron from 'electron'
@@ -1231,6 +1232,7 @@ function dispose({ keepSpeech = false } = {}) {
   stopMic('dispose')
   if (!keepSpeech) speech.close()
   session.forget()
+  closeCodexRuntime()
   if (axCollector) {
     void axCollector.close()
     axCollector = null
@@ -1687,6 +1689,15 @@ function register() {
           // The renderer cannot navigate. Reload only the existing packaged window.
           win.webContents.reload()
           break
+        case 'codexStatus':
+          return await readCodexStatus()
+        case 'codexLogin':
+          if (control || selecting) throw Error('请先退出桌面控制')
+          return await startCodexLogin({
+            onAuthUrl: (url) => shell.openExternal(url),
+          })
+        case 'codexCancelLogin':
+          return cancelCodexLogin()
         case 'testConnection':
           if (control || selecting) throw Error('请先退出桌面控制')
           if (probing) return 'busy'
@@ -1708,6 +1719,7 @@ function register() {
           if (op === 'saveConnection' && (data.provider === 'ollama' || data.provider === 'lmstudio') &&
               verifiedLocal !== localProbeId(data)) throw Error('Test this local model with an image before saving.')
           verifiedLocal = null
+          closeCodexRuntime()
           if (op === 'saveConnection') setup.save(data)
           else if (op === 'unlockConnection') setup.unlock()
           else setup.clear()
@@ -2005,6 +2017,7 @@ else app.whenReady().then(async () => {
 })
 app.on('window-all-closed', () => app.quit())
 app.on('will-quit', () => {
+  closeCodexRuntime()
   tts.dispose()
   speech.close()
   updater?.dispose()

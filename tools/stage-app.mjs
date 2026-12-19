@@ -30,6 +30,7 @@ const sources = {
     'bridge.mjs',
     'capture.mjs',
     'chat-vision.mjs',
+    'codex-planner.mjs',
     'config.mjs',
     'control.mjs',
     'control-index.mjs',

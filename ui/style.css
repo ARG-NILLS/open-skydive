@@ -1507,6 +1507,27 @@ body:not(.desktop) #status {
   gap: 8px;
   margin-bottom: 12px;
 }
+#codexPanel {
+  display: grid;
+  gap: 6px;
+}
+#codexPanel[hidden] {
+  display: none;
+}
+#codexStatusText,
+#codexNote {
+  margin: 0;
+  font-size: 12px;
+  color: #506580;
+}
+#codexStatusText[data-error="yes"] {
+  color: #b42318;
+}
+#codexActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .launchProviders button {
   flex: 1 1 82px;
   min-height: 36px;

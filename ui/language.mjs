@@ -490,6 +490,48 @@ const translations = {
   '指针已偏移，已取消点击': 'Pointer drifted before click. Cancelled.',
   '缺少无障碍命中复检能力，已取消点击': 'Missing accessibility hit-test verification. Click cancelled.',
   '无障碍目标绑定已失效': 'Accessibility target binding expired.',
+  'Codex（本机 CLI）': 'Codex (local CLI)',
+  '登录 Codex 账号': 'Sign in with Codex',
+  取消登录: 'Cancel sign-in',
+  刷新状态: 'Refresh status',
+  '正在检查本机 Codex CLI…': 'Checking local Codex CLI…',
+  '正在等待浏览器完成 Codex 登录…': 'Waiting for Codex sign-in in your browser…',
+  '已取消 Codex 登录。': 'Codex sign-in cancelled.',
+  '可选（留空使用 Codex 默认视觉模型）': 'Optional (leave blank for Codex default vision model)',
+  '测试会向 OpenAI 发送内置蓝方块图片和固定短文本，消耗 Codex 账号额度。':
+    'The test sends a built-in blue square and a fixed prompt to OpenAI and uses your Codex quota.',
+  '本机 Codex CLI 会读取现有配置和登录状态。仅支持通过 ChatGPT 账号连接 OpenAI。执行任务时会发送指令、近期操作和所选屏幕的截图。':
+    'The local Codex CLI reads its configuration and sign-in state. Only ChatGPT sign-in with OpenAI is supported. Tasks send instructions, recent actions and screenshots of the selected display to OpenAI.',
+  '未检测到本机 Codex CLI，请先安装后再连接': 'Codex CLI was not found on this machine. Install it first.',
+  'Codex 账号尚未登录，请先在设置中点击登录': 'Codex account is not signed in. Click Sign in with Codex in Settings.',
+  '当前 Codex 账号或套餐不可用，请检查账号状态': 'This Codex account or plan is unavailable. Check your account status.',
+  'Codex 账号已达到用量或频率限制，请稍后重试': 'Codex account usage or rate limit reached. Try again later.',
+  '所选 Codex 模型不支持图片输入，请更换支持视觉的模型':
+    'The selected Codex model does not support image input. Choose a vision-capable model.',
+  'Codex CLI 的服务地址或只读隔离校验失败，已阻止连接':
+    'Connection blocked because the Codex CLI endpoint or read-only isolation check failed.',
+  'Codex 规划会话尝试调用外部工具，已拦截并中止本轮规划':
+    'Codex planning attempted an unauthorized tool call and was aborted.',
+  '所选 Codex 模型不可用，请检查模型名称': 'The selected Codex model is unavailable. Check the model ID.',
+  'Codex 规划超时，请稍后重试': 'Codex planning timed out. Try again.',
+  'Codex 服务暂不可用，请稍后重试': 'Codex service is temporarily unavailable. Try again later.',
+  'Codex 连接中断或响应异常，请重试': 'Codex connection dropped or returned an invalid response. Retry.',
+  'Codex 没有返回有效的规划结果': 'Codex did not return a valid plan.',
+  '已取消操作。': 'Operation cancelled.',
+  '未检测到本机 Codex CLI。请先安装官方 Codex CLI，再点击刷新或测试。':
+    'Codex CLI was not found on this machine. Install the official Codex CLI, then refresh or test again.',
+  '本机 Codex 尚未登录。请点击“登录 Codex 账号”完成官方登录流程。':
+    'Codex is not signed in yet. Click Sign in with Codex to complete the official sign-in flow.',
+  '当前 Codex 账号或套餐暂不可用，请核对账号状态或改用其他模型连接。':
+    'This Codex account or plan is currently unavailable. Check your account or choose another connection.',
+  'Codex 账号已达到当前用量或频率限制，请稍后再试。':
+    'Your Codex account hit a usage or rate limit. Try again later.',
+  '所选 Codex 模型不支持图片输入，请留空使用默认视觉模型或更换支持图片的模型。':
+    'The selected Codex model does not support image input. Leave blank for the default vision model or choose another model.',
+  '连接已阻止。请检查 Codex CLI 是否使用 OpenAI 官方服务、只读沙箱并已禁用工具和 MCP。':
+    'Connection blocked. Check that Codex CLI uses the official OpenAI service and a read-only sandbox with tools and MCP disabled.',
+  '检测到规划会话尝试调用外部工具，已立即拦截。':
+    'Blocked an unauthorized tool call attempt from the Codex planning session.',
   待命时预热本地语音: 'Preload local speech while ready',
   本机离线语音播报: 'Local offline voice playback',
   '耳机模式（允许开口打断播报）': 'Headphone mode (voice barge-in)',
@@ -544,6 +586,14 @@ const probeMessages = {
   timeout: '连接超时，请检查网络后重试。',
   network: '无法连接，请检查网络和服务地址。',
   busy: '请等待上一次测试完成。',
+  cancelled: '已取消操作。',
+  codexMissing: '未检测到本机 Codex CLI。请先安装官方 Codex CLI，再点击刷新或测试。',
+  codexUnauthenticated: '本机 Codex 尚未登录。请点击“登录 Codex 账号”完成官方登录流程。',
+  codexAccountUnavailable: '当前 Codex 账号或套餐暂不可用，请核对账号状态或改用其他模型连接。',
+  codexQuota: 'Codex 账号已达到当前用量或频率限制，请稍后再试。',
+  codexNoVision: '所选 Codex 模型不支持图片输入，请留空使用默认视觉模型或更换支持图片的模型。',
+  codexIsolation: '连接已阻止。请检查 Codex CLI 是否使用 OpenAI 官方服务、只读沙箱并已禁用工具和 MCP。',
+  codexToolBlocked: '检测到规划会话尝试调用外部工具，已立即拦截。',
 }
 
 export function probeMessage(code, provider) {

@@ -37,7 +37,7 @@ try {
   assert(await $('launchDemo').isVisible())
   assert(await $('launchKey').isHidden())
   await $('welcomeDesktop').click()
-  for (const id of ['launchDeepSeek', 'launchOpenAI', 'launchGemini', 'launchLocal', 'launchCustom'])
+  for (const id of ['launchDeepSeek', 'launchOpenAI', 'launchGemini', 'launchCodex', 'launchLocal', 'launchCustom'])
     assert(await $(id).isVisible())
   assert.equal(await $('brainSingle').getAttribute('aria-pressed'), 'true')
   assert.equal(await $('launchPrelocate').isChecked(), false)
