@@ -419,6 +419,17 @@ test('bridge discovery enforces 0700/0600 POSIX permissions, rejects symlinks an
   }
 })
 
+test('icacls descriptor parsing distinguishes a D: drive path from the DACL', () => {
+  const sid = 'S-1-5-21-111111111-222222222-333333333-1001'
+  const path = 'D:\\a\\_temp\\mcp'
+  const dacl = `D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${sid})`
+  const saved = (descriptor) => `\uFEFF${path}\r\n${descriptor}\r\n`
+  assert.equal(verifyWindowsSddl(saved(dacl), sid).ok, true)
+  assert.equal(verifyWindowsSddl(saved(dacl + '(A;;FR;;;WD)'), sid).ok, false)
+  assert.equal(verifyWindowsSddl(saved(''), sid).ok, false)
+  assert.equal(verifyWindowsSddl(`${path}(A;;FA;;;${sid})\r\nD:P(A;;FA;;;BA)`, sid).ok, false)
+})
+
 test('Windows SDDL verifier and Windows ACL discovery checks accept private user ACLs and reject broad ACLs', () => {
   const sid = 'S-1-5-21-111111111-222222222-333333333-1001'
   assert.equal(verifyWindowsSddl(`D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${sid})`, sid).ok, true)

@@ -102,15 +102,17 @@ export function verifyWindowsSddl(sddl, currentUserSid) {
   if (typeof currentUserSid !== 'string' || !SID_PATTERN.test(currentUserSid)) {
     return { ok: false, error: 'Could not determine current Windows user SID.' }
   }
-  if (typeof sddl !== 'string' || !sddl.includes('D:')) {
+  // A single-target icacls /save record contains the path followed by its
+  // descriptor. A drive prefix such as D:\ is not the start of a DACL.
+  const lines = typeof sddl === 'string' ? sddl.trim().split(/\r?\n/) : []
+  sddl = lines.length <= 2 ? lines.at(-1)?.trim() : null
+  if (!sddl || !/^D:(?![\\/])/.test(sddl)) {
     return { ok: false, error: 'Missing Windows DACL on bridge discovery path.' }
   }
   if (/NO_ACCESS_CONTROL/i.test(sddl)) {
     return { ok: false, error: 'Unprotected Windows ACL on bridge discovery path.' }
   }
-  const daclStart = sddl.indexOf('D:')
-  const saclStart = sddl.indexOf('S:', daclStart + 2)
-  const dacl = saclStart === -1 ? sddl.slice(daclStart + 2) : sddl.slice(daclStart + 2, saclStart)
+  const dacl = sddl.slice(2).split('S:', 1)[0]
   const aceMatches = [...dacl.matchAll(/\(([^()]*)\)/g)]
   if (!aceMatches.length) {
     return { ok: false, error: 'Empty Windows DACL on bridge discovery path.' }
@@ -161,9 +163,11 @@ function defaultWindowsAcl() {
           targetPath,
           '/inheritance:r',
           '/grant:r',
-          `*S-1-5-18:${perm}`,
-          `*S-1-5-32-544:${perm}`,
           `*${sid}:${perm}`,
+          '/grant:r',
+          `*S-1-5-18:${perm}`,
+          '/grant:r',
+          `*S-1-5-32-544:${perm}`,
         ],
         { windowsHide: true, timeout: 5000, stdio: 'ignore' },
       )
@@ -176,12 +180,7 @@ function defaultWindowsAcl() {
           timeout: 5000,
           stdio: 'ignore',
         })
-        const text = readFileSync(saveFile, 'utf16le')
-        const line = text
-          .split(/\r?\n/)
-          .map((s) => s.trim())
-          .find((s) => s.includes('D:'))
-        return line || ''
+        return readFileSync(saveFile, 'utf16le')
       } finally {
         try {
           unlinkSync(saveFile)
@@ -227,7 +226,7 @@ function ensurePrivateDir({
     const sid = windowsAcl.getCurrentUserSid()
     if (created) windowsAcl.restrict(dir, true, sid)
     const check = verifyWindowsSddl(windowsAcl.readSddl(dir), sid)
-    if (!check.ok) throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
+    if (!check.ok) throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH, { cause: Error(check.error) })
     return { sid }
   }
 
