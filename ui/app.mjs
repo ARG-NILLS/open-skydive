@@ -299,8 +299,9 @@ function render(state) {
   badge.hidden = !state.approvedApp
   badge.textContent = state.approvedApp ? t('已允许连续输入') + ' · ' + state.approvedApp : ''
   badge.title = badge.textContent
-  reviewId = state.id
   $('review').hidden = !review
+  $('messageRecipient').hidden = !review || !state.messageReview
+  if ($('messageRecipient').hidden) $('messageRecipient').textContent = ''
   $('resume').hidden = phase !== 'paused'
   $('dismiss').hidden = review || ['paused', 'running', 'thinking'].includes(phase)
   if (review) {
@@ -309,7 +310,8 @@ function render(state) {
     $('allow').textContent = t(state.messageReview ? '确认发送' : state.taskReview ? groupedLabel : ms ? '立即执行' : '确认执行')
     if (state.messageReview) {
       const { recipient, text } = state.messageReview
-      $('why').textContent = t('收件人') + ' · ' + recipient + '\n' + text
+      $('messageRecipient').textContent = t('收件人') + ' · ' + recipient
+      $('why').textContent = text
     } else if (state.taskReview) {
       $('why').textContent = t('允许本条指令在当前应用连续输入文字和使用导航键。需复核的点击和提交将另行确认。')
     } else if (ms) {
@@ -325,7 +327,12 @@ function render(state) {
     } else {
       $('why').textContent = t(state.review || '请检查执行目标和内容。')
     }
+    if (reviewId !== state.id) {
+      $('why').scrollTop = 0
+      $('feedback').scrollTop = 0
+    }
   }
+  reviewId = state.id
   if (!state.report?.requests.length && ['done', 'idle'].includes(phase) && state.text?.length < 28)
     hideTimer = setTimeout(() => {
       if (!$('activity').open) $('feedback').hidden = true
@@ -484,6 +491,7 @@ function configure(settings) {
     $('panelPolicy').querySelector('[value=turbo]').disabled = cfg.brain === 'dual'
     $('panelPolicy').value = cfg.brain === 'dual' && activePolicy === 'turbo' ? 'smart' : activePolicy
     $('panelPolicy').dataset.policy = $('panelPolicy').value
+    $('panelPolicy').title = askPolicyNote($('panelPolicy').value, { dual: cfg.brain === 'dual' })
   }
   if (native && model && !model.textOnly) localStorage.setItem('brain', cfg.brain || 'single')
   $('model').title = $('model').textContent
@@ -682,8 +690,8 @@ function notice() {
   if (mode === 'valen')
     parts.push(
       en
-        ? 'No API key required on the default endpoint. High-risk clicks (send, delete, pay, credentials) always require approval.'
-        : '默认免费接口无需 API 密钥。发送、删除、付款或凭据等高风险点击始终需要确认。',
+        ? 'No API key required on the default endpoint. Deletions, payments and credential fields always require approval.'
+        : '默认免费接口无需 API 密钥。删除、付款或凭据等高风险操作始终需要确认。',
     )
   if (mode === 'codex')
     parts.push(

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { actionRisk, delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, toPoint, visibleOnly } from '../src/actions.mjs'
+import { actionRisk, delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, visibleOnly } from '../src/actions.mjs'
 import { assessSafetyFloor } from '../src/safety-floor.mjs'
 import { checkReplan, checkRisk, confirmListSelection, createLabelObserver, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, matchObservedLabel, riskReview, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
@@ -19,13 +19,13 @@ import { cancelCodexLogin, closeCodexRuntime, readCodexStatus, startCodexLogin }
 import { discoverLocalModels } from './local-discovery.mjs'
 import { SpeechPool } from './speech-pool.mjs'
 import electron from 'electron'
-import { clearPanelPosition, viewport } from '../src/viewport.mjs'
+import { viewport } from '../src/viewport.mjs'
 import { createVoiceTest } from '../src/voice-test.mjs'
 import { canvasGoal, canvasGoalMet, paletteNames } from '../src/canvas-state.mjs'
 import { Session, defaults } from '../src/session.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
-import { snapshot, snapshotWithMeta, visualEvidence, compareEvidence, inspectTarget, isTargetStable, selectionPanels, revalidateAction } from './capture.mjs'
-import { captureDesktopSample, createAxCollector, observeDesktopFrame } from './ax.mjs'
+import { snapshot, snapshotWithMeta, visualEvidence, compareEvidence, inspectTarget, isTargetStable, selectionPanels, revalidateAction, targetPadding } from './capture.mjs'
+import { captureAxPreview, captureDesktopSample, createAxCollector, observeDesktopFrame } from './ax.mjs'
 import { VisualStream } from './visual-stream.mjs'
 import { watchPlanning } from './planning-watch.mjs'
 import { VoiceFlow, awaitingReplacement, literalClicks } from './voice-flow.mjs'
@@ -54,7 +54,8 @@ import { LocalTts } from './tts.mjs'
 import { createBridgeController } from './bridge.mjs'
 import { createUpdater } from './updater.mjs'
 import { claimSingleInstance, revealWindow } from './single-instance.mjs'
-import { registerShortcuts, sameWindowUrl, shouldMinimizeOnClose } from './window-policy.mjs'
+import { assertScreenUnlocked, registerShortcuts, sameWindowUrl, shouldMinimizeOnClose } from './window-policy.mjs'
+import { macScreenLocked } from './macos.mjs'
 import { createTrayController } from './tray.mjs'
 import { PttSession } from './ptt.mjs'
 
@@ -201,12 +202,14 @@ async function image(signal, compact = false) {
 }
 
 function timing(stage, start) {
-  if (process.env.SKYDIVE_TIMINGS === '1')
-    console.info('timing', stage, Math.round(performance.now() - start))
+  const ms = Math.round(performance.now() - start)
+  if (process.env.SKYDIVE_TIMINGS === '1') console.info('timing', stage, ms)
+  else if (typeof stage === 'string' && stage.startsWith('invalidated')) console.warn('[skydive]', stage, ms + 'ms')
 }
 
 function getAxCollector() {
   if (!control || !session.config.axTree || !supportsAxTree()) return null
+  control.assertUnlocked()
   if (!axCollector) axCollector = createAxCollector()
   return axCollector
 }
@@ -316,13 +319,11 @@ const stream = new VisualStream({
   capture: image,
   digest,
   focus: focusToken,
-  wants: () =>
-    !!(
-      control &&
-      session.config.continuous &&
-      session.state.phase !== 'review' &&
-      ((session.controller && session.task?.flow) || (mic && turns.current && !turns.current.committed))
-    ),
+  wants() {
+    if (!control || !session.config.continuous || session.state.phase === 'review') return false
+    control.assertUnlocked()
+    return !!((session.controller && session.task?.flow) || (mic && turns.current && !turns.current.committed))
+  },
 })
 function recentImage(signal, compact = false, after = -Infinity) {
   return stream.active
@@ -374,11 +375,9 @@ function prepareSpeech(turn) {
       // Partial speech only gets local feedback. The committed clause captures
       // its own frame and AX bindings, even if the spoken label is unchanged.
       if (settings.axTree) {
-        const result = await getAxCollector()?.snapshot(
-          { pid: focusToken(), area: control.area, panels: [win.getBounds()], display: control.display, budgetMs: 65 },
-          signal,
-        )
-        return result?.observation
+        const collector = getAxCollector()
+        if (collector) return captureAxPreview(control, collector, focusToken(), signal)
+        return
       }
       if (settings.prelocate && intent && !intent.desired) {
         const goal = (intent.gesture === 'mark' ? 'Mark ' : 'Click ') + intent.label
@@ -632,11 +631,12 @@ const host = {
     const baseline = options.baseline ?? targets.describeFrame(frame)
     return watchPlanning({
       ...options,
-      intervalMs: stream.active ? 100 : 350,
+      intervalMs: stream.active ? 100 : 500,
       initialFocus: initialFocus === undefined ? focusToken() : initialFocus,
       focus: focusToken,
       baseline,
       evidence: (sample) => sample === frame ? baseline : targets.describeFrame(sample),
+      // Match the baseline JPEG quality so compression noise cannot move a target.
       read: (signal) => recentImage(signal, compact, performance.now()),
     })
   },
@@ -672,7 +672,7 @@ const host = {
   },
   async recheck(before, a, signal, compact) {
     mark({ name: 'clearPreview' })
-    await dodgePanelFor(a, signal)
+    await control?.dodgePanelFor(a, signal, targetPadding(control.area, before))
     // Approval may have been open for minutes. Clear the overlay, acquire
     // a fresh frame after approval, and fail closed if the target moved.
     // Do not start a new video stream underneath the approval marker.
@@ -746,6 +746,7 @@ const host = {
     if (!planned?.evidence) return false
     const verifyTarget = !!control && ['click', 'doubleClick', 'rightClick'].includes(a.name)
     mark({ name: 'clearPreview' })
+    if (verifyTarget) await control.dodgePanelFor(a, signal, targetPadding(control.area, planned.evidence))
     return revalidateAction({
       planned, action: a, signal, verifyTarget,
       settle: verifyTarget ? [40, 115, 160] : [0],
@@ -963,9 +964,11 @@ const host = {
     if (cfg.desktop) {
       if (!control) throw Error('桌面控制已退出')
       mark({ name: 'clearPreview' })
-      await dodgePanelFor(a, signal)
+      await control.dodgePanelFor(a, signal)
+      const settle = cfg.mode === 'vision' && !cfg.guide && !session.task?.voice && !session.task?.flow
+      const focusBefore = settle && a.name === 'click' ? focusToken() : null
       await control.perform(a, cfg, signal, assertFocus, beforePress, verifyAx)
-      if (cfg.mode === 'vision' && !cfg.guide && !session.task?.voice && !session.task?.flow) {
+      if (settle) {
         const settleMs =
           a.name === 'type' || (a.name === 'key' && (a.key === 'primary+k' || a.key === 'primary+f'))
             ? 260
@@ -976,6 +979,8 @@ const host = {
                 : 0
         // Give desktop UI transitions, smooth scrolling, search popovers and dropdown results a brief window to paint.
         if (settleMs) await delay(settleMs, signal)
+        // Switching/opening another app (e.g. via Dock or background window click) takes longer to finish painting.
+        if (focusBefore != null && focusToken() !== focusBefore) await delay(280, signal)
       }
       if (stream.active) stream.invalidate()
       timing(a.name === 'scroll' ? `scroll(dy=${a.dy ?? 0},dx=${a.dx ?? 0})` : a.name, started)
@@ -1590,8 +1595,13 @@ function fault(reason) {
   send('error', reason)
 }
 
+function checkDesktopStart() {
+  assertScreenUnlocked(electron.powerMonitor, process.platform === 'darwin' ? macScreenLocked : undefined)
+}
+
 async function chooseRegion(options) {
   if (selecting) return
+  checkDesktopStart()
   stopMic()
   session.takeOver()
   const request = typeof options === 'string' ? { language: options } : (options ?? {})
@@ -1645,6 +1655,7 @@ async function chooseRegion(options) {
     const query = { lang, ...(request.label ? { display: String(request.label).slice(0, 80) } : {}) }
     await picker.loadFile(join(root, 'ui/select.html'), { query })
     if (!picker.isDestroyed()) {
+      checkDesktopStart()
       win.hide()
       picker.setBounds(display.bounds)
       picker.show()
@@ -1654,16 +1665,6 @@ async function chooseRegion(options) {
   } finally {
     if (!picker.isDestroyed()) picker.destroy()
   }
-}
-
-async function dodgePanelFor(a, signal) {
-  if (!control || !win || win.isDestroyed() || a.x == null || isAxClick(a)) return
-  const points = [toPoint(a, control.area)]
-  if (a.x2 != null) points.push(toPoint({ x: a.x2, y: a.y2 }, control.area))
-  const next = clearPanelPosition(win.getBounds(), points, control.display.workArea)
-  if (!next) return
-  win.setPosition(next.x, next.y)
-  await delay(70, signal)
 }
 
 function positionPanel(height, display = control?.display ?? screen.getPrimaryDisplay()) {
@@ -1754,6 +1755,7 @@ async function configure(options, notify = true) {
   let pending
   try {
     if (settings.desktop) {
+      checkDesktopStart()
       if (process.platform === 'linux' && isWaylandSession()) {
         pendingPortal = pending = new AbortController()
         portal = await openWaylandPortal(electron, targetDisplay, {
@@ -2480,21 +2482,25 @@ else app.whenReady().then(async () => {
       }),
       observe: (signal) => {
         if (!control) throw Error('请先开启桌面控制或桌面标注')
+        control.assertDisplay()
         return snapshot(electron, control, win, session.config.region, signal, false, {
           overlay: overlayCaptureGuard,
         })
       },
       annotate: (a) => {
         if (!control || !overlay || overlay.isDestroyed()) throw Error('请先开启桌面控制或桌面标注')
+        control.assertUnlocked()
         mark(a)
       },
       act: (actions, goal) => {
         if (!control) throw Error('请先开启桌面控制或桌面标注')
+        control.assertUnlocked()
         session.submitActions(actions, goal, { onAccepted: supersedeSpeech })
         return session.state
       },
       submit: (command) => {
         if (!control) throw Error('请先开启桌面控制或桌面标注')
+        control.assertUnlocked()
         session.submitLocalCommand(command, { onAccepted: supersedeSpeech })
         return session.state
       },

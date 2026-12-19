@@ -477,7 +477,7 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await $('launchAskPolicy').selectOption('turbo')
   assert.match(
     await $('launchPolicyHint').innerText(),
-    lang === 'en' ? /this session only.*sending messages.*Password fields/i : /仅本次会话生效.*发送消息.*密码字段/,
+    lang === 'en' ? /this session only.*typed requests.*send ordinary single-line messages.*password fields/i : /仅本次会话生效.*文字指令.*自动发送普通单行消息.*密码字段/,
   )
   await $('launchAskPolicy').selectOption('always')
   assert.equal(await $('launchAskPolicy').inputValue(), 'always')
@@ -489,6 +489,7 @@ export async function checkIncrementalUI(browser, origin, lang) {
   assert.equal(await page.evaluate(() => window.applied.askPolicy), 'always')
   assert.equal(await page.evaluate(() => localStorage.getItem('askPolicy')), 'always')
   // Selecting Turbo never persists to localStorage and clears on restart/reload.
+  assert.match(await $('panelPolicy').locator('[value=turbo]').textContent(), lang === 'en' ? /auto-send/i : /自动发送/)
   await $('panelPolicy').selectOption('turbo')
   assert.equal(await page.evaluate(() => window.applied.askPolicy), 'turbo')
   assert.equal(await page.evaluate(() => localStorage.getItem('askPolicy')), 'always')
@@ -701,6 +702,21 @@ export async function checkIncrementalUI(browser, origin, lang) {
     if (override.desktop) {
       const height = () => $('dock').evaluate((node) => node.offsetHeight)
       const idle = await height()
+      const text = ['Hello', '', '<em>literal</em>', 'X'.repeat(350), ...Array(15).fill('line')].join('\n')
+      const send = { phase: 'review', text: '确认发送消息', messageReview: { recipient: 'Alex', text } }
+      await emit('state', { ...send, id: 60 })
+      assert.equal(await $('why').textContent(), text)
+      assert(await $('why').evaluate((el) => {
+        el.scrollTop = el.scrollHeight
+        return getComputedStyle(el).whiteSpace === 'pre-wrap' && el.scrollTop > 0 && el.scrollWidth <= el.clientWidth
+      }))
+      assert.equal(await $('messageRecipient').innerText(), (lang === 'en' ? 'Recipient' : '收件人') + ' · Alex')
+      assert.equal(await $('allow').innerText(), lang === 'en' ? 'Send message' : '确认发送')
+      await emit('state', { ...send, id: 61 })
+      assert.equal(await $('why').evaluate((el) => el.scrollTop), 0)
+      await emit('state', { phase: 'review', id: 62, text: 'Check action', review: 'Confirm?' })
+      assert(await $('messageRecipient').isHidden())
+      assert.equal(await $('why').innerText(), 'Confirm?')
       await emit('state', { phase: 'running', text: 'test' })
       await $('pause').click()
       assert(await page.evaluate(() => window.calls.includes('pause')))

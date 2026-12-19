@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   action,
+  actionRisk,
   axTarget,
   canAutoRunOrdinary,
   canAutoRunTurbo,
@@ -24,6 +25,7 @@ import {
   evaluateApproval,
   isDangerousKey,
   isHighRiskText,
+  isSendAction,
   isSensitiveLabel,
   isTerminalApp,
   migrateAskPolicy,
@@ -91,6 +93,33 @@ test('only a send click or Enter can carry a message review', () => {
   assert.throws(() => action({ name: 'key', key: 'enter', messageReview: { text: 'Draft' } }), /文字为空/)
 })
 
+test('only message drafts accept line breaks and preserve their normalized text for review', () => {
+  const draft = '  first\r\n\rsecond\nthird  '
+  const text = '  first\n\nsecond\nthird  '
+  for (const send of [{ name: 'click', x: 8, y: 4 }, { name: 'key', key: 'enter' }]) {
+    const review = (body, recipient = 'Team') => action({ ...send, messageReview: { recipient, text: body } })
+    const multi = review(draft)
+    assert.deepEqual(multi.messageReview, { recipient: 'Team', text })
+    assert.equal(canCountdown(multi, { desktop: true, countdown: true }), false)
+    assert.equal(canAutoRunTurbo(multi), false)
+    assert.equal(canShareTaskApproval(multi), false)
+    assert.equal(review('a'.repeat(2498) + '\r\nb').messageReview.text.length, 2500)
+    for (const body of [' \n ', 'a'.repeat(2501), 'a\tb', 'a\x00b', 'a\x7fb', 'a\x85b', null])
+      assert.throws(() => review(body), /文字为空/)
+    for (const recipient of ['  ', 'a\nb', 'a\rb', 'a\u2028b', 'a\u2029b'])
+      assert.throws(() => review('Draft', recipient), /文字为空/)
+  }
+  for (const a of [
+    { name: 'type', text: draft },
+    { name: 'done', text: draft },
+    { name: 'click', x: 1, y: 2, note: draft },
+    { name: 'click', x: 1, y: 2, review: draft },
+  ]) assert.throws(() => action(a), /控制字符/)
+  const newline = action({ name: 'key', key: 'shift+enter' })
+  assert.equal(canAutoRunOrdinary(newline), false)
+  assert.equal(canAutoRunTurbo(newline), true)
+})
+
 test('scroll, mark, needsReview, describe and toPoint handle boundary values', () => {
   assert.throws(() => action({ name: 'scroll', dy: 0 }), /为零/)
   assert.deepEqual(action({ name: 'scroll', dy: -200 }), { name: 'scroll', dy: -200 })
@@ -131,6 +160,12 @@ test('scroll, mark, needsReview, describe and toPoint handle boundary values', (
   assert.equal(describe({ name: 'scroll', dy: 100, dx: 200 }), '向下向右滚动')
   assert.deepEqual(action({ name: 'key', key: 'shift+enter' }), { name: 'key', key: 'shift+enter' })
   assert.deepEqual(action({ name: 'key', key: 'primary+x' }), { name: 'key', key: 'primary+x' })
+  assert.deepEqual(action({ name: 'movePanel' }), { name: 'movePanel' })
+  assert.deepEqual(action({ name: 'movePanel', corner: 'bottom-left' }), { name: 'movePanel', corner: 'bottom-left' })
+  assert.throws(() => action({ name: 'movePanel', corner: 'center' }), /动作格式无效/)
+  assert.equal(describe({ name: 'movePanel' }), '移动控制条')
+  assert.equal(describe({ name: 'movePanel', corner: 'bottom-left' }), '移动控制条到左下角')
+  assert.equal(needsReview({ name: 'movePanel', corner: 'bottom-left' }, { desktop: true }), false)
   assert.equal(canShareTaskApproval(action({ name: 'key', key: 'shift+enter' })), false)
   assert.equal(canShareTaskApproval(action({ name: 'key', key: 'primary+x' })), false)
   assert.deepEqual(toPoint({ x: 500, y: 500 }, { x: 100, y: 200, width: 1001, height: 501 }), {
@@ -397,6 +432,9 @@ test('safety floor is unwaivable across always/smart/turbo and handles terminals
   })
   assert.equal(canAutoRunOrdinary(messageClick), false)
   assert.equal(canAutoRunTurbo(messageClick), true)
+  for (const risk of ['unknown', 'needs_review']) {
+    assert.equal(canAutoRunTurbo({ ...messageClick, [actionRisk]: risk }), false)
+  }
   assert.equal(canAutoRunTurbo(secretMessageClick), false)
   assert.equal(canAutoRunTurbo(action({ name: 'key', key: 'delete' })), false)
   assert.equal(canAutoRunTurbo(action({ name: 'key', key: 'primary+x' })), false)
@@ -464,7 +502,7 @@ test('smart mode and dual brain cannot authorize Enter without a current search 
       }
     }
   }
-  const turboCfg = { desktop: true, brain: 'single', askPolicy: 'turbo', fastDecision: false }
+  const turboCfg = { desktop: true, mode: 'vision', brain: 'single', askPolicy: 'turbo', fastDecision: false }
   for (const key of ['enter', 'shift+enter']) {
     const press = action({ name: 'key', key })
     assert.equal(canAutoRunTurbo(press), true)
@@ -472,6 +510,80 @@ test('smart mode and dual brain cannot authorize Enter without a current search 
     assert.equal(evaluateApproval(press, turboCfg, { focus: 'term', focusName: 'Terminal' }).requiresReview, true)
     assert.equal(evaluateApproval(press, turboCfg, { focus: 'chat', sensitiveFocused: true }).requiresReview, true)
     assert.equal(evaluateApproval(press, turboCfg, { focus: 'chat', voice: true }).requiresReview, true)
+  }
+})
+
+test('only focused, typed Single desktop vision sessions can auto-send in explicit Turbo', () => {
+  const config = { desktop: true, mode: 'vision', brain: 'single', askPolicy: 'turbo' }
+  const messageReview = { recipient: 'Alex', text: 'See you soon' }
+  const click = { name: 'click', x: 100, y: 50 }
+  const enter = { name: 'key', key: 'enter' }
+  const ctx = { focus: 'chat' }
+  for (const [raw, evidence] of [
+    [{ ...click, messageReview }, {}],
+    [{ ...enter, messageReview }, {}],
+    [click, { observedLabel: 'Send' }],
+    [click, { observedLabel: '发送' }],
+    [enter, {}],
+    [{ name: 'key', key: 'shift+enter' }, {}],
+  ]) {
+    const a = action(raw)
+    const check = (options, extra) => evaluateApproval(a, { ...config, ...options }, { ...ctx, ...evidence, ...extra })
+    assert.equal(check().autoAllowed, true)
+    for (const options of [
+      { askPolicy: 'always' }, { askPolicy: 'smart' }, { brain: 'dual' },
+      { mode: 'local' }, { guide: true }, { askPolicy: null, turbo: true },
+    ]) assert.equal(check(options).requiresReview, true, JSON.stringify(options))
+    for (const extra of [
+      { voice: true }, { flow: true }, { local: true }, { external: true }, { crossCheck: true },
+      { focus: null }, { focusName: 'Terminal' }, { sensitiveFocused: true }, { protectedHit: true },
+      { risk: 'unknown' }, { risk: 'needs_review' },
+    ]) assert.equal(check({}, extra).requiresReview, true, JSON.stringify(extra))
+  }
+})
+
+test('Turbo recognizes Send from an accessibility binding even without a planner label', () => {
+  const cfg = { desktop: true, mode: 'vision', brain: 'single', askPolicy: 'turbo' }
+  const click = { name: 'click' }
+  const ctx = { focus: 'chat', axClick: true, axBinding: { role: 'button', name: 'Send' } }
+  assert.equal(isSendAction(click, ctx), true)
+  assert.equal(evaluateApproval(click, cfg, ctx).autoAllowed, true)
+  for (const flag of ['previousSend', 'sensitiveDraft']) {
+    assert.equal(evaluateApproval(click, cfg, { ...ctx, [flag]: true }).requiresReview, true)
+  }
+})
+
+test('Turbo does not treat money transfers, bulk sends or sensitive drafts as ordinary messages', () => {
+  const cfg = { desktop: true, mode: 'vision', brain: 'single', askPolicy: 'turbo' }
+  const click = { name: 'click', x: 100, y: 50 }
+  const smart = evaluateApproval(click, { ...cfg, askPolicy: 'smart' }, { focus: 'files', observedLabel: 'File transfer' })
+  assert.equal(smart.autoAllowed, true)
+  for (const label of ['Send money', 'Send to all', 'Confirm send', '发送红包', '发送给所有人', '群发', 'Transfer']) {
+    const a = action({ ...click, [observedLabel]: label })
+    assert.equal(canAutoRunTurbo(a), false, label)
+    assert.equal(evaluateApproval(a, cfg, { focus: 'chat', observedLabel: label }).requiresReview, true, label)
+  }
+  for (const messageReview of [
+    { recipient: 'Alex', text: 'one\ntwo' },
+    { recipient: 'Alex', text: 'OTP 123456' },
+    { recipient: 'Alex', text: '4111 1111 1111 1111' },
+    { recipient: 'Alex', text: 'sk-1234567890abcdef' },
+    { recipient: '@everyone', text: 'Hello' },
+    { recipient: 'All staff', text: 'Hello' },
+    { recipient: 'All employees', text: 'Hello' },
+    { recipient: 'Team', text: '@here urgent' },
+    { recipient: '全体成员', text: 'Hello' },
+    { recipient: 'Team', text: '@所有人 集合' },
+    { recipient: '群发', text: 'Hello' },
+  ]) {
+    for (const raw of [click, { name: 'key', key: 'enter' }]) {
+      const a = action({ ...raw, messageReview })
+      assert.equal(canAutoRunTurbo(a), false)
+      const decision = evaluateApproval(a, cfg, { focus: 'chat' })
+      assert.equal(decision.requiresReview, true)
+      assert.equal(decision.allowCountdown, false)
+      assert.equal(decision.allowGrouped, false)
+    }
   }
 })
 

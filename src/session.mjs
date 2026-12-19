@@ -20,9 +20,11 @@ import {
   evaluateApproval,
   isEditableLabel,
   isEditableRole,
+  isSendAction,
   isSensitiveLabel,
   isSensitiveRole,
   isValidAskPolicy,
+  needsDraftReview,
 } from './safety-floor.mjs'
 import { PlanningTurn, StalePlan, untilAbort } from './planning-turn.mjs'
 import { Activity } from './activity.mjs'
@@ -129,27 +131,65 @@ function oscillatingScroll(history, a) {
   return reversals >= 2
 }
 
-function canRepeatReviewedClick(task, a, config) {
+// Coordinates are in thousandths of the viewport. Ignore small aiming errors.
+function sameSpot(a, b) {
+  return Math.abs(a.x - b.x) <= 8 && Math.abs(a.y - b.y) <= 8
+}
+
+function recentClicks(history) {
+  return history.filter((b) => clicks.has(b.name)).slice(-4)
+}
+
+// A repeated click needs uninterrupted typing. For safety checks, also inspect
+// fragments separated by cursor movement or scrolling.
+function justTypedDraft(history, includeEdits = false) {
+  let draft = ''
+  for (let i = history.length - 1; i >= 0; i--) {
+    const action = history[i]
+    if (!isInput(action)) continue
+    if (action.name === 'type') draft = action.text + draft
+    else if (action.name === 'key' && action.key === 'shift+enter') draft = '\n' + draft
+    else if (includeEdits && (action.name === 'scroll' || (action.name === 'key' && action.key !== 'enter'))) continue
+    else break
+  }
+  return draft
+}
+
+function canRepeatClick(task, a, config) {
   if (
     !config.desktop ||
     config.guide ||
     task.voice ||
     task.flow ||
     a.name !== 'click' ||
-    !a.review ||
+    !(a.review || a.messageReview) ||
     a[ocrTarget] ||
     isAxClick(a)
   )
     return false
-  // Allow an explicitly reviewed repeat click (manual confirmation, no countdown)
-  // only on a visibly changed screen when repeating the immediately preceding click
-  // (blocking A-B-A toggle loops) and strictly capped at 3 clicks at one spot.
   if (task.before == null || task.frame == null || task.frame === task.before) return false
-  const recentClicks = task.history.filter((b) => clicks.has(b.name))
-  const lastClick = recentClicks.at(-1)
-  if (!lastClick || Math.abs(a.x - lastClick.x) > 8 || Math.abs(a.y - lastClick.y) > 8) return false
-  const sameRecent = recentClicks.slice(-4).filter((b) => Math.abs(a.x - b.x) <= 8 && Math.abs(a.y - b.y) <= 8)
-  return sameRecent.length < 3
+  const recent = recentClicks(task.history)
+  const same = recent.filter((b) => sameSpot(a, b))
+  const previous = same.at(-1)
+  if (previous?.name !== 'click' || previous[ocrTarget] || isAxClick(previous)) return false
+
+  // A send cannot double as a pagination retry, even with an explicit review reason.
+  if (a.messageReview || previous.messageReview) {
+    if (!a.messageReview || !previous.messageReview) return false
+    return justTypedDraft(task.history) === a.messageReview.text
+  }
+
+  // Reviewed pagination must be consecutive and is capped at three clicks.
+  return previous === recent.at(-1) && same.length < 3
+}
+
+function repeatedClickFeedback(task, a, config) {
+  if (a.messageReview || recentClicks(task.history).findLast((b) => sameSpot(a, b))?.messageReview)
+    return 'This Send click repeats a recent action. Check whether the message was already sent. Do not resend it. For another requested reply, type the new draft and verify the recipient and complete text first.'
+  const hint = 'This click repeats a recent click at the same spot. If the text field is focused, use primary+a (if replacing) and type directly without clicking again.'
+  if (!a.review && canRepeatClick(task, { ...a, review: 'repeat' }, config))
+    return hint + ' To repeat a pagination or stepper click on this updated screen, include a short "review" reason explaining why.'
+  return hint + ' Otherwise choose a different control or use keyboard navigation.'
 }
 
 function goalCorrection(text) {
@@ -169,8 +209,7 @@ function modelGoal(goal, revisions) {
   return revisions ? { originalRequest: goal, revisions } : goal
 }
 
-// Coordinates are in thousandths of the viewport. Ignore small aiming errors
-// and intermediate moves/waits, including A-B-A and other short toggle loops.
+// Ignore intermediate moves/waits, including A-B-A and other short toggle loops.
 // Distinct verified OCR labels can legitimately occupy the same location.
 function repeatedInput(history, a) {
   if (a.name === 'type') {
@@ -178,14 +217,11 @@ function repeatedInput(history, a) {
     return last?.name === 'type' && last.text === a.text
   }
   if (!clicks.has(a.name)) return false
-  return history
-    .filter((b) => clicks.has(b.name))
-    .slice(-4)
-    .some((b) => {
-      if (a[ocrTarget] && b[ocrTarget] && a[ocrTarget].toLowerCase() !== b[ocrTarget].toLowerCase())
-        return false
-      return Math.abs(a.x - b.x) <= 8 && Math.abs(a.y - b.y) <= 8
-    })
+  return recentClicks(history).some((b) => {
+    if (a[ocrTarget] && b[ocrTarget] && a[ocrTarget].toLowerCase() !== b[ocrTarget].toLowerCase())
+      return false
+    return sameSpot(a, b)
+  })
 }
 
 // An answer, a limitation or a guide annotation can be useful with zero
@@ -232,15 +268,12 @@ function checkModelStep(task, a, config) {
       last.length === 2 &&
       last.every((old) => describe(old) === describe(a)) &&
       !canRepeatNavigation(task, a, config))
-  const repeatedClickOrType = repeatedInput(task.history, a) && !canRepeatReviewedClick(task, a, config)
+  const repeatedClickOrType = repeatedInput(task.history, a) && !canRepeatClick(task, a, config)
   if (repeatedNonClick || repeatedClickOrType) {
     const fallbackError = Error('检测到连续重复的动作，请接管或换个说法')
     if (canRecoverValidation(task, config) && !a[ocrTarget] && !isAxClick(a)) {
-      const screenChanged = task.before != null && task.frame != null && task.frame !== task.before
       const reason = clicks.has(a.name)
-        ? screenChanged
-          ? 'This click repeats a recent click at the same spot. If you already clicked a text field and it is focused, emit primary+a (if replacing) and type directly without clicking again. If you intentionally need to click the same pagination/stepper button again on this updated screen, include a short "review" reason explaining why; otherwise choose a different control or use keyboard keys.'
-          : 'This click repeats a recent click at the same spot. If you already clicked a text field and it is focused, emit primary+a (if replacing) and type directly without clicking again; otherwise choose a different control, adjusted coordinates, or keyboard navigation.'
+        ? repeatedClickFeedback(task, a, config)
         : a.name === 'type'
           ? 'This text was already typed in the previous step. Check the current screen and move to the next unsatisfied step, or return done if finished.'
           : scrollLoop
@@ -290,6 +323,10 @@ function oneInteraction(batch) {
 // Share the same validation for ordinary JSON and a completed stream suffix.
 function modelBatch(batch, adaptive, before, frame, allowUnchanged = false) {
   if (batch.slice(0, -1).some((a) => a.name === 'done')) throw Error('结束动作必须排在最后')
+  // Moving the mask invalidates the rest of the frame, even for guide-only
+  // annotations and planners that do not use adaptive input batching.
+  const panel = batch.findIndex((a) => a.name === 'movePanel')
+  if (panel >= 0) batch = batch.slice(0, panel + 1)
   // An input must be observed before a completion claim can be trusted.
   if (batch.at(-1)?.name === 'done' && batch.some(isInput)) batch.pop()
   const firstAx = batch.findIndex(isAxClick)
@@ -316,7 +353,7 @@ function batchSignature(task, config) {
   const signature = JSON.stringify(task.pending.map((a) => [describe(a), a[ocrTarget]]))
   const allowSingle =
     task.pending.length === 1 &&
-    (canRepeatReviewedClick(task, task.pending[0], config) || canRepeatNavigation(task, task.pending[0], config))
+    (canRepeatClick(task, task.pending[0], config) || canRepeatNavigation(task, task.pending[0], config))
   if (
     !allowSingle &&
     task.previousBatch === signature &&
@@ -373,6 +410,14 @@ function settleLiveTask(task, outcome) {
   task.live.settle?.(outcome)
 }
 
+const staleMessages = {
+  capture_timeout: '屏幕画面读取超时，请重试',
+  capture: '无法读取屏幕画面，请重试',
+  display: '显示器状态持续变化，请稍后重试',
+  target: '目标位置持续变化，请等界面稳定后重试',
+  body: '界面持续变化，请等画面稳定后重试',
+}
+
 function liveErrorOutcome(task, error) {
   const msg = error?.message || '操作中断'
   const executedActions = task.history.slice()
@@ -416,7 +461,7 @@ function liveErrorOutcome(task, error) {
   if (/仅标注模式|纯本地模式/.test(msg)) {
     return { status: 'rejected', reason: 'guide_only', error: msg, executed: false, executedActions }
   }
-  if (/目标已变化|界面持续变化/.test(msg)) {
+  if (error?.cause instanceof StalePlan || /目标已变化|界面持续变化/.test(msg)) {
     return { status: 'failed', reason: 'target_changed', error: msg, executed: false, executedActions }
   }
   return { status: 'failed', reason: 'error', error: msg, executed: false, executedActions }
@@ -448,7 +493,10 @@ async function modelPlan(host, task, config, memory, signal, { focus, inputHeld,
       signal.throwIfAborted()
       if (config.desktop && host.watchPlanning) {
         turn.watch((options) =>
-          host.watchPlanning({ ...options, frame, compact, initialFocus: focus, baseline: task.evidence }),
+          host.watchPlanning({
+            ...options, frame, compact, initialFocus: focus, baseline: task.evidence,
+            strict: () => Boolean(turn.strictWatch),
+          }),
         )
       }
     },
@@ -910,6 +958,8 @@ export class Session {
       throw Error('结束动作必须排在最后')
     }
     if (validated.at(-1).name !== 'done') validated.push({ name: 'done', text: '已完成' })
+    if (validated.slice(0, -2).some((a) => a.name === 'movePanel'))
+      throw Error('移动控制条后请重新观察屏幕再提交动作')
     return this.#startExternal(validated, goal, onAccepted)
   }
 
@@ -1015,7 +1065,7 @@ export class Session {
               continue
             }
           } else if (++stale <= 2) continue
-          else error = Error('界面持续变化，请等画面稳定后重试')
+          else error = Error(staleMessages[error.reason] ?? staleMessages.body, { cause: error })
         }
         settleLiveTask(task, liveErrorOutcome(task, error))
         this.interrupt()
@@ -1104,6 +1154,7 @@ export class Session {
         signal.throwIfAborted()
         if (a.name !== task.pending[0].gesture) throw Error('文字定位结果无效')
       }
+      if (a.name === 'movePanel' && !cfg.desktop) throw Error('只能在桌面模式下移动控制条')
       if (cfg.guide && !visibleOnly.has(a.name)) throw Error('仅标注模式下不能操作界面，请改用“圈出”或“指出”')
       if (!task.local) checkModelStep(task, a, cfg)
       if (a.name === 'done') {
@@ -1293,7 +1344,10 @@ export class Session {
       const resolvedRisk = cfg.fastDecision
         ? a[actionRisk] ?? (a[lowRiskClick] ? 'low' : a.review ? 'needs_review' : null)
         : null
-      const decision = evaluateApproval(a, cfg, {
+      const approvalContext = {
+        draft: explicitPolicy === 'turbo' && a.messageReview ? justTypedDraft(task.history, true) : '',
+        previousSend: task.previousSend,
+        sensitiveDraft: task.sensitiveDraft,
         local: task.local,
         external: task.external,
         voice: task.voice,
@@ -1318,8 +1372,11 @@ export class Session {
         risk: resolvedRisk,
         lowRiskClick: Boolean(a[lowRiskClick]),
         crossCheck,
-      })
+      }
+      const decision = evaluateApproval(a, cfg, approvalContext)
       const review = decision.requiresReview
+      const strictWatch = Boolean(decision.safetyFloor || resolvedRisk === 'unknown')
+      if (task.turn) task.turn.strictWatch = strictWatch
       const startApproval = decision.allowGrouped
       reuseApproval = decision.reuseApproval
       if (decision.safetyFloor || (!decision.reuseApproval && !decision.autoAllowed) || !sameApprovedFocus) {
@@ -1331,8 +1388,10 @@ export class Session {
           clicks.has(a.name) &&
           this.host.recheck &&
           (review || decision.policy === 'smart' || decision.policy === 'turbo'))
-      if (task.turn && a.name !== 'wait') {
-        if (!cfg.fastDecision || !isInput(a)) await task.turn.check(a)
+      if (task.turn && a.name !== 'wait' && a.name !== 'movePanel') {
+        // The parallel capture may predate a risk vote that made this click sensitive.
+        if (!cfg.fastDecision || !isInput(a) || (strictWatch && clicks.has(a.name)))
+          await task.turn.check(a)
         signal.throwIfAborted()
         task.turn.preview = !!(review && a.x != null && this.host.preview)
         // Do not mistake our own annotation for an obscured click target.
@@ -1369,9 +1428,14 @@ export class Session {
       } else if (crossCheck) await untilAbort(verifyTarget(), signal)
       signal.throwIfAborted()
       if (review || crossCheck) task.reviewer = null
-      // A wait is also a boundary. Do not take a subsequent click from
+      // A wait or panel move is also a boundary. Do not take a subsequent click from
       // the old frame just because the two actions arrived separately.
-      if (task.turn && (!visibleOnly.has(a.name) || (a.name === 'wait' && task.turn.streaming))) {
+      if (
+        task.turn &&
+        (!visibleOnly.has(a.name) ||
+          a.name === 'movePanel' ||
+          (a.name === 'wait' && task.turn.streaming))
+      ) {
         const suffix = await task.turn.finish()
         signal.throwIfAborted()
         if (suffix) {
@@ -1381,7 +1445,9 @@ export class Session {
           signature = batchSignature(task, cfg)
         }
         if (axClick && !resolveAxBinding(a, task.axContext)) throw new StalePlan('ax')
-        if (a.name !== 'wait') {
+        if (a.name === 'movePanel') {
+          task.turn.stopWatching()
+        } else if (a.name !== 'wait') {
           // The approval badge masks the point. Remove it before looking
           // there again. The native click checks below already do this and
           // wait for the compositor, so avoid a duplicate acquisition.
@@ -1571,13 +1637,27 @@ export class Session {
       task.inputInFlight = null
       task.validationFeedback = null
       task.history.push(a)
+      // Keep only risk flags across clicks, scrolling and cursor movement. A failed
+      // or rejected action must never clear the pending draft or count as a send.
+      if (explicitPolicy === 'turbo') {
+        if (a.name === 'type') {
+          task.previousSend = false
+          task.sensitiveDraft ||= needsDraftReview(a.text) || needsDraftReview(justTypedDraft(task.history, true))
+        } else if (a.name === 'key' && a.key === 'shift+enter') {
+          task.sensitiveDraft = true
+        } else if (isSendAction(a, approvalContext)) {
+          task.previousSend = true
+          task.sensitiveDraft = false
+        }
+      }
       if (task.live) {
         task.live.inputStarted = false
         task.live.executedActions = task.history.slice()
       }
-      // An explicit wait already settled the screen for the next observation.
+      // An explicit wait or panel move already settled the screen for the next observation.
       if (
         a.name !== 'wait' &&
+        a.name !== 'movePanel' &&
         ((!task.local && !task.pending.length && !(task.adaptive && isInput(a))) ||
           task.pending[0]?.name === 'locate')
       ) {

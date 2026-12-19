@@ -659,9 +659,20 @@ footer {
 #review {
   text-align: right;
 }
-#review p {
+#messageRecipient,
+#why {
   text-align: left;
+  overflow-wrap: anywhere;
+}
+#messageRecipient {
+  margin-top: 9px;
+  font-weight: 600;
+}
+#why {
   margin: 9px 0;
+  white-space: pre-wrap;
+  max-height: 160px;
+  overflow-y: auto;
 }
 #review .solid {
   margin-left: 16px;
