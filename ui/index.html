@@ -59,6 +59,11 @@
         <meter id="micLevel" min="0" max="1" value="0" aria-label="输入音量"></meter>
         <p id="micResult" class="launchNote" role="status">点击检测后，请允许麦克风访问并说几句话。只检测音量，6 秒后自动停止。</p>
         <button id="micPermission" class="setupLink" hidden>打开麦克风设置</button>
+        <div class="between micCheck">
+          <strong>3 · 测试短语（本机识别）</strong>
+          <button id="checkPhrase" class="outline" disabled aria-describedby="phraseResult"><i data-icon="mic"></i><span id="checkPhraseLabel">开始测试</span></button>
+        </div>
+        <p id="phraseResult" class="launchNote" role="status"></p>
         <button id="voiceTry" class="solid">去画布试一试<i data-icon="next"></i></button>
         <button id="voiceDesktop" class="setupLink">继续连接真实桌面</button>
       </section>

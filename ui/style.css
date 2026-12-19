@@ -1565,6 +1565,9 @@ body:not(.desktop) #status {
   height: 16px;
   margin-bottom: 6px;
 }
+#phraseResult {
+  overflow-wrap: anywhere;
+}
 #voiceTry {
   margin-top: 28px;
 }

@@ -1026,6 +1026,9 @@ function event(op, data) {
       if (studio.active && micOn) studio.status(t('正在聆听…'))
       refresh()
       break
+    case 'voiceTest':
+      launch?.phraseTranscript(data)
+      break
     case 'studioTranscript':
       if (studio.active && micOn) {
         if (data.final) studio.submit(data.text)

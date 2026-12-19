@@ -20,6 +20,7 @@ import { discoverLocalModels } from './local-discovery.mjs'
 import { SpeechPool } from './speech-pool.mjs'
 import electron from 'electron'
 import { clearPanelPosition, viewport } from '../src/viewport.mjs'
+import { createVoiceTest } from '../src/voice-test.mjs'
 import { canvasGoal, canvasGoalMet, paletteNames } from '../src/canvas-state.mjs'
 import { Session, defaults } from '../src/session.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
@@ -153,6 +154,14 @@ const executedActions = new WeakMap()
 const send = (op, value) => {
   if (win && !win.isDestroyed()) win.webContents.send('event', op, value)
 }
+const voiceTest = createVoiceTest({
+  speech,
+  audio,
+  send,
+  busy: () => testingMic || mic || ptt.isActive() || control || pendingPortal || session.controller,
+  allowMic: () => process.platform !== 'darwin' || systemPreferences.askForMediaAccess('microphone'),
+  getConfig: () => ({ path: config.voicePath, speed: session.config.speed }),
+})
 function restrict(w) {
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   w.webContents.on('will-navigate', (e) => e.preventDefault())
@@ -1023,6 +1032,7 @@ function warmSpeech(speed = preferredWarmSpeed()) {
     !speechWarmupEnabled ||
     mic ||
     testingMic ||
+    voiceTest.active ||
     !win ||
     win.isDestroyed() ||
     !win.isVisible() ||
@@ -1494,6 +1504,7 @@ function setLiveScreenShare(options = {}) {
 }
 
 function stopMic(reason = 'mic-stop') {
+  voiceTest.stop()
   testingMic = false
   stopSpeaking(reason)
   audio.releaseInput('local-mic')
@@ -1908,7 +1919,7 @@ async function commitPttMic(pttId) {
 function permissionHandlers() {
   const profile = win.webContents.session
   const audioOnly = (wc, permission, _origin, details) =>
-    wc === win.webContents && permission === 'media' && (mic || liveMic || testingMic) && details?.mediaType !== 'video'
+    wc === win.webContents && permission === 'media' && (mic || liveMic || testingMic || voiceTest.active) && details?.mediaType !== 'video'
   profile.setPermissionCheckHandler(audioOnly)
   profile.setPermissionRequestHandler((wc, permission, callback, details) => {
     callback(!!(audioOnly(wc, permission) && details.mediaTypes?.every((t) => t === 'audio')))
@@ -1972,8 +1983,10 @@ function register() {
   ipcMain.on('reply', (e, id, value) => {
     if (valid(e)) requests.get(id)?.(value)
   })
-  ipcMain.on('pcm', (e, chunk) => {
+  ipcMain.on('pcm', (e, chunk, testId) => {
     if (!valid(e) || !(chunk instanceof Float32Array) || chunk.length > 2400) return
+    // A late test packet must never reach Live or the command recognizer.
+    if (testId !== undefined) return voiceTest.push(testId, chunk)
     if (tts.isGatingMic()) return
     if (liveMic && geminiLive?.ready && audio.inputOwner?.id === 'gemini-live') {
       geminiLive.pushAudio(chunk)
@@ -2000,6 +2013,7 @@ function register() {
     try {
       if (trayController?.captureBlocked() && (
         ['configure', 'submit', 'selectRegion', 'liveStart', 'liveScreenShare', 'resume'].includes(op) ||
+        (op === 'voiceTest' && !data?.stop) ||
         (op === 'testMic' && data) || (op === 'mic' && data && data.action !== 'cancel')
       )) throw Error('应用已暂停，请先唤出窗口')
       switch (op) {
@@ -2012,8 +2026,13 @@ function register() {
         case 'testMic':
           // The volume meter runs locally. Keep the PCM / speech planner gate closed.
           if (data === true) stopSpeaking('test-mic')
-          testingMic = data === true && !mic && !liveMic && !control
+          testingMic = data === true && !mic && !audio.inputOwner && !control
           return testingMic
+        case 'voiceTest':
+          if (!Number.isSafeInteger(data?.id)) return false
+          if (data.stop) return voiceTest.stop(data.id)
+          if (!modelFiles(config.voicePath)) return 'missing'
+          return await voiceTest.start(data.id)
         case 'stopTts':
           return stopSpeaking('ui-stop')
         case 'setSpeechPrefs': {
@@ -2022,7 +2041,7 @@ function register() {
             if (typeof data.ttsHeadphones === 'boolean') tts.setHeadphones(data.ttsHeadphones)
             if (typeof data.speechWarmup === 'boolean' && process.env.SKYDIVE_SPEECH_WARMUP !== '0') {
               speechWarmupEnabled = data.speechWarmup
-              if (!speechWarmupEnabled && !mic) speech.close()
+              if (!speechWarmupEnabled && !mic && !voiceTest.active) speech.close()
               else if (speechWarmupEnabled && (standby || control || practiceReady)) warmSpeech()
             }
             if (typeof data.ttsEnabled === 'boolean') tts.setEnabled(data.ttsEnabled)
@@ -2400,10 +2419,12 @@ else app.whenReady().then(async () => {
     dispose()
   })
   win.on('hide', () => {
+    voiceTest.stop(undefined, { cancelled: true })
     stopSpeaking('window-hide')
     if (!mic) speech.close()
   })
   win.on('minimize', () => {
+    voiceTest.stop(undefined, { cancelled: true })
     stopSpeaking('window-minimize')
     if (!mic) speech.close()
   })
