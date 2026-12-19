@@ -6,7 +6,7 @@
 
 ## 1. 离线改一张海报（免密钥、免权限）
 
-打开 **Open Skydive**，点 **一键体验**。画布会换配色、把标题改成 Golden Hour，再圈出收藏。想自己操作，可以点 **进入练习画布**。[单文件 HTML](open-skydive.html?raw=true) 仅支持页面内练习。
+打开 **Open Skydive**，点 **一键体验**。画布会换配色、把标题改成 Golden Hour，再圈出收藏。想自己操作，可以点 **进入练习画布**。如果只想在页面内练习，可以下载[最新版单文件 HTML](https://github.com/Valen-Team/open-skydive/releases/latest/download/open-skydive.html) 后用浏览器打开。
 
 <img src="media/launch-zh.png" width="560" alt="欢迎页可一键体验、设置语音或连接真实桌面">
 

@@ -108,7 +108,7 @@ With local speech recognition, microphone audio stays on your device. Vision req
 
 ## Try the offline practice canvas in a minute
 
-No API key, account or desktop permissions needed. Click **Try the demo** in the app, open the [online canvas](https://valen-team.github.io/open-skydive/demo/), or download the [standalone HTML](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.1/open-skydive.html).
+No API key, account or desktop permissions needed. Click **Try the demo** in the app, open the [online canvas](https://valen-team.github.io/open-skydive/demo/), or download the [latest standalone HTML](https://github.com/Valen-Team/open-skydive/releases/latest/download/open-skydive.html) and open it in your browser.
 
 1. **Poster.** Open **♫ Moon Beat → Poster**, paste the line below and press **Enter**:
 

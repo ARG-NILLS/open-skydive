@@ -110,7 +110,7 @@ irm https://raw.githubusercontent.com/Valen-Team/open-skydive/main/scripts/insta
 
 ## 一分钟离线体验（免密钥、免权限）
 
-在桌面应用点 **一键体验**，或直接打开[在线练习画布](https://valen-team.github.io/open-skydive/demo/) / [单文件 HTML](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.1/open-skydive.html)：
+在桌面应用点 **一键体验**，也可以打开[在线练习画布](https://valen-team.github.io/open-skydive/demo/)，或下载[最新版单文件 HTML](https://github.com/Valen-Team/open-skydive/releases/latest/download/open-skydive.html) 后用浏览器打开。
 
 1. **改海报。** 打开 **♫ 夜航现场 → 海报**，粘贴指令后按 **Enter**：
 
