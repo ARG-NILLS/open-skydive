@@ -29,7 +29,8 @@ import { VisualStream } from './visual-stream.mjs'
 import { watchPlanning } from './planning-watch.mjs'
 import { VoiceFlow, awaitingReplacement, literalClicks } from './voice-flow.mjs'
 import { cancelled, unfinished, voiceLabel } from './voice-intent.mjs'
-import { Control } from './control.mjs'
+import { Control, applyControlCapabilitiesToSettings } from './control.mjs'
+import { hasVerifiedWaylandEmergencyStop, isWaylandPortalDisabled, isWaylandSession, openWaylandPortal } from './wayland.mjs'
 import {
   createOverlayCaptureGuard,
   findDisplayById,
@@ -94,6 +95,7 @@ let selecting = null
 let win,
   overlay,
   control,
+  pendingPortal,
   axCollector,
   bridge,
   geometry,
@@ -1489,6 +1491,8 @@ function supersedeSpeech() {
 }
 
 function dispose({ keepSpeech = false } = {}) {
+  pendingPortal?.abort()
+  pendingPortal = null
   stopLive('dispose')
   audio.stopAll('dispose')
   stopMic('dispose')
@@ -1685,8 +1689,23 @@ async function configure(options, notify = true) {
   }
   const wasDesktop = !!control
   dispose({ keepSpeech: true })
+  let effectiveSettings = settings
+  let portal
+  let pending
   try {
     if (settings.desktop) {
+      if (process.platform === 'linux' && isWaylandSession()) {
+        pendingPortal = pending = new AbortController()
+        portal = await openWaylandPortal(electron, targetDisplay, {
+          signal: pending.signal,
+          expectedDisplayId: targetDisplay.id,
+          guide: settings.guide,
+          emergencyStopAvailable: hasVerifiedWaylandEmergencyStop(process.env, Boolean(shortcut)),
+        })
+        pending.signal.throwIfAborted()
+        pendingPortal = null
+        if (!sameDisplayMetrics(targetDisplay, portal.display)) throw Error('显示器已变化，请重新选择屏幕')
+      }
       control = new Control(electron, win, {
         displayId: targetDisplay.id,
         region,
@@ -1726,21 +1745,25 @@ async function configure(options, notify = true) {
           closeSession()
           send('error', reason)
         },
-      })
+      }, portal ? () => portal : undefined)
+      effectiveSettings = applyControlCapabilitiesToSettings(settings, control.capabilities)
       makePanel()
     } else if (wasDesktop) makeStudio()
-    session.config = settings
-    if (settings.axTree) getAxCollector()?.warmup()
+    session.config = effectiveSettings
+    if (effectiveSettings.axTree) getAxCollector()?.warmup()
   } catch (e) {
+    portal?.close()
+    if (pending?.signal.aborted && pendingPortal !== pending) throw Error('已取消 Wayland Portal 授权')
     dispose()
     makeStudio()
     session.config = { ...defaults }
     send('configured', session.config)
     throw e
   }
-  if (notify) send('configured', settings)
-  session.update('idle', '')
-  warmSpeech(settings.speed)
+  if (notify) send('configured', effectiveSettings)
+  const capabilityNotice = control?.capabilities?.warnings?.length ? control.capabilities.warnings.join('；') : ''
+  session.update('idle', capabilityNotice)
+  warmSpeech(effectiveSettings.speed)
 }
 
 async function startMic(inStudio = false) {
@@ -1827,6 +1850,15 @@ function capabilities() {
     hotkey: shortcut,
     voiceHotkey: voiceShortcut,
     platform: process.platform,
+    linuxSession:
+      process.platform === 'linux'
+        ? {
+            wayland: isWaylandSession(process.env),
+            emergencyStop: hasVerifiedWaylandEmergencyStop(process.env, Boolean(shortcut)),
+            portalDisabled: isWaylandPortalDisabled(process.env),
+          }
+        : null,
+    controlCapabilities: control?.capabilities ?? null,
     displays: listDisplays(screen),
     axTree: {
       supported: axSupported,
@@ -2061,14 +2093,16 @@ function register() {
           mark({ name: 'clear' })
           break
         case 'stop':
+          pendingPortal?.abort()
           stopLive('stop')
           stopMic('stop')
           session.stop()
           mark({ name: 'clear' })
           break
         case 'escape':
-          // Desktop Escape is handled independently by the hardware poll.
-          if (!control) {
+          pendingPortal?.abort()
+          // Desktop Escape is handled independently by the hardware poll when available.
+          if (!control || !control.capabilities?.keyState) {
             stopLive('escape')
             stopMic('escape')
             session.escape()
@@ -2237,7 +2271,7 @@ else app.whenReady().then(async () => {
       // The menu bar and Dock can change the work area without changing capture coordinates.
       if (metrics?.length === 1 && metrics[0] === 'workArea') return
       selecting?.destroy()
-      if (control) {
+      if (control || pendingPortal) {
         geminiLive?.notifyDisplayChanged()
         closeSession()
         send('error', '显示器已变化，已退出桌面控制，请重新选择屏幕')
@@ -2247,7 +2281,7 @@ else app.whenReady().then(async () => {
   electron.powerMonitor.on('suspend', () => {
     stopLive('suspend')
     stopSpeaking('suspend')
-    if (control) closeSession()
+    if (control || pendingPortal) closeSession()
     else {
       session.stop()
       stopMic('suspend')

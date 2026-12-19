@@ -306,26 +306,37 @@ export async function snapshotWithMeta(platform, control, panel, region, signal,
   const { desktopCapturer, nativeImage, screen } = platform
   const display = control.display
   const startBounds = { ...panel.getBounds() }
-  const sources = await withOverlayHidden(
+  if (control.capabilities?.captureSource === 'none') {
+    throw Error('无法从 Wayland Portal 授权流获取一致画面，已停止控制')
+  }
+  const portal = control.driver?.captureFrame
+  const captured = await withOverlayHidden(
     options?.overlay,
-    () =>
-      desktopCapturer.getSources({
-        types: ['screen'],
-        thumbnailSize: captureThumbnailSize(display),
-        fetchWindowIcons: false,
-      }),
+    () => portal
+      ? control.driver.captureFrame(signal)
+      : desktopCapturer.getSources({
+          types: ['screen'],
+          thumbnailSize: captureThumbnailSize(display),
+          fetchWindowIcons: false,
+        }),
     signal,
   )
   signal.throwIfAborted()
   control.assertDisplay()
-  const source = selectDisplaySource(sources, display, () => screen.getAllDisplays())
-  if (!source) {
-    throw Error('无法唯一确定所选显示器画面，请重新选择屏幕（不会回退到主屏）')
+  let frame
+  if (portal) {
+    const { bitmap, width, height } = captured
+    frame = nativeImage.createFromBitmap(bitmap, { width, height })
+    if (frame.isEmpty()) throw Error('无法从 Wayland Portal 授权流获取画面')
+  } else {
+    const source = selectDisplaySource(captured, display, () => screen.getAllDisplays())
+    if (!source) throw Error('无法唯一确定所选显示器画面，请重新选择屏幕（不会回退到主屏）')
+    if (control.driver?.verifyCaptureSource && !control.driver.verifyCaptureSource(source, display, screen.getAllDisplays()))
+      throw Error('无法确认捕获画面与 Wayland 授权流来源一致，已停止控制')
+    if (!source.thumbnail || source.thumbnail.isEmpty())
+      throw Error('无法获取所选显示器画面，请检查录屏权限或重新选择屏幕（不会回退到主屏）')
+    frame = source.thumbnail
   }
-  if (!source.thumbnail || source.thumbnail.isEmpty()) {
-    throw Error('无法获取所选显示器画面，请检查录屏权限或重新选择屏幕（不会回退到主屏）')
-  }
-  const frame = source.thumbnail
   const size = frame.getSize()
   const layout = (bounds) =>
     frameLayout({ display: display.bounds, region, panel: bounds }, size.width, size.height)

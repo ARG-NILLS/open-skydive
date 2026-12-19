@@ -75,6 +75,21 @@ const translations = {
   'Gemini 响应被安全策略拦截，已停止': 'Gemini blocked the response for safety reasons. Stopped.',
   'Gemini 没有完成响应，已停止': 'Gemini returned an incomplete response. Stopped.',
   '桌面控制需要 X11 会话。Wayland 下仍可使用练习画布。': 'Desktop control requires X11. The practice canvas works on Wayland.',
+  'Wayland 指针操作会移动系统光标，无法自动归位，键盘输入已禁用。':
+    'Wayland pointer actions move the system cursor without returning it. Keyboard input is disabled.',
+  '可在系统共享指示器中停止共享。': 'Use the system sharing indicator to stop sharing.',
+  'Wayland Portal 已通过 SKYDIVE_WAYLAND_PORTAL=0 关闭。请取消该环境变量或切换至 X11 会话；练习画布仍可用。':
+    'Wayland Portal is disabled by SKYDIVE_WAYLAND_PORTAL=0. Unset it or switch to X11; the practice canvas still works.',
+  'Wayland 未确认全局停止快捷键，仅申请屏幕共享用于标注，不申请鼠标或键盘权限。':
+    'Without a verified global stop shortcut, Wayland only requests screen sharing for annotations. No mouse or keyboard access is requested.',
+  'Wayland 会话无法确认目标窗口焦点归属，已禁用键盘输入与快捷键注入':
+    'Wayland cannot confirm target window focus; keyboard input and shortcuts are disabled.',
+  'Wayland 无法读取全局物理指针位置，已禁用虚拟指针借还归位与移动接管检测':
+    'Wayland cannot read global physical pointer coordinates; pointer borrow-return and movement takeover detection are disabled.',
+  'Wayland 会话无法保证紧急停止，已降级为仅查看与标注（Guide-only）模式':
+    'Emergency stop cannot be guaranteed on this Wayland session; downgraded to view and guide-only mode.',
+  'Wayland Portal 授权已撤销或连接已断开，已停止采集与输入':
+    'Wayland Portal authorization was revoked or disconnected; capture and input have stopped.',
   '请让 Open Skydive 与目标应用使用相同的权限级别。': 'Run Open Skydive and the target app at the same privilege level.',
   辅助功能: 'Accessibility',
   屏幕录制: 'Screen Recording',

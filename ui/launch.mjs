@@ -232,9 +232,16 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
     if (!caps?.platform || $('launchDesktop').hidden || compact) return
     const box = $('launchPermissions')
     if (caps.platform !== 'darwin') {
-      box.textContent = caps.platform === 'linux'
-        ? t('桌面控制需要 X11 会话。Wayland 下仍可使用练习画布。')
-        : t('请让 Open Skydive 与目标应用使用相同的权限级别。')
+      box.textContent =
+        caps.platform === 'linux'
+          ? caps.linuxSession?.wayland
+            ? caps.linuxSession.portalDisabled
+              ? t('Wayland Portal 已通过 SKYDIVE_WAYLAND_PORTAL=0 关闭。请取消该环境变量或切换至 X11 会话；练习画布仍可用。')
+              : caps.linuxSession.emergencyStop
+                ? t('Wayland 指针操作会移动系统光标，无法自动归位，键盘输入已禁用。')
+                : t('Wayland 未确认全局停止快捷键，仅申请屏幕共享用于标注，不申请鼠标或键盘权限。')
+            : t('桌面控制需要 X11 会话。Wayland 下仍可使用练习画布。')
+          : t('请让 Open Skydive 与目标应用使用相同的权限级别。')
       return
     }
     const access = await call('permissions')
@@ -648,7 +655,10 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
         ? `Full ${screenName}`
         : `整个${screenName}`
     $('launchGuideRow').hidden = !canGuide
+    const wayland = caps.linuxSession?.wayland
+    const guideRequired = wayland && !caps.linuxSession.emergencyStop
     if (!canGuide) $('launchGuide').checked = false
+    else if (guideRequired) $('launchGuide').checked = true
     const guideEnabled = canGuide && $('launchGuide').checked
     const axPlatformReady =
       !!caps?.axTree?.supported && (keyMode || (ready && axSlotSupported(slot, model)))
@@ -670,7 +680,9 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
       : ''
     $('launchDisclosure').hidden = !ready && !keyMode
     const modelLabel = ready ? model?.model || recipient : recipient
-    const clickFocusNote = en
+    const clickFocusNote = wayland
+      ? t('Wayland 指针操作会移动系统光标，无法自动归位，键盘输入已禁用。')
+      : en
       ? 'Actual clicks briefly borrow the cursor and may switch the foreground window.'
       : '实际点击会短暂借用光标并可能切换目标前台窗口。'
     const endpointNote = localPlanner
@@ -690,7 +702,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
       shared,
       localPlanner && !guideEnabled && brain === 'dual' && dualDisclosure(caps.fastDecider, true),
       controlNote,
-      en ? 'Press Esc twice to exit.' : '双按 Esc 退出。',
+      wayland ? t('可在系统共享指示器中停止共享。') : en ? 'Press Esc twice to exit.' : '双按 Esc 退出。',
       !guideEnabled && askPolicyNote(askPolicy, { dual: brain === 'dual' }),
       axEnabled && axDisclosure(caps, { modelName: modelLabel, endpoint: recipient, area: launchArea }),
     ].filter(Boolean).join(' ')
@@ -731,6 +743,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice })
       'language',
     ])
       $(id).disabled = busy
+    $('launchGuide').disabled = busy || Boolean(guideRequired)
     $('launchLocalScan').disabled = busy || localScanning
     $('launchAx').disabled = busy || !canAx
     $('launchAskPolicy').disabled = busy || missingDisplay
