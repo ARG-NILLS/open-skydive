@@ -1813,6 +1813,9 @@ const spanishTranslations = {
   "Screen is locked. Global voice input cancelled.": "La pantalla está bloqueada. Entrada de voz global cancelada.",
   "Key-state check failed. Global recording stopped safely.": "Falló la comprobación del estado de la tecla. Grabación global detenida de forma segura.",
   "App is paused in tray. Show the window before using voice.": "La app está en pausa en la bandeja. Muestra la ventana antes de usar la voz.",
+  "Allow local control reading (Accessibility)": "Permitir lectura local de controles (Accesibilidad)",
+  "This session cannot verify top-level window occlusion; accessibility controls are read-only.": "Esta sesión no puede verificar la oclusión de la ventana superior; los controles de accesibilidad son de solo lectura.",
+  "Sensitive control bounds could not be confirmed; accessibility targeting blocked.": "No se pudieron confirmar los límites del control sensible; selección por accesibilidad bloqueada.",
 }
 
 const spanishSetupErrors = {
