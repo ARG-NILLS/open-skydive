@@ -88,6 +88,8 @@ let acting,
   desktopFromLaunch = false,
   probeVersion = 0,
   voiceState = 'idle',
+  voiceProgress = '',
+  voiceError = '',
   speechWarmup = true,
   ttsState = { available: null, enabled: false, headphones: false, speaking: false, engine: null, voices: 0, reason: null },
   updateState = null,
@@ -1025,10 +1027,13 @@ function event(op, data) {
     case 'trayStatus':
       caps.tray = data
       refreshTray()
-      launch?.refresh(caps, voiceState)
+      launch?.refresh(caps)
       break
     case 'voiceProgress':
-      if (voiceState === 'loading') $('launchVoiceState').textContent = $('voiceNote').textContent = t('已下载') + ' ' + data
+      if (voiceState === 'loading') {
+        voiceProgress = data
+        showVoiceProgress()
+      }
       break
     case 'voiceReady':
       voiceReady = true
@@ -1136,7 +1141,7 @@ function event(op, data) {
       caps.displays = Array.isArray(data) ? data : []
       refreshLive()
       if (settingsOpen) notice()
-      launch?.refresh(caps, voiceState)
+      launch?.refresh(caps)
       break
   }
 }
@@ -1314,6 +1319,12 @@ function refreshSpeechPrefs() {
   }
 }
 
+function showVoiceProgress() {
+  $('launchVoiceState').textContent = $('voiceNote').textContent = voiceProgress
+    ? t('已下载') + ' ' + voiceProgress
+    : t('正在后台下载语音包…')
+}
+
 function refreshVoice() {
   launch?.refresh(caps, voiceState)
   const busy = voiceState === 'loading'
@@ -1324,13 +1335,13 @@ function refreshVoice() {
     : t('离线语音')
   $('downloadVoice').hidden = caps.voice || !caps.canInstallVoice
   $('downloadVoice').disabled = busy
-  $('downloadVoice').textContent = t(voiceState === 'failed' ? '重新下载' : '下载语音包')
+  $('downloadVoice').textContent = t(busy ? '正在下载…' : voiceState === 'failed' ? '重新下载' : '下载语音包')
   const note = $('voiceNote')
   note.dataset.error = voiceState === 'failed' ? 'yes' : 'no'
   note.hidden = $('voiceBox').hidden || (caps.voice && voiceState !== 'ready')
   if (caps.voice) note.textContent = t('关闭设置，点击麦克风开始说话。再次点击波形可停止收音。')
-  else if (busy) note.textContent = t('正在下载并校验语音包…')
-  else if (voiceState === 'failed') note.textContent = t('下载失败，请检查网络或镜像后重试')
+  else if (busy) showVoiceProgress()
+  else if (voiceState === 'failed') $('launchVoiceState').textContent = note.textContent = t(voiceError || '下载失败，请检查网络或镜像后重试')
   else if (!caps.canInstallVoice) note.textContent = t('请检查语音包路径')
   else
     note.textContent = en
@@ -1614,6 +1625,10 @@ if (native) {
     settings(slot, brain, provider) {
       if (settingsOpen) return closeSettings()
       showSettings(true)
+      if (!$('launchAudio').hidden && (voiceState === 'loading' || voiceState === 'failed')) {
+        openSpeechSetup()
+        return
+      }
       $('brain').value = brain
       if (slot) {
         $('mode').value = slot === 'primary' ? 'vision' : slot
@@ -2342,7 +2357,7 @@ if (native) {
     saveVoiceTriggerMode(voiceTriggerMode)
     notice()
     refresh()
-    launch?.refresh(caps, voiceState)
+    launch?.refresh(caps)
   }
   const updateTrayPref = (patch) => {
     call('setTrayPreferences', patch)
@@ -2350,7 +2365,7 @@ if (native) {
         if (next) {
           caps.tray = next
           refreshTray()
-          launch?.refresh(caps, voiceState)
+          launch?.refresh(caps)
         }
       })
       .catch(report)
@@ -2403,22 +2418,30 @@ if (native) {
   }
   navigator.mediaDevices?.addEventListener?.('devicechange', refreshMicDevices)
   refreshMicDevices()
-  $('launchVoice').onclick = $('downloadVoice').onclick = async () => {
+  async function installVoice(mode) {
+    if (voiceState === 'loading') return
+    voiceProgress = mode === 'watch' ? caps.voiceDownload : ''
+    voiceError = ''
+    $('launchMirrorOption').hidden = $('mirrorOption').hidden = true
     voiceState = 'loading'
     refreshVoice()
-    $('voiceNote').scrollIntoView({ block: 'nearest' })
+    if (settingsOpen) $('voiceNote').scrollIntoView({ block: 'nearest' })
     try {
-      const info = await call('installVoice')
+      const info = await call('installVoice', mode)
       caps.voice = info.voice
       voiceState = info.voice ? 'ready' : 'failed'
-    } catch {
+      $('launchMirrorOption').hidden = $('mirrorOption').hidden = !info.offerMirrors
+    } catch (error) {
+      voiceError = error.message
       voiceState = 'failed'
     } finally {
       refreshVoice()
       refresh()
-      if (settingsOpen && !$('voiceNote').hidden) $('voiceNote').scrollIntoView({ block: 'nearest' })
     }
   }
+  $('launchVoice').onclick = $('downloadVoice').onclick = () => installVoice()
+  $('launchMirrorRetry').onclick = $('mirrorRetry').onclick = () => installVoice('mirrors')
+  if (caps.voiceDownload != null) void installVoice('watch')
 }
 setupLab(
   () => {

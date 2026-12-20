@@ -51,6 +51,10 @@
           <button id="launchVoice">下载语音包</button>
           <span id="launchVoiceState" role="status"></span>
         </div>
+        <div id="launchMirrorOption" class="launchNote" hidden>
+          <button id="launchMirrorRetry" class="setupLink">尝试第三方镜像</button>
+          <span>镜像站会收到你的 IP 地址和公开下载链接。下载后仍会校验文件。</span>
+        </div>
         <p class="launchNote">从 GitHub 下载并校验，安装后可离线使用。</p>
         <div class="between micCheck">
           <strong>2 · 测试麦克风</strong>
@@ -287,6 +291,10 @@
         <button id="downloadVoice" class="outline">下载语音包</button>
       </div>
       <p id="voiceNote" role="status" hidden></p>
+      <div id="mirrorOption" class="disclosure" hidden>
+        <button id="mirrorRetry" class="setupLink">尝试第三方镜像</button>
+        <span>镜像站会收到你的 IP 地址和公开下载链接。下载后仍会校验文件。</span>
+      </div>
       <details id="liveBox" hidden>
         <summary>Gemini Live 实时语音<span id="liveBadge"></span></summary>
         <div id="liveDisclosure" class="disclosure"></div>

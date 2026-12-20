@@ -73,7 +73,8 @@ let config = base,
   fastGoalVerifier,
   setup,
   updater,
-  installing = false
+  installing,
+  voiceProgress = ''
 
 function syncDeciders(next = config) {
   config = next
@@ -1937,6 +1938,36 @@ function permissionHandlers() {
   })
 }
 
+async function downloadSpeechPack(useMirrors) {
+  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+  if (useMirrors && !base.customVoiceSource) env.SKYDIVE_GITHUB_MIRRORS = 'auto'
+  const download = promisify(execFile)(process.execPath, [join(root, 'tools', 'voice-install.mjs')], {
+    env,
+    windowsHide: true,
+    timeout: 900000,
+    maxBuffer: 4 * 1024 * 1024,
+  })
+  createInterface({ input: download.child.stdout }).on('line', (line) => {
+    const match = /^已下载 (\d+\.\d MB(?: \d+%)?)$/.exec(line)
+    if (match) {
+      voiceProgress = match[1]
+      send('voiceProgress', voiceProgress)
+    }
+  })
+  try {
+    await download
+  } catch (error) {
+    // voice-install exits with 2 when the source fails. Local I/O errors can't be fixed by mirrors.
+    if (error.code === 2 || error.killed) {
+      return { voice: false, offerMirrors: !base.customVoiceSource && !useMirrors }
+    }
+    throw Error('语音包安装失败，请检查磁盘空间和写入权限')
+  }
+  if (!modelFiles()) throw Error('请检查语音包路径')
+  warmSpeech()
+  return { voice: true }
+}
+
 function capabilities() {
   const axSupported = supportsAxTree()
   return {
@@ -1945,6 +1976,7 @@ function capabilities() {
     updater: updater ? updater.status() : null,
     mcpBridge: bridge ? bridge.status() : null,
     canInstallVoice: !config.voicePath,
+    voiceDownload: installing ? voiceProgress : null,
     mode: session.config.mode,
     settings: session.config,
     ...modelMenu(config),
@@ -2158,30 +2190,16 @@ function register() {
           await configure({ ...defaults }, false)
           return capabilities()
         case 'installVoice':
-          if (selecting || installing || config.voicePath) throw Error('请检查语音包路径')
-          if (!modelFiles()) {
-            installing = true
-            try {
-              const download = promisify(execFile)(process.execPath, [join(root, 'tools', 'voice-install.mjs')], {
-                env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-                windowsHide: true,
-                timeout: 900000,
-                maxBuffer: 4 * 1024 * 1024,
-              })
-              createInterface({ input: download.child.stdout }).on('line', (line) => {
-                const match = /^已下载 (\d+\.\d MB(?: \d+%)?)$/.exec(line)
-                if (match) send('voiceProgress', match[1])
-              })
-              await download
-              if (!modelFiles()) throw Error()
-            } catch {
-              throw Error('下载失败，请检查网络或镜像后重试')
-            } finally {
-              installing = false
-            }
-          }
-          warmSpeech()
-          return capabilities()
+          if (installing) return await installing
+          // A reloaded window may rejoin a download, but must never start one.
+          if (modelFiles(config.voicePath)) return { voice: true }
+          if (data === 'watch') return { voice: false }
+          if (selecting || config.voicePath) throw Error('请检查语音包路径')
+          installing = downloadSpeechPack(data === 'mirrors').finally(() => {
+            installing = null
+            voiceProgress = ''
+          })
+          return await installing
         case 'displays':
           return listDisplays(screen)
         case 'selectRegion':

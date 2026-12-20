@@ -25,6 +25,12 @@ const translations = {
   '从 GitHub 下载并校验，安装后可离线使用。': 'Download from GitHub and verify the files for offline use.',
   '2 · 测试麦克风': '2 · Test your microphone',
   已下载: 'Downloaded',
+  尝试第三方镜像: 'Try third-party mirrors',
+  '镜像站会收到你的 IP 地址和公开下载链接。下载后仍会校验文件。':
+    'Mirrors receive your IP address and the public download URL. The file is still verified.',
+  '语音包安装失败，请检查磁盘空间和写入权限': 'Speech pack installation failed. Check disk space and write permissions.',
+  '正在后台下载语音包…': 'Downloading speech pack in the background…',
+  '正在下载…': 'Downloading…',
   开始检测: 'Test mic',
   停止检测: 'Stop test',
   输入音量: 'Input level',

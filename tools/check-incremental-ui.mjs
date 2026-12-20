@@ -109,7 +109,11 @@ export async function checkIncrementalUI(browser, origin, lang) {
         window.calls.push(op)
         if (op === 'boot' && fresh) return empty
         if (op === 'exit') return window.receive('configured', empty.settings)
-        if (op === 'installVoice') return { voice: true }
+        if (op === 'installVoice') {
+          if (!window.holdDownload) return { voice: true }
+          window.downloadMode = data
+          return new Promise((resolve) => { window.finishDownload = resolve })
+        }
         if (op === 'testMic') return (window.testingMic = data)
         if (op === 'voiceTest') {
           if (!data.stop && window.micBusy) return false
@@ -335,6 +339,40 @@ export async function checkIncrementalUI(browser, origin, lang) {
     assert.equal(await $('launchError').innerText(), 'Setup failed')
     assert(await $(id).isVisible())
   }
+  await page.goto(url + '&fresh')
+  await page.waitForSelector('body[data-ready=yes]')
+  await $('welcomeVoice').click()
+  await page.evaluate(() => { window.holdDownload = true })
+  await $('launchVoice').click()
+  await emit('voiceProgress', '35.2 MB 27%')
+  await $('launchSettings').click()
+  const noteInView = () => $('voiceNote').evaluate((note) => {
+    const box = document.querySelector('#settings').getBoundingClientRect()
+    const rect = note.getBoundingClientRect()
+    return rect.height > 0 && rect.top >= box.top && rect.bottom <= box.bottom
+  })
+  assert(await noteInView(), 'Opening settings should show the current download')
+  assert(await $('downloadVoice').isDisabled())
+  assert.match(await $('voiceNote').innerText(), /35\.2 MB 27%/)
+  await emit('voiceProgress', '70.4 MB 55%')
+  await emit('displays', [])
+  await $('closeSettings').click()
+  assert.match(await $('launchVoiceState').innerText(), /70\.4 MB 55%/)
+  assert.equal(await page.evaluate(() => window.calls.filter((op) => op === 'installVoice').length), 1)
+  await page.evaluate(() => window.finishDownload({ voice: false, offerMirrors: true }))
+  await $('launchMirrorRetry').waitFor()
+  assert(await $('launchVoice').isEnabled())
+  await $('launchSettings').click()
+  assert(await noteInView())
+  await $('mirrorRetry').click()
+  assert.equal(await page.evaluate(() => window.downloadMode), 'mirrors')
+  assert(await $('mirrorRetry').isHidden())
+  assert.doesNotMatch(await $('voiceNote').innerText(), /55%/)
+  await page.evaluate(() => window.finishDownload({ voice: true }))
+  await $('downloadVoice').waitFor({ state: 'hidden' })
+  await $('closeSettings').click()
+  assert(await $('checkPhrase').isEnabled())
+  assert(await $('launchMirrorRetry').isHidden())
   await page.goto(url + '&fresh')
   await page.waitForSelector('body[data-ready=yes]')
   assert(await $('launchDemo').isVisible())
