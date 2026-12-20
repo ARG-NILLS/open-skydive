@@ -183,8 +183,9 @@ export function syncDisplayOptions(select, displays, id) {
   return selected?.id ?? ''
 }
 
-export function revokeScopeConsent(ax, policy, prelocate) {
+export function revokeScopeConsent(ax, policy, prelocate, localAx = null) {
   ax.checked = prelocate.checked = false
+  if (localAx) localAx.checked = false
   if (policy.value === 'turbo') policy.value = preferredAskPolicy()
 }
 
@@ -226,26 +227,76 @@ export function axSlotSupported(slot, model) {
   )
 }
 
+export function axPlatformName(caps) {
+  const platform = caps?.axTree?.platform || caps?.platform || 'darwin'
+  if (platform === 'win32') {
+    return en ? 'Windows UI Automation' : 'Windows 界面自动化（UIA）'
+  }
+  if (platform === 'linux') {
+    const wayland = Boolean(caps?.axTree?.wayland || caps?.linuxSession?.wayland)
+    return wayland
+      ? en
+        ? 'Linux AT-SPI (Wayland, read-only observation)'
+        : 'Linux AT-SPI（Wayland 只读观察）'
+      : en
+        ? 'Linux AT-SPI (X11)'
+        : 'Linux AT-SPI（X11）'
+  }
+  return en ? 'macOS Accessibility' : 'macOS 辅助功能'
+}
+
+export function localAxDisclosure(caps, { area } = {}) {
+  const backend = axPlatformName(caps)
+  const wayland = Boolean(caps?.axTree?.wayland || caps?.linuxSession?.wayland)
+  const parts = [
+    en
+      ? `Reads visible control names, roles, states and geometry locally inside ${area} via ${backend} without requiring any vision model. Turning this on never enables model sharing and never sends control text, focus, or screenshots to any remote model. Password fields are excluded; turning this off stops the AX worker and clears cached snapshots.`
+      : `通过 ${backend} 仅在本机读取${area}内可见控件的名称、角色、状态与几何位置，无需配置视觉模型。开启本地读取绝不会自动开启向模型共享，也不会将控件文本、焦点信息或截图发往远端模型。密码框始终排除；关闭后立即停止 AX Worker 并清空缓存快照。`,
+  ]
+  if (wayland) {
+    parts.push(
+      en
+        ? 'On Wayland, top-level window occlusion cannot be reliably verified, so controls stay read-only while preserving password protection.'
+        : 'Wayland 会话无法可靠确认跨顶层窗口遮挡，仅保持只读观察并保留密码区域保护，不作为自动点击目标。',
+    )
+  }
+  if (caps?.axTree?.trusted === false) {
+    parts.push(
+      en
+        ? 'Accessibility permission is currently unavailable; local control reading stops safely and local commands remain available.'
+        : '当前未授予辅助功能权限，本地控件读取将安全停下，仍可使用本地命令。',
+    )
+  }
+  return parts.join(' ')
+}
+
 export function axDisclosure(caps, { modelName, endpoint, area, dual = false } = {}) {
   if (dual) {
     return en
       ? 'Accessibility control sharing is currently single-brain only. Dual + AX remains unavailable until independent verification is isolated from AX bindings and protected regions.'
       : '共享可见控件信息目前仅支持单脑模式。双脑 + AX 需进一步确保核验侧不接触 AX 绑定与受保护内容，暂保持不可选。'
   }
+  const backend = axPlatformName(caps)
+  const wayland = Boolean(caps?.axTree?.wayland || caps?.linuxSession?.wayland)
   const target = [modelName, endpoint].filter(Boolean).join(' · ') || endpoint || 'model'
-  const base = en
-    ? `In addition to screenshots, sends visible control names, parent context, roles, states and geometry in ${area} to ${target}. Speech fragments are matched locally. Each continuous step uses a fresh screen and control snapshot instead of numbered landmarks. AX clicks require a target lock, screen recheck and live hit-test.`
-    : `除截图外，还会向 ${target} 发送${area}内可见控件的名称、父级上下文、角色、状态与几何位置。语音片段先在本机匹配。连续语音的每一步都重新获取画面和控件信息，不复用提前定位的编号。AX 点击须通过控件锁定、画面复核与实时命中检查。`
+  if (wayland) {
+    return en
+      ? `On Wayland, only screenshots of ${area} are sent to ${target}. Control names stay local because the active window cannot be matched to a screenshot. Password regions remain protected.`
+      : `Wayland 无法确认控件与截图属于同一窗口，因此仅向 ${target} 发送${area}的截图。控件名称保留在本机，密码区域仍受保护。`
+  }
+  const parts = [
+    en
+      ? `Using ${backend}, in addition to screenshots, sends visible control names, parent context, roles, states and geometry in ${area} to ${target}. Speech fragments are matched locally. Each continuous step uses a fresh screen and control snapshot instead of numbered landmarks. AX clicks require a target lock, screen recheck and live hit-test.`
+      : `通过 ${backend}，除截图外，还会向 ${target} 发送${area}内可见控件的名称、父级上下文、角色、状态与几何位置。语音片段先在本机匹配。连续语音的每一步都重新获取画面和控件信息，不复用提前定位的编号。AX 点击须通过控件锁定、画面复核与实时命中检查。`,
+  ]
   if (caps?.axTree?.trusted === false) {
-    return (
-      base +
-      ' ' +
-      (en
+    parts.push(
+      en
         ? 'Accessibility permission is currently unavailable; sessions fall back to vision-only without prompting.'
-        : '当前未授予辅助功能权限，将自动降级为纯视觉模式，不会反复弹窗。')
+        : '当前未授予辅助功能权限，将自动降级为纯视觉模式，不会反复弹窗。',
     )
   }
-  return base
+  return parts.join(' ')
 }
 
 // Keep setup separate from the active desktop. Editing the draft, unlocking

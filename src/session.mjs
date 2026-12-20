@@ -75,6 +75,7 @@ export const defaults = Object.freeze({
   incremental: false,
   quick: true,
   localOcr: false,
+  localAx: false,
   axTree: false,
   displayId: null,
   region: null,

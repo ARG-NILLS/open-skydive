@@ -22,6 +22,7 @@ import {
   formatCodexProgress,
   hasValidCustomBaseUrl as isValidCustomBaseUrl,
   LAUNCH_MODELS,
+  localAxDisclosure,
   openKeylessTrial,
   preferredAskPolicy,
   preferredBrain,
@@ -556,7 +557,7 @@ function configure(settings) {
     (cfg.region ? screenName + ' · ' + t('工作区') + ' ' + cfg.region.width + '×' + cfg.region.height : screenName) +
     '  ·  ' +
     $('model').textContent +
-    (cfg.axTree ? '  ·  AX' : '') +
+    (cfg.axTree ? '  ·  AX' : cfg.localAx ? (en ? '  ·  Local AX' : '  ·  本地 AX') : '') +
     (cfg.dryRun ? (en ? '  ·  Dry-run' : '  ·  预演') : '') +
     (cfg.guide ? (en ? '  ·  Guide only' : '  ·  仅标注') : '')
   $('scope').title = $('scope').textContent
@@ -580,7 +581,7 @@ function notice() {
   const missingDisplay = desktop && selectedDisplayId === ''
   if (missingDisplay) {
     region = null
-    revokeScopeConsent($('axTree'), $('askPolicy'), $('prelocate'))
+    revokeScopeConsent($('axTree'), $('askPolicy'), $('prelocate'), $('localAx'))
   }
   $('apply').disabled = $('askPolicy').disabled = missingDisplay
   const screenName = displayShortName(caps.displays, selectedDisplayId)
@@ -619,6 +620,12 @@ function notice() {
   $('advancedMode').textContent = $('continuous').checked ? t('语音分步执行') : ''
   const dual = !$('brainBox').hidden && $('brain').value === 'dual'
   const slot = mode === 'vision' ? 'primary' : mode
+  const localAxPlatformReady = !!caps.axTree?.supported && desktop
+  const canLocalAx = localAxPlatformReady && !missingDisplay
+  $('localAxBox').hidden = !localAxPlatformReady
+  if (!canLocalAx) $('localAx').checked = false
+  $('localAx').disabled = !canLocalAx
+  $('localAxNote').textContent = localAxPlatformReady ? localAxDisclosure(caps, { area }) : ''
   const axPlatformReady = !!caps.axTree?.supported && desktop && axSlotSupported(slot, model)
   const canAx = axPlatformReady && !dual && !missingDisplay
   $('axBox').hidden = !axPlatformReady
@@ -841,6 +848,7 @@ function showSettings(desktop = cfg.desktop) {
   $('verifyGoal').checked = cfg.verifyGoal === true
   $('incremental').checked = cfg.incremental === true && (vision || desktop === cfg.desktop)
   $('continuous').checked = cfg.continuous === true && vision
+  $('localAx').checked = cfg.localAx === true && desktop === cfg.desktop
   $('axTree').checked = cfg.axTree === true && desktop === cfg.desktop
   notice()
   refreshMicDevices()
@@ -2954,6 +2962,7 @@ $('apply').onclick = async () => {
   try {
     const choice = $('mode').value
     const verifyGoal = !$('verifyGoalBox').hidden && $('verifyGoal').checked
+    const localAx = !$('localAxBox').hidden && !$('localAx').disabled && $('localAx').checked
     const axTree = !$('axBox').hidden && !$('axTree').disabled && $('axTree').checked
     const continuous = !verifyGoal && canRunSteps() && $('continuous').checked
     const brain = $('brainBox').hidden ? 'single' : $('brain').value
@@ -2975,6 +2984,7 @@ $('apply').onclick = async () => {
       instructions: $('instructions').value,
       guide: $('guide').checked,
       askPolicy,
+      localAx,
       axTree,
       continuous,
       prelocate: !axTree && continuous && canPrelocate() && $('prelocate').checked,
@@ -3019,6 +3029,7 @@ $('fastVoice').onclick = () => {
   $('incremental').focus({ preventScroll: true })
   $('incrementalBox').scrollIntoView({ block: 'nearest' })
 }
+$('localAx').onchange = notice
 $('axTree').onchange = () => {
   if ($('axTree').checked) $('prelocate').checked = false
   notice()
@@ -3029,7 +3040,7 @@ for (const id of ['incremental', 'continuous']) {
 $('speed').onchange = notice
 function changeScope() {
   if (visionProfile($('mode').value)?.textOnly) $('incremental').checked = false
-  revokeScopeConsent($('axTree'), $('askPolicy'), $('prelocate'))
+  revokeScopeConsent($('axTree'), $('askPolicy'), $('prelocate'), $('localAx'))
   notice()
 }
 $('mode').onchange = changeRoute

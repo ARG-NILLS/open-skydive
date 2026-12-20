@@ -713,7 +713,12 @@ const translations = {
   '桌面控制需要 X11 会话': 'Desktop control requires an X11 session on Linux.',
   此系统暂不支持控制桌面: 'Desktop control is unavailable on this system.',
   '同时共享当前窗口可见控件信息（辅助功能）': 'Also share visible control metadata from the active window (Accessibility)',
+  '允许在本地读取控件（辅助功能）': 'Allow local control reading (Accessibility)',
   '共享可见控件信息（辅助功能）': 'Share visible control metadata (Accessibility)',
+  '当前会话无法核验顶层窗口遮挡，无障碍控件仅作只读观察':
+    'This session cannot verify top-level window occlusion; accessibility controls are read-only.',
+  '敏感控件边界未确认，已阻止无障碍定位操作':
+    'Sensitive control bounds could not be confirmed; accessibility targeting blocked.',
   '无效的无障碍观测数据': 'Invalid accessibility observation.',
   '无效的无障碍观测上下文': 'Invalid accessibility context.',
   '无障碍观测已失效': 'Accessibility observation expired.',

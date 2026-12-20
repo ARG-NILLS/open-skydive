@@ -21,9 +21,10 @@ const planners = new Map([
   ['codex', planCodex],
 ])
 export const AX_VISION_SLOTS = new Set(['primary', 'alternate', 'deepseek', 'gemini', 'anthropic', 'chat'])
+export const SUPPORTED_AX_PLATFORMS = Object.freeze(new Set(['darwin', 'win32', 'linux']))
 
 export function supportsAxTree({ platform = process.platform, env = process.env } = {}) {
-  return platform === 'darwin' && env?.SKYDIVE_AX_TREE !== '0'
+  return SUPPORTED_AX_PLATFORMS.has(platform) && env?.SKYDIVE_AX_TREE !== '0'
 }
 
 // Every source of a proposal (early, spoken step, typed or follow-up) uses
@@ -74,7 +75,9 @@ export function executionSettings(options, config, textVerifier = false, fastDec
   if (desktop && displayId != null && region?.displayId != null && String(displayId) !== String(region.displayId)) {
     throw Error('所选工作区不属于当前显示器，请重新框选')
   }
-  const axEligible = supportsAxTree(runtime) && desktop && native && !dual && !dryRun && AX_VISION_SLOTS.has(modelSlot)
+  const axPlatform = !dryRun && supportsAxTree(runtime)
+  const localAx = axPlatform && desktop && options.localAx === true
+  const axEligible = axPlatform && desktop && native && !dual && AX_VISION_SLOTS.has(modelSlot)
   const axTree = axEligible && options.axTree === true
   const canSmart = desktop && vision && !options.guide && !dryRun
   const canTurbo = canSmart && !dual
@@ -99,6 +102,7 @@ export function executionSettings(options, config, textVerifier = false, fastDec
       .trim()
       .slice(0, 1200),
     localOcr: desktop && (vision ? provider.textOnly : options.localOcr === true),
+    localAx,
     axTree,
     askPolicy,
     verifyGoal: !!(options.verifyGoal && textVerifier && provider.textOnly && !options.guide && !dryRun),
