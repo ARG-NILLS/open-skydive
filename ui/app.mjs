@@ -1363,26 +1363,29 @@ function showVoiceProgress() {
 
 function refreshVoice() {
   launch?.refresh(caps, voiceState)
-  const busy = voiceState === 'loading'
+  const busy = voiceState === 'loading' || voiceState === 'importing'
+  const failed = voiceState === 'failed' || voiceState === 'importFailed'
   $('voiceLabel').textContent = caps.voice
     ? en
       ? 'Offline speech · Ready'
       : '离线语音 · 已就绪'
     : t('离线语音')
-  $('downloadVoice').hidden = caps.voice || !caps.canInstallVoice
-  $('downloadVoice').disabled = busy
-  $('downloadVoice').textContent = t(busy ? '正在下载…' : voiceState === 'failed' ? '重新下载' : '下载语音包')
+  $('downloadVoice').hidden = $('importVoice').hidden = caps.voice || !caps.canInstallVoice
+  $('downloadVoice').disabled = $('importVoice').disabled = busy
+  $('downloadVoice').textContent = t(voiceState === 'loading' ? '正在下载…' : voiceState === 'failed' ? '重新下载' : '下载语音包')
   const note = $('voiceNote')
-  note.dataset.error = voiceState === 'failed' ? 'yes' : 'no'
+  note.dataset.error = failed ? 'yes' : 'no'
   note.hidden = $('voiceBox').hidden || (caps.voice && voiceState !== 'ready')
   if (caps.voice) note.textContent = t('关闭设置，点击麦克风开始说话。再次点击波形可停止收音。')
-  else if (busy) showVoiceProgress()
-  else if (voiceState === 'failed') $('launchVoiceState').textContent = note.textContent = t(voiceError || '下载失败，请检查网络或镜像后重试')
+  else if (voiceState === 'importing') note.textContent = t('正在校验并导入离线语音包…')
+  else if (voiceState === 'loading') showVoiceProgress()
+  else if (failed)
+    $('launchVoiceState').textContent = note.textContent = t(voiceError || (voiceState === 'importFailed' ? '导入失败' : '下载失败，请检查网络或镜像后重试'))
   else if (!caps.canInstallVoice) note.textContent = t('请检查语音包路径')
   else
     note.textContent = en
-      ? 'Download 134 MB from GitHub to recognize Mandarin and English locally. Typing works without it.'
-      : '从 GitHub 下载 134 MB，在本机识别中文和英语。只打字可跳过。'
+      ? 'Download 134 MB from GitHub or import a local .tar.bz2 archive to recognize Mandarin and English locally. Typing works without it.'
+      : '从 GitHub 下载 134 MB，或导入本地 .tar.bz2 离线归档，在本机识别中文和英语。只打字可跳过。'
 }
 
 function refreshModels() {
@@ -1664,7 +1667,7 @@ if (native) {
     settings(slot, brain, provider) {
       if (settingsOpen) return closeSettings()
       showSettings(true)
-      if (!$('launchAudio').hidden && (voiceState === 'loading' || voiceState === 'failed')) {
+      if (!$('launchAudio').hidden && !caps.voice && voiceState !== 'idle') {
         openSpeechSetup()
         return
       }
@@ -2586,29 +2589,36 @@ if (native) {
   navigator.mediaDevices?.addEventListener?.('devicechange', refreshMicDevices)
   refreshMicDevices()
   async function installVoice(mode) {
-    if (voiceState === 'loading') return
+    if (voiceState === 'loading' || voiceState === 'importing') return
+    const offline = mode === 'offline' || (mode === 'watch' && caps.voiceImporting)
     voiceProgress = mode === 'watch' ? caps.voiceDownload : ''
     voiceError = ''
     $('launchMirrorOption').hidden = $('mirrorOption').hidden = true
-    voiceState = 'loading'
+    voiceState = offline ? 'importing' : 'loading'
     refreshVoice()
     if (settingsOpen) $('voiceNote').scrollIntoView({ block: 'nearest' })
     try {
-      const info = await call('installVoice', mode)
+      const info = await (mode === 'offline' ? call('importVoice') : call('installVoice', mode))
+      if (info.canceled) {
+        voiceState = 'idle'
+        return
+      }
       caps.voice = info.voice
+      caps.voiceSource = info.voiceSource ?? caps.voiceSource
       voiceState = info.voice ? 'ready' : 'failed'
       $('launchMirrorOption').hidden = $('mirrorOption').hidden = !info.offerMirrors
     } catch (error) {
       voiceError = error.message
-      voiceState = 'failed'
+      voiceState = offline ? 'importFailed' : 'failed'
     } finally {
       refreshVoice()
       refresh()
     }
   }
+  $('launchImportVoice').onclick = $('importVoice').onclick = () => installVoice('offline')
   $('launchVoice').onclick = $('downloadVoice').onclick = () => installVoice()
   $('launchMirrorRetry').onclick = $('mirrorRetry').onclick = () => installVoice('mirrors')
-  if (caps.voiceDownload != null) void installVoice('watch')
+  if (caps.voiceDownload != null || caps.voiceImporting) void installVoice('watch')
 }
 setupLab(
   () => {
