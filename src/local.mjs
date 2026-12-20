@@ -4,7 +4,7 @@ import { action } from './actions.mjs'
 const point = /(-?\d+)\s*[,， ]\s*(-?\d+)/g
 const themes = [
   ['dusk', /日落|夕阳|橙|晚霞|黄昏|sunset|dusk|orange|atardecer|ocaso|naranja/i],
-  ['sea', /海蓝|天空|蓝色|蓝天|清晨|blue|ocean|sea|cielo|oc[eé]ano|azul|mar/i],
+  ['sea', /海蓝|天空|蓝色|蓝天|清晨|blue|ocean|sea|cielo|oc[eé]ano|azul|(?<![\p{L}\p{N}_])mar(?![\p{L}\p{N}_])/iu],
   ['forest', /森林|松林|绿色|松绿|绿意|forest|green|bosque|verde/i],
 ]
 

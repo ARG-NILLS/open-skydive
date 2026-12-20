@@ -139,6 +139,16 @@ test('Spanish voice intents, safety filters, local shortcuts, repairs, and TTS w
   assert.equal(pickOfflineVoice(voices, 'es')?.locale, 'es-AR')
 })
 
+test('mar selects the sea theme only as a separate word', () => {
+  const anchors = { sea: { x: 100, y: 120 }, forest: { x: 800, y: 120 } }
+  for (const text of ['Mark the forest theme', 'Marca el tema bosque', 'Marcá el tema bosque']) {
+    const [action] = planLocal(text, anchors)
+    assert.equal(action.name, 'mark', text)
+    assert.equal(action.x, anchors.forest.x, text)
+  }
+  assert.equal(planLocal('Cambia a mar', anchors)[0].x, anchors.sea.x)
+})
+
 test('Spanish demo runs all three steps (theme, title, and Favorite ring) via planLocal', async () => {
   const es = await loadLanguage('es-419')
   const anchors = {
