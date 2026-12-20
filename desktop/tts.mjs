@@ -177,15 +177,24 @@ export function parseEspeakVoices(stdout) {
 export function detectTextLanguage(text, fallback = 'en') {
   if (typeof text === 'string') {
     if (/\p{Script=Han}/u.test(text)) return 'zh'
-    if (/[A-Za-z]/.test(text)) return 'en'
+    if (/[áéíóúüñ¿¡]/iu.test(text)) return 'es'
+    if (/[A-Za-z]/.test(text)) return String(fallback || 'en').toLowerCase().startsWith('es') ? 'es' : 'en'
   }
-  return String(fallback || 'en').toLowerCase().startsWith('zh') ? 'zh' : 'en'
+  const fb = String(fallback || 'en').toLowerCase()
+  return fb.startsWith('zh') ? 'zh' : fb.startsWith('es') ? 'es' : 'en'
 }
 
 export function pickOfflineVoice(voices, lang, platform = process.platform) {
   if (!Array.isArray(voices) || !voices.length) return null
-  const target = String(lang || 'en').toLowerCase().startsWith('zh') ? 'zh' : 'en'
+  const raw = String(lang || 'en').toLowerCase()
+  const target = raw.startsWith('zh') ? 'zh' : raw.startsWith('es') ? 'es' : 'en'
   const matchesLang = voices.filter((v) => v.lang === target && !v.novelty)
+  if (target === 'es') {
+    for (const pref of ['es-419', 'es-ar', 'es-mx', 'es-us', 'es-es']) {
+      const hit = matchesLang.find((v) => v.locale?.toLowerCase() === pref)
+      if (hit) return hit
+    }
+  }
   if (platform === 'darwin') {
     const preferred = target === 'zh' ? MAC_PREFERRED_ZH : MAC_PREFERRED_EN
     for (const wanted of preferred) {

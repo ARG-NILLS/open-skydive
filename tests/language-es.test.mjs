@@ -2,6 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { buildTrayMenuTemplate } from '../desktop/tray.mjs'
+import { voiceIntent, voiceLabel, voicePreview, cancelled, unfinished } from '../desktop/voice-intent.mjs'
+import { pendingRepair } from '../desktop/speech.mjs'
+import { shortcut, withdrawn } from '../src/local.mjs'
+import { detectTextLanguage, pickOfflineVoice } from '../desktop/tts.mjs'
 
 async function loadLanguage(searchLang, navLang = 'en-US') {
   const prev = {
@@ -73,8 +77,8 @@ test('es-419 translates core UI copy, dynamic messages, and falls back without l
 
 test('es-419 covers every English translation entry in ui/language.mjs', () => {
   const src = readFileSync(new URL('../ui/language.mjs', import.meta.url), 'utf8')
-  const enMatch = src.match(/const translations = \{([\s\S]*?)\n\}/)
-  const esMatch = src.match(/const spanishTranslations = \{([\s\S]*?)\n\}/)
+  const enMatch = src.match(/const translations = \{([\s\S]*?)\r?\n\}/)
+  const esMatch = src.match(/const spanishTranslations = \{([\s\S]*?)\r?\n\}/)
   assert.ok(enMatch, 'translations block missing')
   assert.ok(esMatch, 'spanishTranslations block missing')
   const enMap = new Function('return {' + enMatch[1] + '\n}')()
@@ -89,4 +93,48 @@ test('tray menu renders Spanish labels when language is es', () => {
   assert.ok(items.some((i) => i.label === 'Empezar a escuchar'))
   assert.ok(items.some((i) => i.label === 'Parada de emergencia'))
   assert.ok(items.some((i) => i.label === 'Salir de Open Skydive'))
+})
+
+test('Spanish voice intents, safety filters, local shortcuts, repairs, and TTS work across regional variants', () => {
+  // Neutral LatAm, Argentine voseo, and Spain phrasings
+  assert.equal(voiceIntent('haz clic en Favorito')?.target, 'star')
+  assert.equal(voiceIntent('hacé clic en Favorito')?.target, 'star')
+  assert.equal(voiceIntent('pincha en Favorito')?.target, 'star')
+  assert.equal(voiceIntent('encierra Favorito')?.gesture, 'mark')
+  assert.equal(voiceIntent('encerrá Favorito')?.gesture, 'mark')
+  assert.equal(voiceIntent('poné atardecer')?.target, 'dusk')
+  assert.equal(voiceIntent('cambia el tema a bosque')?.target, 'forest')
+  assert.equal(voiceIntent('usa cielo')?.target, 'sea')
+  assert.equal(voiceLabel('clic en Configuración')?.label, 'Configuración')
+  assert.equal(voicePreview('haz clic en Favorito y luego en Configuración')?.key.startsWith('sequence:'), true)
+
+  // Sensitive Spanish terms must never bypass review via localOnly
+  for (const risky of ['clic en Contraseña', 'hacé clic en Pagar', 'pincha en Eliminar cuenta', 'pulsa Enviar', 'tocá Borrar', 'clic en Dirección', 'clic en Código']) {
+    assert.equal(voiceLabel(risky), null, 'Expected safety block for: ' + risky)
+  }
+
+  // Shortcuts, Unicode word boundaries, and repair cues
+  assert.deepEqual(shortcut('nueva pestaña'), { name: 'key', key: 'primary+t' })
+  assert.deepEqual(shortcut('deshacer'), { name: 'key', key: 'primary+z' })
+  assert.deepEqual(shortcut('bajá un poco'), { name: 'scroll', dy: 200 })
+  assert.deepEqual(shortcut('sube'), { name: 'scroll', dy: -380 })
+  assert.deepEqual(shortcut('limpiar marcas'), { name: 'clear' })
+  assert.equal(withdrawn('pará'), true)
+  assert.equal(withdrawn('esperá'), true)
+  assert.equal(withdrawn('cancelá'), true)
+  assert.equal(withdrawn('mejor no'), true)
+  assert.equal(cancelled('esperá'), true)
+  assert.equal(unfinished('hacé clic en'), true)
+  assert.equal(pendingRepair('en realidad', 1000, 0), true)
+  assert.equal(pendingRepair('perdón', 1000, 0), true)
+
+  // TTS offline Spanish selection
+  assert.equal(detectTextLanguage('Acción completada', 'en'), 'es')
+  assert.equal(detectTextLanguage('Listo', 'es-AR'), 'es')
+  const voices = [
+    { name: 'en-US', locale: 'en-US', lang: 'en', novelty: false },
+    { name: 'es-ES', locale: 'es-ES', lang: 'es', novelty: false },
+    { name: 'es-AR', locale: 'es-AR', lang: 'es', novelty: false },
+  ]
+  assert.equal(pickOfflineVoice(voices, 'es')?.locale, 'es-AR')
 })

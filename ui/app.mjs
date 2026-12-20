@@ -2,7 +2,7 @@ import { installStudio } from './studio.mjs'
 import { DEFAULT_OPENAI_MODEL, OPENAI_MODELS } from '../src/openai-models.mjs'
 import { inspectApiKey, providerHost, requiresProviderConfirmation } from '../src/key-detect.mjs'
 import { downloadPoster } from './poster-file.mjs'
-import { en, lang, t, localize, connectionMessage, probeMessage } from './language.mjs'
+import { en, lang, pick, t, localize, connectionMessage, probeMessage } from './language.mjs'
 import { defaults, Session } from '../src/session.mjs'
 import { showReport } from './activity.mjs'
 import { icons } from './icons.mjs'
@@ -511,7 +511,7 @@ function reserveAxDock() {
   dismiss.hidden = true
   resume.hidden = true
   activity.hidden = true
-  status.textContent = en ? 'Review  ·  Click (500, 500)' : '请确认  ·  点击 (500, 500)'
+  status.textContent = pick('Review  ·  Click (500, 500)', '请确认  ·  点击 (500, 500)', 'Revisar  ·  Clic (500, 500)')
   why.textContent = t('请检查执行目标和内容。')
   const fbHeight = Math.ceil(feedback.getBoundingClientRect().height)
   const dockHeight = Math.ceil(dock.getBoundingClientRect().height)
@@ -557,9 +557,9 @@ function configure(settings) {
     (cfg.region ? screenName + ' · ' + t('工作区') + ' ' + cfg.region.width + '×' + cfg.region.height : screenName) +
     '  ·  ' +
     $('model').textContent +
-    (cfg.axTree ? '  ·  AX' : cfg.localAx ? (en ? '  ·  Local AX' : '  ·  本地 AX') : '') +
-    (cfg.dryRun ? (en ? '  ·  Dry-run' : '  ·  预演') : '') +
-    (cfg.guide ? (en ? '  ·  Guide only' : '  ·  仅标注') : '')
+    (cfg.axTree ? '  ·  AX' : cfg.localAx ? pick('  ·  Local AX', '  ·  本地 AX', '  ·  AX local') : '') +
+    (cfg.dryRun ? pick('  ·  Dry-run', '  ·  预演', '  ·  Previsualización') : '') +
+    (cfg.guide ? pick('  ·  Guide only', '  ·  仅标注', '  ·  Solo guía') : '')
   $('scope').title = $('scope').textContent
   $('prompt').value = ''
   $('ink').replaceChildren()
@@ -612,7 +612,7 @@ function notice() {
   $('displayBox').hidden = !desktop || !Array.isArray(caps.displays)
   $('regionBox').hidden = !desktop || missingDisplay
   $('fullScreen').hidden = !region
-  $('regionLabel').textContent = region ? region.width + ' × ' + region.height : en ? `Full ${screenName}` : `整个${screenName}`
+  $('regionLabel').textContent = region ? region.width + ' × ' + region.height : pick(`Full ${screenName}`, `整个${screenName}`, `Toda ${screenName}`)
   $('moveTakeoverBox').hidden = !desktop || $('guide').checked
   $('preferences').hidden = mode === 'local'
   $('verifyGoalBox').hidden = !native || !model?.textOnly || !caps.goalVerifier || $('guide').checked
@@ -683,7 +683,7 @@ function notice() {
             : mode === 'valen'
               ? 'Valen-Decision (' + endpoint + ')'
               : mode === 'codex'
-                ? en ? 'OpenAI (Codex CLI)' : 'OpenAI（Codex CLI）'
+                ? pick('OpenAI (Codex CLI)', 'OpenAI（Codex CLI）', 'OpenAI (Codex CLI)')
                 : model.ollamaCloud ? 'Ollama Cloud (' + endpoint + ')' : endpoint
     if (model.textOnly) {
       const data = desktop
@@ -793,7 +793,7 @@ function notice() {
         : '仅在选区内定位指针。键盘输入仍由焦点窗口接收。',
     )
   $('notice').textContent = missingDisplay
-    ? (en ? 'Select a display to continue.' : '请重新选择要共享的屏幕。')
+    ? pick('Select a display to continue.', '请重新选择要共享的屏幕。', 'Selecciona una pantalla para continuar.')
     : parts.join(' ')
   $('apply').textContent =
     model && !model.textOnly
@@ -1283,7 +1283,7 @@ function event(op, data) {
       break
     case 'liveTranscript':
       if (liveState.ready && data?.text && phase !== 'review') {
-        const prefix = data.role === 'user' ? (en ? 'Live you · ' : '实时语音 · ') : (en ? 'Live · ' : 'Gemini Live · ')
+        const prefix = data.role === 'user' ? pick('Live you · ', '实时语音 · ', 'Live tú · ') : pick('Live · ', 'Gemini Live · ', 'Live · ')
         $('feedback').hidden = false
         $('feedback').dataset.phase = phase === 'idle' ? 'done' : phase
         $('status').textContent = prefix + data.text
@@ -1489,9 +1489,7 @@ function refreshVoice() {
   const busy = voiceState === 'loading' || voiceState === 'importing'
   const failed = voiceState === 'failed' || voiceState === 'importFailed'
   $('voiceLabel').textContent = caps.voice
-    ? en
-      ? 'Offline speech · Ready'
-      : '离线语音 · 已就绪'
+    ? pick('Offline speech · Ready', '离线语音 · 已就绪', 'Voz sin conexión · Lista')
     : t('离线语音')
   $('downloadVoice').hidden = $('importVoice').hidden = caps.voice || !caps.canInstallVoice
   $('downloadVoice').disabled = $('importVoice').disabled = busy
@@ -1506,9 +1504,11 @@ function refreshVoice() {
     $('launchVoiceState').textContent = note.textContent = t(voiceError || (voiceState === 'importFailed' ? '导入失败' : '下载失败，请检查网络或镜像后重试'))
   else if (!caps.canInstallVoice) note.textContent = t('请检查语音包路径')
   else
-    note.textContent = en
-      ? 'Download 134 MB from GitHub or import a local .tar.bz2 archive to recognize Mandarin and English locally. Typing works without it.'
-      : '从 GitHub 下载 134 MB，或导入本地 .tar.bz2 离线归档，在本机识别中文和英语。只打字可跳过。'
+    note.textContent = pick(
+      'Download 134 MB from GitHub or import a local .tar.bz2 archive to recognize Mandarin and English locally. Typing works without it.',
+      '从 GitHub 下载 134 MB，或导入本地 .tar.bz2 离线归档，在本机识别中文和英语。只打字可跳过。',
+      'Descarga 134 MB desde GitHub o importa un archivo local .tar.bz2 para voz sin conexión (chino e inglés). Puedes omitirlo si prefieres escribir.',
+    )
 }
 
 function refreshModels() {
@@ -1516,7 +1516,7 @@ function refreshModels() {
   $('mode').querySelector('[value=alternate]')?.remove()
   primary.disabled = !caps.vision
   if (!native) return
-  const label = (profile) => (profile.textOnly ? 'OCR · ' : en ? 'Vision · ' : '视觉 · ') + profile.model
+  const label = (profile) => (profile.textOnly ? 'OCR · ' : pick('Vision · ', '视觉 · ', 'Visión · ')) + profile.model
   primary.textContent = caps.vision ? label(caps) : t('视觉模型')
   if (caps.vision && caps.alternate) primary.after(new Option(label(caps.alternate), 'alternate'))
   for (const provider of ['valen', 'gemini', 'anthropic', 'chat', 'deepseek', 'codex']) {
@@ -1528,16 +1528,14 @@ function refreshModels() {
           ? 'Valen · ' +
             caps.valen.model +
             (caps.valen.endpoint === 'https://api.valen-team.workers.dev'
-              ? en
-                ? ' (Free)'
-                : '（免费）'
+              ? pick(' (Free)', '（免费）', ' (Gratis)')
               : '')
           : provider === 'gemini'
             ? 'Gemini · ' + caps.gemini.model
             : provider === 'anthropic'
               ? 'Claude · ' + caps.anthropic.model
               : provider === 'chat'
-                ? (caps.chat.local ? (en ? 'Local · ' : '本地 · ') : 'Chat · ') + caps.chat.model
+                ? (caps.chat.local ? pick('Local · ', '本地 · ', 'Local · ') : 'Chat · ') + caps.chat.model
                 : provider === 'codex'
                   ? caps.codex.model && caps.codex.model !== 'codex' ? 'Codex · ' + caps.codex.model : 'Codex'
                 : t('DeepSeek 视觉') + ' · ' + caps.deepseek.model
@@ -1640,7 +1638,7 @@ function refreshLive() {
   const speaking = connected && liveState.speaking === true
   const displayId = cfg.displayId ?? cfg.region?.displayId
   const missing = displayId != null && !caps.displays?.some((d) => String(d.id) === String(displayId))
-  const screen = missing ? (en ? 'Display unavailable' : '屏幕不可用') : displayShortName(caps.displays, displayId)
+  const screen = missing ? pick('Display unavailable', '屏幕不可用', 'Pantalla no disponible') : displayShortName(caps.displays, displayId)
   const area = !cfg.desktop ? t('桌面选区') : cfg.region
     ? screen + ' · ' + t('工作区') + ' ' + cfg.region.width + '×' + cfg.region.height
     : screen
@@ -1677,7 +1675,7 @@ function refreshLive() {
   } else if (!cfg.desktop) {
     note.textContent = t('当前未开启桌面控制或标注，仅允许语音对话，不会发送画面或执行桌面输入。')
   } else if (missing) {
-    note.textContent = en ? 'Select the display again before sharing.' : '请重新选择屏幕后再共享。'
+    note.textContent = pick('Select the display again before sharing.', '请重新选择屏幕后再共享。', 'Vuelve a elegir la pantalla antes de compartir.')
   } else if (!canShareScreen) {
     note.textContent = t('纯本地模式下禁止开启云端画面共享，请切换到视觉模式或开启仅标注模式。')
   } else if (!sharing) {
@@ -1852,7 +1850,7 @@ function refreshUpdate(next = updateState) {
   }
   box.hidden = autoBox.hidden = false
   $('autoUpdate').checked = next.autoCheck !== false
-  $('updateLabel').textContent = (en ? 'Updates · v' : '软件更新 · v') + next.currentVersion
+  $('updateLabel').textContent = pick('Updates · v', '软件更新 · v', 'Actualizaciones · v') + next.currentVersion
   const busy = next.phase === 'checking' || next.phase === 'downloading'
   $('checkUpdate').disabled = busy
   $('checkUpdate').textContent = t(next.phase === 'checking' ? '正在检查…' : '检查更新')
@@ -1862,22 +1860,30 @@ function refreshUpdate(next = updateState) {
   badge.hidden = !actionable || cfg.desktop
   badge.textContent =
     next.phase === 'ready'
-      ? (en ? 'Update v' : '更新 v') + next.latestVersion
-      : (en ? 'New v' : '新版本 v') + next.latestVersion
+      ? pick('Update v', '更新 v', 'Actualizar v') + next.latestVersion
+      : pick('New v', '新版本 v', 'Nueva v') + next.latestVersion
   note.dataset.error = next.phase === 'error' ? 'yes' : 'no'
   if (next.phase === 'downloading') {
     const pct = Number.isFinite(next.progress) ? ` (${next.progress}%)` : ''
-    note.textContent = (en ? `Downloading v${next.latestVersion} and verifying SHA-256…` : `正在下载并校验 v${next.latestVersion}…`) + pct
+    note.textContent = pick(
+      `Downloading v${next.latestVersion} and verifying SHA-256…`,
+      `正在下载并校验 v${next.latestVersion}…`,
+      `Descargando v${next.latestVersion} y verificando SHA-256…`,
+    ) + pct
     note.hidden = false
   } else if (next.phase === 'ready') {
-    note.textContent = en
-      ? `v${next.latestVersion} verified and ready. Restart to finish updating.`
-      : `v${next.latestVersion} 已校验就绪，点击「重启并更新」完成安装。`
+    note.textContent = pick(
+      `v${next.latestVersion} verified and ready. Restart to finish updating.`,
+      `v${next.latestVersion} 已校验就绪，点击「重启并更新」完成安装。`,
+      `v${next.latestVersion} verificada y lista. Reinicia para completar la actualización.`,
+    )
     note.hidden = false
   } else if (next.phase === 'available') {
-    note.textContent = en
-      ? `v${next.latestVersion} is available on GitHub Releases.`
-      : `发现新版本 v${next.latestVersion}，可前往发布页下载更新。`
+    note.textContent = pick(
+      `v${next.latestVersion} is available on GitHub Releases.`,
+      `发现新版本 v${next.latestVersion}，可前往发布页下载更新。`,
+      `v${next.latestVersion} disponible en GitHub Releases.`,
+    )
     note.hidden = false
   } else if (next.phase === 'up-to-date') {
     note.textContent = t('当前已是最新版本')
@@ -2019,17 +2025,17 @@ if (native) {
         if (needsConfirm) {
           const button = document.createElement('button')
           button.type = 'button'
-          button.textContent = en ? `Send this key to ${endpoint}` : `确认将密钥发往 ${endpoint}`
+          button.textContent = pick(`Send this key to ${endpoint}`, `确认将密钥发往 ${endpoint}`, `Enviar esta clave a ${endpoint}`)
           button.onclick = () => {
             confirmedSettingsKeyProvider = provider
             renderSettingsKeyDetect()
           }
           box.append(button)
         } else {
-          box.textContent = en ? `Destination confirmed: ${endpoint}` : `已确认密钥接收地址：${endpoint}`
+          box.textContent = pick(`Destination confirmed: ${endpoint}`, `已确认密钥接收地址：${endpoint}`, `Destino confirmado: ${endpoint}`)
         }
       } else if (!box.hidden) {
-        box.textContent = en ? 'Enter a local endpoint first.' : '请先填写本机或内网服务地址。'
+        box.textContent = pick('Enter a local endpoint first.', '请先填写本机或内网服务地址。', 'Ingresa primero una dirección local.')
       }
       syncSettingsKeyLock()
       return
@@ -2216,7 +2222,7 @@ if (native) {
       } else if (info?.isolated && info.code === 'codexUnauthenticated') {
         statusText.dataset.error = 'no'
         statusText.textContent =
-          (en ? `Codex CLI ${info.cliVersion} (isolated) · ` : `Codex CLI ${info.cliVersion}（隔离校验通过）· `) +
+          pick(`Codex CLI ${info.cliVersion} (isolated) · `, `Codex CLI ${info.cliVersion}（隔离校验通过）· `, `Codex CLI ${info.cliVersion} (aislado) · `) +
           probeMessage('codexUnauthenticated', 'codex')
         $('codexLogin').hidden = false
         $('codexLogin').textContent = t('登录 ChatGPT 账号')
@@ -2226,7 +2232,7 @@ if (native) {
       } else {
         settingsCodexReady = true
         const plan = info.planType ? ` (${info.planType})` : ''
-        const def = info.defaultModel ? (en ? `, default: ${info.defaultModel}` : `，默认模型：${info.defaultModel}`) : ''
+        const def = info.defaultModel ? pick(`, default: ${info.defaultModel}`, `，默认模型：${info.defaultModel}`, `, modelo predeterminado: ${info.defaultModel}`) : ''
         if (!$('modelId').value && info.defaultModel) $('modelId').placeholder = info.defaultModel
         if (!settingsCodexConfirmed) {
           statusText.dataset.error = 'no'
@@ -3094,7 +3100,7 @@ $('runDemo').onclick = () => {
   const sunset = document.querySelector('.poster').dataset.theme !== 'dusk'
   const theme = t(sunset ? '把配色换成日落' : '把配色换成森林')
   const title = t(sunset ? '把标题改成 Golden Hour' : '把标题改成 Pine Trails')
-  const prompt = [theme, title, t('圈出收藏按钮')].join(en ? ' then ' : '，然后')
+  const prompt = [theme, title, t('圈出收藏按钮')].join(pick(' then ', '，然后', ' y luego '))
   // Use the ordinary local planner and practice cursor. Leave any draft in the input intact.
   call('submit', prompt).catch(report)
 }

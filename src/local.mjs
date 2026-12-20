@@ -3,30 +3,30 @@ import { action } from './actions.mjs'
 
 const point = /(-?\d+)\s*[,， ]\s*(-?\d+)/g
 const themes = [
-  ['dusk', /日落|夕阳|橙|晚霞|黄昏|sunset|dusk|orange/i],
-  ['sea', /海蓝|天空|蓝色|蓝天|清晨|blue|ocean|sea/i],
-  ['forest', /森林|松林|绿色|松绿|绿意|forest|green/i],
+  ['dusk', /日落|夕阳|橙|晚霞|黄昏|sunset|dusk|orange|atardecer|ocaso|naranja/i],
+  ['sea', /海蓝|天空|蓝色|蓝天|清晨|blue|ocean|sea|cielo|oc[eé]ano|azul|mar/i],
+  ['forest', /森林|松林|绿色|松绿|绿意|forest|green|bosque|verde/i],
 ]
 
 const shortcuts = [
-  [/^(?:new tab|open a new tab|(?:新建(?:一个)?|打开(?:一个)?新)标签页)$/i, 'primary+t'],
-  [/^(?:(?:go to (?:the )?)?next tab|(?:切换到)?下一个标签页)$/i, 'primary+tab'],
-  [/^(?:(?:go to (?:the )?)?previous tab|(?:切换到)?上一个标签页)$/i, 'primary+shift+tab'],
-  [/^(?:reopen (?:closed )?tab|恢复标签页)$/i, 'primary+shift+t'],
-  [/^(?:bold(?: the selection)?|加粗)$/i, 'primary+b'],
-  [/^(?:italic|斜体)$/i, 'primary+i'],
-  [/^(?:underline|下划线)$/i, 'primary+u'],
-  [/^(?:select all|全选)$/i, 'primary+a'],
-  [/^(?:undo|撤销)$/i, 'primary+z'],
-  [/^(?:redo|重做)$/i, 'primary+shift+z'],
+  [/^(?:new tab|open a new tab|nueva pesta[nñ]a|abrir (?:una )?nueva pesta[nñ]a|abr[ií] (?:una )?nueva pesta[nñ]a|(?:新建(?:一个)?|打开(?:一个)?新)标签页)$/i, 'primary+t'],
+  [/^(?:(?:go to (?:the )?)?next tab|pesta[nñ]a siguiente|siguiente pesta[nñ]a|(?:切换到)?下一个标签页)$/i, 'primary+tab'],
+  [/^(?:(?:go to (?:the )?)?previous tab|pesta[nñ]a anterior|anterior pesta[nñ]a|(?:切换到)?上一个标签页)$/i, 'primary+shift+tab'],
+  [/^(?:reopen (?:closed )?tab|reabrir pesta[nñ]a|reabr[ií] (?:la )?pesta[nñ]a|恢复标签页)$/i, 'primary+shift+t'],
+  [/^(?:bold(?: the selection)?|negrita|加粗)$/i, 'primary+b'],
+  [/^(?:italic|cursiva|斜体)$/i, 'primary+i'],
+  [/^(?:underline|subrayado|下划线)$/i, 'primary+u'],
+  [/^(?:select all|seleccionar todo|seleccion[aá] todo|全选)$/i, 'primary+a'],
+  [/^(?:undo|deshacer|deshac[eé]|撤销)$/i, 'primary+z'],
+  [/^(?:redo|rehacer|rehac[eé]|重做)$/i, 'primary+shift+z'],
   [
-    /^(?:find(?: on (?:this |the )?page)?|search (?:this |the )?page|查找|(?:在)?(?:本页|网页|页面)内?查找)$/i,
+    /^(?:find(?: on (?:this |the )?page)?|search (?:this |the )?page|buscar(?: en (?:esta |la )?p[aá]gina)?|busc[aá](?: en (?:esta |la )?p[aá]gina)?|查找|(?:在)?(?:本页|网页|页面)内?查找)$/i,
     'primary+f',
   ],
-  [/^(?:scroll to (?:the )?top|(?:回到|滚到|滚动到)(?:页面)?顶部)$/i, 'home'],
-  [/^(?:scroll to (?:the )?bottom|(?:滚到|滚动到)(?:页面)?底部)$/i, 'end'],
-  [/^(?:page up|上一页|向上翻页)$/i, 'pageup'],
-  [/^(?:page down|下一页|向下翻页)$/i, 'pagedown'],
+  [/^(?:scroll to (?:the )?top|ir (?:al inicio|arriba)|(?:回到|滚到|滚动到)(?:页面)?顶部)$/i, 'home'],
+  [/^(?:scroll to (?:the )?bottom|ir (?:al final|abajo)|(?:滚到|滚动到)(?:页面)?底部)$/i, 'end'],
+  [/^(?:page up|re p[aá]g|p[aá]gina arriba|上一页|向上翻页)$/i, 'pageup'],
+  [/^(?:page down|av p[aá]g|p[aá]gina abajo|下一页|向下翻页)$/i, 'pagedown'],
 ]
 // Only strip known request forms. Match the entire remaining command so
 // trailing conditions, changes of mind and multi-step requests cannot match.
@@ -40,25 +40,26 @@ export function shortcut(text) {
   )
     return null
   const s = raw
-    .replace(/^(?:could|can|would) you (?:please )?|^please[ ,]+/i, '')
+    .replace(/^(?:could|can|would) you (?:please )?|^please[ ,]+|^(?:¿?puedes |¿?pod[eé]s |¿?podr[ií]as |por favor,? )/i, '')
     .replace(/^(?:能不能|可以|能否)?(?:请|麻烦你?)?(?:帮我)?\s*/, '')
-    .replace(/(?:,? please|好吗|可以吗|一下)?[。.!！?？]?$/i, '')
+    .replace(/(?:,? please|,? por favor|好吗|可以吗|一下)?[。.!！?？]?$/i, '')
     .trim()
   const key = shortcuts.find(([pattern]) => pattern.test(s))
   if (key) return { name: 'key', key: key[1] }
-  if (/^(?:清除标注|清空标注|clear marks)$/i.test(s)) return { name: 'clear' }
+  if (/^(?:清除标注|清空标注|clear marks|limpiar marcas|borrar marcas|limpi[aá] las marcas|borr[aá] las marcas)$/i.test(s)) return { name: 'clear' }
   const dir =
-    /^(?:scroll (?:the page )?(up|down|left|right)|(?:把页面)?[向往]([上下左右])滚动?)(?:\s*(?:(-?\d+)(?:\s*(?:px|pixels?|像素))?|(一点点?|一小段|a (?:little|bit))))?$/i.exec(
+    /^(?:scroll (?:the page )?(up|down|left|right)|(?:desplaza|desplaz[aá]|scrollea|scrolle[aá])(?:r)?(?: (?:hacia |a la )?)?(arriba|abajo|izquierda|derecha)|(?:baja|baj[aá]|sube|sub[ií])(?: la p[aá]gina)?|(?:把页面)?[向往]([上下左右])滚动?)(?:\s*(?:(-?\d+)(?:\s*(?:px|pixels?|p[ií]xeles|像素))?|(一点点?|一小段|a (?:little|bit)|un poco)))?$/i.exec(
       s,
     )
   if (!dir) return null
-  const distance = Number(dir[3] ?? (dir[4] ? 200 : 380))
+  const distance = Number(dir[4] ?? (dir[5] ? 200 : 380))
   if (distance < 0) throw Error('滚动距离不能为负数')
-  const axis = dir[1] ?? dir[2]
-  if (/^(left|right|左|右)$/i.test(axis)) {
-    return { name: 'scroll', dx: /^(left|左)$/i.test(axis) ? -distance : distance }
+  const verbAxis = /^(?:baja|baj[aá])/i.test(s) ? 'down' : /^(?:sube|sub[ií])/i.test(s) ? 'up' : null
+  const axis = dir[1] ?? dir[2] ?? dir[3] ?? verbAxis
+  if (/^(left|right|izquierda|derecha|左|右)$/i.test(axis)) {
+    return { name: 'scroll', dx: /^(left|izquierda|左)$/i.test(axis) ? -distance : distance }
   }
-  return { name: 'scroll', dy: /^(up|上)$/i.test(axis) ? -distance : distance }
+  return { name: 'scroll', dy: /^(up|arriba|上)$/i.test(axis) ? -distance : distance }
 }
 
 function unquoted(text) {
@@ -66,7 +67,7 @@ function unquoted(text) {
 }
 
 export function withdrawn(text) {
-  return /(?:算了|等等|先别|不要|别点|别动|别滚|取消|停一下|先停|\b(?:never ?mind|do not|don['’]t|cancel|hold on|stop|actually no)\b)/i.test(
+  return /(?:算了|等等|先别|不要|别点|别动|别滚|取消|停一下|先停|\b(?:never ?mind|do not|don['’]t|cancel|hold on|stop|actually no)\b|(?:^|[^\p{L}])(?:mejor no|cancela|cancel[aá]|espera|esper[aá]|para|par[aá]|detente|no lo hagas|en realidad no|dej[aá]lo)(?=$|[^\p{L}]))/iu.test(
     unquoted(text),
   )
 }
@@ -93,7 +94,7 @@ function single(text, anchors, voice) {
   const s = voice ? raw.replace(/(?<!\.)\.$/, '') : raw
   const fast = shortcut(s)
   if (fast) return [fast]
-  if (withdrawn(s) || /如果|除非|假如|要是|仅当|只在|\b(?:if|unless|when|provided that)\b/i.test(unquoted(s)))
+  if (withdrawn(s) || /如果|除非|假如|要是|仅当|只在|\b(?:if|unless|when|provided that|si|a menos que|salvo que|cuando)\b/i.test(unquoted(s)))
     throw Error('指令包含撤回或条件，请明确要执行的操作')
   const points = [...s.matchAll(point)].map(([, x, y]) => ({ x: Number(x), y: Number(y) }))
   const [p, end] = points

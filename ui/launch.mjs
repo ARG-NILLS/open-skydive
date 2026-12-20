@@ -1,4 +1,4 @@
-import { en, lang, t, connectionMessage, probeMessage } from './language.mjs'
+import { en, lang, pick, t, connectionMessage, probeMessage } from './language.mjs'
 import { createDesktopTrial } from './desktop-trial.mjs'
 import { defaults } from '../src/session.mjs'
 import { phraseMatch, testPhrase } from '../src/voice-test.mjs'
@@ -156,11 +156,11 @@ export function formatDisplayOption(display, index, isEn = en) {
     ? isEn
       ? 'Primary display'
       : '主屏幕'
-    : display.label || (isEn ? `Display ${index + 1}` : `显示器 ${index + 1}`)
+    : display.label || pick(`Display ${index + 1}`, `显示器 ${index + 1}`, `Pantalla ${index + 1}`)
   const pos = []
   if (!display.primary && display.bounds) {
-    if (display.bounds.x < 0) pos.push(isEn ? 'Left' : '左侧')
-    if (display.bounds.y < 0) pos.push(isEn ? 'Top' : '上方')
+    if (display.bounds.x < 0) pos.push(pick('Left', '左侧', 'Izquierda'))
+    if (display.bounds.y < 0) pos.push(pick('Top', '上方', 'Arriba'))
   }
   const size = display.bounds ? `${display.bounds.width}×${display.bounds.height}` : ''
   const scale = display.scaleFactor && display.scaleFactor !== 1 ? ` · ${display.scaleFactor}x` : ''
@@ -175,7 +175,7 @@ export function syncDisplayOptions(select, displays, id) {
   const selected = displays.find((d) => (id == null ? d.primary : String(d.id) === String(id)))
   select.replaceChildren(...displays.map((d, i) => new Option(formatDisplayOption(d, i), String(d.id))))
   if (!selected) {
-    const prompt = new Option(en ? 'Select a display' : '请重新选择屏幕', '')
+    const prompt = new Option(pick('Select a display', '请重新选择屏幕', 'Selecciona una pantalla'), '')
     prompt.disabled = true
     select.prepend(prompt)
   }
@@ -196,8 +196,8 @@ export function displayShortName(displays, displayId, isEn = en) {
       ? list.findIndex((d) => d && String(d.id) === String(displayId))
       : list.findIndex((d) => d?.primary)
   const found = idx >= 0 ? list[idx] : null
-  if (!found || found.primary) return isEn ? 'Primary screen' : '主屏幕'
-  return found.label || (isEn ? `Display ${idx + 1}` : `副屏 ${idx}`)
+  if (!found || found.primary) return lang === 'es' ? 'Pantalla principal' : isEn ? 'Primary screen' : '主屏幕'
+  return found.label || pick(`Display ${idx + 1}`, `副屏 ${idx}`, `Pantalla ${idx + 1}`)
 }
 
 export function dualDisclosure(fast, localPlanner = false) {
@@ -210,12 +210,16 @@ export function dualDisclosure(fast, localPlanner = false) {
   const remoteFast = !isLoopbackOrigin(fast.endpoint)
   const notice =
     localPlanner && remoteFast
-      ? en
-        ? `Note: Dual-brain review is enabled. Screenshots and speech transcripts are also sent to remote verifier ${name} (${fast.endpoint}). Switch to Single mode to disable remote review.`
-        : `注意：已开启双脑复核，截图和语音转写也会发往远端核验服务 ${name}（${fast.endpoint}）。切换为单脑可关闭远端复核。`
-      : en
-        ? `${name} (${fast.endpoint}) also receives screenshots and speech transcripts to check actions.`
-        : `快脑 ${name}（${fast.endpoint}）也会收到截图和语音转写，用于核对指令和动作。`
+      ? pick(
+          `Note: Dual-brain review is enabled. Screenshots and speech transcripts are also sent to remote verifier ${name} (${fast.endpoint}). Switch to Single mode to disable remote review.`,
+          `注意：已开启双脑复核，截图和语音转写也会发往远端核验服务 ${name}（${fast.endpoint}）。切换为单脑可关闭远端复核。`,
+          `Nota: la revisión Dual está activa. Capturas y transcripciones también se envían al verificador remoto ${name} (${fast.endpoint}). Cambia a Simple para desactivarla.`,
+        )
+      : pick(
+          `${name} (${fast.endpoint}) also receives screenshots and speech transcripts to check actions.`,
+          `快脑 ${name}（${fast.endpoint}）也会收到截图和语音转写，用于核对指令和动作。`,
+          `${name} (${fast.endpoint}) también recibe capturas y transcripciones para verificar acciones.`,
+        )
   return fast.endpoint?.startsWith('http:') ? notice + ' ' + t('当前连接使用明文 HTTP。') : notice
 }
 
@@ -272,28 +276,36 @@ export function localAxDisclosure(caps, { area } = {}) {
 
 export function axDisclosure(caps, { modelName, endpoint, area, dual = false } = {}) {
   if (dual) {
-    return en
-      ? 'Accessibility control sharing is currently single-brain only. Dual + AX remains unavailable until independent verification is isolated from AX bindings and protected regions.'
-      : '共享可见控件信息目前仅支持单脑模式。双脑 + AX 需进一步确保核验侧不接触 AX 绑定与受保护内容，暂保持不可选。'
+    return pick(
+      'Accessibility control sharing is currently single-brain only. Dual + AX remains unavailable until independent verification is isolated from AX bindings and protected regions.',
+      '共享可见控件信息目前仅支持单脑模式。双脑 + AX 需进一步确保核验侧不接触 AX 绑定与受保护内容，暂保持不可选。',
+      'Compartir controles de accesibilidad solo está disponible en modo Simple por ahora.',
+    )
   }
   const backend = axPlatformName(caps)
   const wayland = Boolean(caps?.axTree?.wayland || caps?.linuxSession?.wayland)
   const target = [modelName, endpoint].filter(Boolean).join(' · ') || endpoint || 'model'
   if (wayland) {
-    return en
-      ? `On Wayland, only screenshots of ${area} are sent to ${target}. Control names stay local because the active window cannot be matched to a screenshot. Password regions remain protected.`
-      : `Wayland 无法确认控件与截图属于同一窗口，因此仅向 ${target} 发送${area}的截图。控件名称保留在本机，密码区域仍受保护。`
+    return pick(
+      `On Wayland, only screenshots of ${area} are sent to ${target}. Control names stay local because the active window cannot be matched to a screenshot. Password regions remain protected.`,
+      `Wayland 无法确认控件与截图属于同一窗口，因此仅向 ${target} 发送${area}的截图。控件名称保留在本机，密码区域仍受保护。`,
+      `En Wayland, solo se envían capturas de ${area} a ${target}. Los nombres de los controles se quedan locales porque no se puede asociar la ventana activa a una captura. Las áreas de contraseña siguen protegidas.`,
+    )
   }
   const parts = [
-    en
-      ? `Using ${backend}, in addition to screenshots, sends visible control names, parent context, roles, states and geometry in ${area} to ${target}. Speech fragments are matched locally. Each continuous step uses a fresh screen and control snapshot instead of numbered landmarks. AX clicks require a target lock, screen recheck and live hit-test.`
-      : `通过 ${backend}，除截图外，还会向 ${target} 发送${area}内可见控件的名称、父级上下文、角色、状态与几何位置。语音片段先在本机匹配。连续语音的每一步都重新获取画面和控件信息，不复用提前定位的编号。AX 点击须通过控件锁定、画面复核与实时命中检查。`,
+    pick(
+      `Using ${backend}, in addition to screenshots, sends visible control names, parent context, roles, states and geometry in ${area} to ${target}. Speech fragments are matched locally. Each continuous step uses a fresh screen and control snapshot instead of numbered landmarks. AX clicks require a target lock, screen recheck and live hit-test.`,
+      `通过 ${backend}，除截图外，还会向 ${target} 发送${area}内可见控件的名称、父级上下文、角色、状态与几何位置。语音片段先在本机匹配。连续语音的每一步都重新获取画面和控件信息，不复用提前定位的编号。AX 点击须通过控件锁定、画面复核与实时命中检查。`,
+      `Con ${backend}, además de las capturas, envía nombres, roles, estados y posición de los controles visibles en ${area} a ${target}. La voz se procesa localmente. Los clics AX requieren verificación de destino e impacto en vivo.`,
+    ),
   ]
   if (caps?.axTree?.trusted === false) {
     parts.push(
-      en
-        ? 'Accessibility permission is currently unavailable; sessions fall back to vision-only without prompting.'
-        : '当前未授予辅助功能权限，将自动降级为纯视觉模式，不会反复弹窗。',
+      pick(
+        'Accessibility permission is currently unavailable; sessions fall back to vision-only without prompting.',
+        '当前未授予辅助功能权限，将自动降级为纯视觉模式，不会反复弹窗。',
+        'El permiso de accesibilidad no está disponible; se usará solo visión sin volver a preguntar.',
+      ),
     )
   }
   return parts.join(' ')
@@ -342,10 +354,12 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
   })
 
   let checkId = 0
-  const phrase = en ? testPhrase.en : testPhrase.zh
-  const phraseHint = en
-    ? `Say “${phrase}”. This local test sends no audio and runs no commands. It stops after 12 seconds.`
-    : `请说「${phrase}」。仅在本机识别，不上传音频，不执行指令，12 秒后自动停止。`
+  const phrase = pick(testPhrase.en, testPhrase.zh, 'Hola Open Skydive')
+  const phraseHint = pick(
+    `Say “${phrase}”. This local test sends no audio and runs no commands. It stops after 12 seconds.`,
+    `请说「${phrase}」。仅在本机识别，不上传音频，不执行指令，12 秒后自动停止。`,
+    `Di “${phrase}”. Esta prueba local no envía audio ni ejecuta comandos. Se detiene en 12 segundos.`,
+  )
   const missingPack = t('请先安装离线语音包，再测试短语。')
   const noSound = t('未检测到声音，请检查静音开关或更换输入设备。')
   const missed = t('没有听到测试短语，请靠近麦克风再说一次。')
@@ -409,7 +423,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
       if (check !== micCheck) return
       if (!opened) return stopCheck()
       if (check.test) {
-        $('phraseResult').textContent = en ? `Say “${phrase}” now.` : `请说「${phrase}」。`
+        $('phraseResult').textContent = pick(`Say “${phrase}” now.`, `请说「${phrase}」。`, `Di “${phrase}” ahora.`)
       } else {
         $('micResult').textContent = t('请说几句话，看看音量条是否移动。')
         check.timer = setTimeout(() => stopCheck(check.heard ? t('已检测到声音，麦克风可用。') : noSound), 6000)
@@ -433,7 +447,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
       return
     }
     const result = phraseMatch(data.text, phrase) ? t('识别正确，本地语音可用。') : missed
-    stopCheck(en ? `“${data.text}” ${result}` : `「${data.text}」${result}`)
+    stopCheck(pick(`“${data.text}” ${result}`, `「${data.text}」${result}`, `“${data.text}” ${result}`))
   }
 
   async function startCheck(test) {
@@ -1355,7 +1369,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
                 ? 'Codex · ' + model.model
                 : 'Codex'
               : localPlanner
-                ? (en ? 'Local · ' : '本地 · ') + model.model
+                ? pick('Local · ', '本地 · ', 'Local · ') + model.model
                 : model.model
         : t('请选择视觉模型')
     const endpoint = ['primary', 'alternate'].includes(slot) ? caps.endpoint : model?.endpoint
@@ -1371,9 +1385,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
         : slot === 'gemini'
           ? 'Gemini (' + endpoint + ')'
           : slot === 'codex'
-            ? en
-              ? 'OpenAI (Codex CLI)'
-              : 'OpenAI（Codex CLI）'
+            ? pick('OpenAI (Codex CLI)', 'OpenAI（Codex CLI）', 'OpenAI (Codex CLI)')
             : model?.ollamaCloud
               ? 'Ollama Cloud (' + endpoint + ')'
               : endpoint
@@ -1435,25 +1447,23 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
     const endpointNote = localPlanner
       ? t('请确认该服务在本机推理，服务本身可能转发数据。')
       : slot === 'codex'
-        ? en
-          ? 'Uses your Codex plan.'
-          : '使用你的 Codex 账号额度。'
-        : en
-          ? 'API fees may apply.'
-          : '可能计费。'
-    const shared = en
-      ? `Audio stays local. ${recipient} receives ${axEnabled ? '' : 'partial transcripts, '}commands, recent actions and images of ${launchArea}. ${endpointNote}`
-      : `语音在本机识别。${recipient} 接收${axEnabled ? '' : '转写片段、'}指令、近期操作和${launchArea}截图。${endpointNote}`
+        ? pick('Uses your Codex plan.', '使用你的 Codex 账号额度。', 'Usa tu cuota de Codex.')
+        : pick('API fees may apply.', '可能计费。', 'Pueden aplicarse cargos de API.')
+    const shared = pick(
+      `Audio stays local. ${recipient} receives ${axEnabled ? '' : 'partial transcripts, '}commands, recent actions and images of ${launchArea}. ${endpointNote}`,
+      `语音在本机识别。${recipient} 接收${axEnabled ? '' : '转写片段、'}指令、近期操作和${launchArea}截图。${endpointNote}`,
+      `El audio se queda local. ${recipient} recibe ${axEnabled ? '' : 'fragmentos transcritos, '}comandos, acciones recientes e imágenes de ${launchArea}. ${endpointNote}`,
+    )
     const controlNote = guideEnabled
       ? en
         ? 'Open Skydive will only draw annotations on screen without clicking or typing.'
         : 'Open Skydive 只会在屏幕上绘制标注，不会点击或输入。'
-      : (en ? 'Steps can run as you speak. ' : '边说边执行。') + clickFocusNote
+      : pick('Steps can run as you speak. ', '边说边执行。', 'Los pasos pueden ejecutarse mientras hablas. ') + clickFocusNote
     $('launchDisclosure').textContent = [
       shared,
       localPlanner && !guideEnabled && brain === 'dual' && dualDisclosure(caps.fastDecider, true),
       controlNote,
-      wayland ? t('可在系统共享指示器中停止共享。') : en ? 'Press Esc twice to exit.' : '双按 Esc 退出。',
+      wayland ? t('可在系统共享指示器中停止共享。') : pick('Press Esc twice to exit.', '双按 Esc 退出。', 'Pulsa Esc dos veces para salir.'),
       !guideEnabled && askPolicyNote(askPolicy, { dual: brain === 'dual' }),
       axEnabled && axDisclosure(caps, { modelName: modelLabel, endpoint: recipient, area: launchArea }),
     ]
@@ -1538,7 +1548,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
     const failed = voiceState === 'failed' || voiceState === 'importFailed'
     $('launchVoice').hidden = caps.voice || loading || !caps.canInstallVoice
     $('launchImportVoice').hidden = caps.voice || loading || !caps.canInstallVoice
-    $('launchVoice').textContent = voiceState === 'failed' ? t('重新下载') : (en ? 'Download' : t('下载语音包')) + ' · 134 MB'
+    $('launchVoice').textContent = voiceState === 'failed' ? t('重新下载') : pick('Download', t('下载语音包'), 'Descargar') + ' · 134 MB'
     $('launchVoice').title = t('从 GitHub 下载，仅用文字可跳过')
     $('launchImportVoice').title = t('选择本地已下载的 .tar.bz2 语音归档，校验 SHA-256 后离线安装')
     $('launchVoiceState').hidden = !$('launchVoice').hidden && !failed

@@ -407,7 +407,7 @@ const stream = new VisualStream({
 })
 function recentImage(signal, compact = false, after = -Infinity) {
   return stream.active
-    ? stream.read(signal, { after, maxAge: after === -Infinity ? 110 : 360 })
+    ? stream.read(signal, { after, maxAge: after === -Infinity ? 1500 : 1500 })
     : image(signal, compact)
 }
 function startStream(turn) {
@@ -1269,17 +1269,17 @@ const turns = new SpeechTurns({
         return current && targets.matchesFrame(unit.goal, current.frame)
       },
       timing,
-      prime: (after) => stream.prime({ after, maxAge: 110 }),
+      prime: (after) => stream.prime({ after, maxAge: 1500 }),
       async prepare(unit, signal, after) {
         if (!control || settings.guide || settings.modelSlot !== 'deepseek' || unit.desired) return
         const rolling = after !== undefined
         if (rolling) {
           if (!stream.active || session.task?.flow !== turn.flow) return
-          await stream.read(signal, { after, maxAge: 110 })
+          await stream.read(signal, { after, maxAge: 1500 })
           signal.throwIfAborted()
           if (session.task?.flow !== turn.flow || turn.flow.closed || turn.flow.hold) return
         } else if (turn.draft.spent || session.task) return
-        const current = stream.peek({ after, maxAge: rolling ? 110 : 800 })
+        const current = stream.peek({ after, maxAge: rolling ? 1500 : 1500 })
         if (!current || current.focus !== turn.flow.origin ||
             (settings.prelocate && targets.matchesFrame(unit.goal, current.frame))) return
         const draft = {

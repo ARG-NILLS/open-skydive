@@ -3,7 +3,7 @@
 
 :root {
   font-family:
-    -apple-system, BlinkMacSystemFont, 'Inter', 'Helvetica Neue', Arial, 'PingFang SC', 'Noto Sans CJK SC',
+    'Segoe UI Variable', 'Segoe UI', system-ui, Arial, 'Microsoft YaHei UI', 'Noto Sans CJK SC',
     sans-serif;
   color: #172234;
   font-size: 14px;
@@ -2053,7 +2053,7 @@ body:not(.desktop) #status {
   border: 1px solid var(--line);
   color: var(--muted);
   background: transparent;
-  max-width: 92px;
+  white-space: nowrap;
   cursor: pointer;
   transition: background 0.14s, color 0.14s, border-color 0.14s;
 }
