@@ -354,11 +354,11 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
   })
 
   let checkId = 0
-  const phrase = pick(testPhrase.en, testPhrase.zh, 'Hola Open Skydive')
+  const phrase = pick(testPhrase.en, testPhrase.zh, testPhrase.en)
   const phraseHint = pick(
     `Say “${phrase}”. This local test sends no audio and runs no commands. It stops after 12 seconds.`,
     `请说「${phrase}」。仅在本机识别，不上传音频，不执行指令，12 秒后自动停止。`,
-    `Di “${phrase}”. Esta prueba local no envía audio ni ejecuta comandos. Se detiene en 12 segundos.`,
+    `Di “${phrase}” (el paquete sin conexión predeterminado admite inglés y chino). Esta prueba local no envía audio ni ejecuta comandos. Se detiene en 12 segundos.`,
   )
   const missingPack = t('请先安装离线语音包，再测试短语。')
   const noSound = t('未检测到声音，请检查静音开关或更换输入设备。')

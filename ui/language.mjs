@@ -1675,6 +1675,47 @@ const spanishTranslations = {
   "Speech pack installation failed. Check disk space and write permissions.": "Falló la instalación del paquete de voz. Revisa el espacio en disco y los permisos de escritura.",
   "Downloading speech pack in the background…": "Descargando el paquete de voz en segundo plano…",
   "Downloading…": "Descargando…",
+  "Try on your real desktop — no account": "Prueba en tu escritorio real — sin cuenta",
+  "Preview on your real desktop and run one reversible scroll in 60 seconds. No key or internet needed.": "Previsualiza en tu escritorio real y ejecuta un desplazamiento reversible en 60 segundos. Sin clave ni internet.",
+  "Real desktop trial — no key": "Prueba en escritorio real — sin clave",
+  "Ready to preview": "Listo para previsualizar",
+  "No account, API key, or internet required. Preview on your real screen overlay first, then run one reversible scroll.": "Sin cuenta, clave de API ni internet. Primero previsualiza en la capa de pantalla real y luego ejecuta un desplazamiento reversible.",
+  "Keep a normal scrollable window (such as a web page, document, or notes) inside this shared area.": "Mantén una ventana normal desplazable (como una página web, un documento o notas) dentro de esta área compartida.",
+  "Step 1 · Transparent overlay dry-run (zero OS input)": "Paso 1 · Previsualización en capa transparente (sin entrada del sistema)",
+  "Dry-run only renders a blue virtual pointer, arrow, and summary on the transparent overlay. Zero mouse, keyboard, clipboard, external link, or network activity, and no Accessibility permission required.": "La previsualización solo muestra un puntero virtual azul, una flecha y un resumen en la capa transparente. Sin actividad real de mouse, teclado, portapapeles, enlaces externos ni red, y sin permiso de Accesibilidad.",
+  "Preview first: scroll down a little": "Previsualizar primero: desplazar un poco hacia abajo",
+  "Trial quick commands": "Comandos rápidos de prueba",
+  "Scroll down a little": "Desplazar un poco hacia abajo",
+  "Scroll up a little": "Desplazar un poco hacia arriba",
+  "Mark a note on screen": "Marcar una nota en pantalla",
+  "Type a local command": "Escribe un comando local",
+  "Type a local command (e.g. scroll down a little)": "Escribe un comando local (ej.: bajar un poco)",
+  "Run": "Ejecutar",
+  "Stop": "Detener",
+  "Step 2 · Run one reversible scroll for real": "Paso 2 · Ejecutar un desplazamiento reversible real",
+  "Click Run for real after checking the preview. System permissions and target window bounds are checked only when you execute.": "Haz clic en Ejecutar de verdad tras revisar la previsualización. Los permisos del sistema y los límites de la ventana se verifican solo al ejecutar.",
+  "Run for real": "Ejecutar de verdad",
+  "Reverse scroll (undo)": "Invertir desplazamiento (deshacer)",
+  "This session cannot verify the target window. Continue in dry-run mode.": "Esta sesión no puede verificar la ventana objetivo. Continúa en modo de previsualización.",
+  "Reselect area": "Volver a seleccionar área",
+  "Desktop control permission required": "Se requiere permiso de control del escritorio",
+  "Open Accessibility settings": "Abrir ajustes de Accesibilidad",
+  "Open Screen Recording settings": "Abrir ajustes de Grabación de pantalla",
+  "Recheck & retry": "Volver a comprobar y reintentar",
+  "Continue in dry-run mode": "Continuar en modo de previsualización",
+  "Open offline practice canvas": "Abrir lienzo de práctica sin conexión",
+  "Offline keyless local command mode": "Modo de comandos locales sin conexión ni clave",
+  "Connect a vision model": "Conectar un modelo de visión",
+  "End trial": "Finalizar prueba",
+  "Welcome guide": "Guía de bienvenida",
+  "Reopen welcome guide": "Volver a abrir la guía de bienvenida",
+  "Real OS input is blocked in dry-run mode.": "La entrada real del sistema está bloqueada en modo de previsualización.",
+  "Opening external links or apps is blocked in dry-run mode.": "Abrir enlaces o aplicaciones externas está bloqueado en modo de previsualización.",
+  "Enable real desktop control before running for real.": "Activa el control real del escritorio antes de ejecutar de verdad.",
+  "Click a normal scrollable window inside the shared area before running for real.": "Haz clic en una ventana normal desplazable dentro del área compartida antes de ejecutar de verdad.",
+  "The target window is covered by the floating bar. Move the window or reselect the area.": "La ventana objetivo está cubierta por la barra flotante. Mueve la ventana o vuelve a seleccionar el área.",
+  "The target window is covered by another window. Bring it to the front or reselect the area.": "La ventana objetivo está cubierta por otra ventana. Tráela al frente o vuelve a seleccionar el área.",
+  "No visible scroll was observed in the target window. Make sure the window can scroll and try again.": "No se observó desplazamiento visible en la ventana objetivo. Asegúrate de que pueda desplazarse e inténtalo de nuevo.",
 }
 
 const spanishSetupErrors = {
@@ -1792,6 +1833,12 @@ function translateSpanish(text, english) {
   const stepCap = /^已达到 (\d+) 步上限，请重新下令$/.exec(text)
   if (stepCap)
     return 'Se alcanzó el límite de ' + stepCap[1] + ' pasos. Inicia un nuevo comando para continuar.'
+  const dryDone = /^预演完成（未执行真实输入）：(.+)$/.exec(text)
+  if (dryDone)
+    return 'Previsualización completada (sin entrada real): ' + dryDone[1].split(' → ').map(t).join(' → ')
+  const dryAction = /^预演：(.+)$/.exec(text)
+  if (dryAction)
+    return 'Previsualización: ' + t(dryAction[1])
   return text.replace(
     /^(点击|双击|右击|移动|标注|绘制|拖动|按下|输入|画箭头|等待|滚动|向上向左滚动|向上向右滚动|向下向左滚动|向下向右滚动|向上滚动|向下滚动|向左滚动|向右滚动)(?= |$)/,
     (v) => spanishVerbs[v],

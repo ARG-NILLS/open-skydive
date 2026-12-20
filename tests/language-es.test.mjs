@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs'
 import { buildTrayMenuTemplate } from '../desktop/tray.mjs'
 import { voiceIntent, voiceLabel, voicePreview, cancelled, unfinished } from '../desktop/voice-intent.mjs'
 import { pendingRepair } from '../desktop/speech.mjs'
-import { shortcut, withdrawn } from '../src/local.mjs'
-import { detectTextLanguage, pickOfflineVoice } from '../desktop/tts.mjs'
+import { shortcut, withdrawn, planLocal } from '../src/local.mjs'
+import { detectTextLanguage, pickOfflineVoice, summarizeStateForSpeech, LocalTts } from '../desktop/tts.mjs'
 
 async function loadLanguage(searchLang, navLang = 'en-US') {
   const prev = {
@@ -137,4 +137,66 @@ test('Spanish voice intents, safety filters, local shortcuts, repairs, and TTS w
     { name: 'es-AR', locale: 'es-AR', lang: 'es', novelty: false },
   ]
   assert.equal(pickOfflineVoice(voices, 'es')?.locale, 'es-AR')
+})
+
+test('Spanish demo runs all three steps (theme, title, and Favorite ring) via planLocal', async () => {
+  const es = await loadLanguage('es-419')
+  const anchors = {
+    dusk: { x: 120, y: 120 },
+    forest: { x: 160, y: 120 },
+    title: { x: 300, y: 200 },
+    star: { x: 420, y: 120 },
+  }
+  const sunsetPrompt = [es.t('把配色换成日落'), es.t('把标题改成 Golden Hour'), es.t('圈出收藏按钮')].join(' y luego ')
+  const sunsetActions = planLocal(sunsetPrompt, anchors)
+  assert.deepEqual(
+    sunsetActions.map((a) => (a.name === 'type' ? `${a.name}:${a.text}` : a.name)),
+    ['click', 'click', 'key', 'type:Golden Hour', 'mark', 'done'],
+  )
+  assert.equal(sunsetActions[0].x, anchors.dusk.x)
+  assert.equal(sunsetActions[4].x, anchors.star.x)
+
+  const forestPrompt = [es.t('把配色换成森林'), es.t('把标题改成 Pine Trails'), es.t('圈出收藏按钮')].join(' y luego ')
+  const forestActions = planLocal(forestPrompt, anchors)
+  assert.deepEqual(
+    forestActions.map((a) => (a.name === 'type' ? `${a.name}:${a.text}` : a.name)),
+    ['click', 'click', 'key', 'type:Pine Trails', 'mark', 'done'],
+  )
+  assert.equal(forestActions[0].x, anchors.forest.x)
+  assert.equal(forestActions[4].x, anchors.star.x)
+})
+
+test('ordinary uses of "para" do not cancel commands while standalone stops still do', () => {
+  for (const innocent of [
+    'Busca un vuelo para mañana',
+    'Escribe una nota para Ana',
+    'Abre la configuración para cambiar el idioma',
+    'Busca un vuelo para',
+  ]) {
+    assert.equal(withdrawn(innocent), false, 'withdrawn falsely matched: ' + innocent)
+    assert.equal(cancelled(innocent), false, 'cancelled falsely matched: ' + innocent)
+  }
+  for (const stop of ['para', 'Para.', 'pará', 'por favor pará', 'no, para']) {
+    assert.equal(withdrawn(stop), true, 'withdrawn missed stop: ' + stop)
+    assert.equal(cancelled(stop), true, 'cancelled missed stop: ' + stop)
+  }
+})
+
+test('LocalTts preserves Spanish and summarizeStateForSpeech emits Spanish status phrases', () => {
+  const tts = new LocalTts({ platform: 'darwin' })
+  tts.setLanguage('es')
+  assert.equal(tts.language, 'es')
+  tts.setLanguage('es-AR')
+  assert.equal(tts.language, 'es')
+  tts.setLanguage('en-US')
+  assert.equal(tts.language, 'en')
+  tts.setLanguage('zh-CN')
+  assert.equal(tts.language, 'zh')
+
+  assert.equal(summarizeStateForSpeech({ phase: 'review', messageReview: true }, { lang: 'es' }), 'Confirma antes de enviar el mensaje.')
+  assert.equal(summarizeStateForSpeech({ phase: 'review', taskReview: true }, { lang: 'es' }), 'Confirma la escritura continua.')
+  assert.equal(summarizeStateForSpeech({ phase: 'review' }, { lang: 'es' }), 'Confirma la acción.')
+  assert.equal(summarizeStateForSpeech({ phase: 'done' }, { lang: 'es' }), 'Listo.')
+  assert.equal(summarizeStateForSpeech({ phase: 'error' }, { lang: 'es' }), 'La tarea se detuvo. Intenta de nuevo.')
+  assert.equal(summarizeStateForSpeech({ phase: 'review', messageReview: true }, { lang: 'zh' }), '请确认发送消息')
 })

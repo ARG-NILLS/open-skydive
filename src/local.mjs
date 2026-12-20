@@ -67,7 +67,7 @@ function unquoted(text) {
 }
 
 export function withdrawn(text) {
-  return /(?:算了|等等|先别|不要|别点|别动|别滚|取消|停一下|先停|\b(?:never ?mind|do not|don['’]t|cancel|hold on|stop|actually no)\b|(?:^|[^\p{L}])(?:mejor no|cancela|cancel[aá]|espera|esper[aá]|para|par[aá]|detente|no lo hagas|en realidad no|dej[aá]lo)(?=$|[^\p{L}]))/iu.test(
+  return /(?:算了|等等|先别|不要|别点|别动|别滚|取消|停一下|先停|\b(?:never ?mind|do not|don['’]t|cancel|hold on|stop|actually no)\b|(?:^|[^\p{L}])(?:mejor no|cancela|cancel[aá]|espera|esper[aá]|pará|detente|no lo hagas|en realidad no|dej[aá]lo)(?=$|[^\p{L}])|(?:^|[，,;.。!！?？]\s*)para\s*[。.!！?？…]*$)/iu.test(
     unquoted(text),
   )
 }
@@ -163,7 +163,7 @@ function single(text, anchors, voice) {
   }
   if (p && /^(?:拖|drag|点|单击|双击|右击|移|click|double|right|move)/i.test(s))
     throw Error('请明确给出坐标，不要添加其他条件')
-  const mark = /圈|标注|标出|指出|哪里|怎么|circle|highlight|mark|where|show me/i.test(s)
+  const mark = /圈|标注|标出|指出|哪里|怎么|circle|highlight|mark|where|show me|encerrar|encierra|encerr[aá]|rodear|rodea|rode[aá]|marcar|marca|marc[aá]|resaltar|resalta|resalt[aá]|se[nñ]alar|se[nñ]ala|se[nñ]al[aá]|circular|circula|circul[aá]|d[oó]nde|mu[eé]strame|mostrame/i.test(s)
   if (mark && p) {
     return [
       {
@@ -176,13 +176,13 @@ function single(text, anchors, voice) {
   }
   if (anchors) {
     const theme = !p && themes.find(([, re]) => re.test(s))?.[0]
-    const target = /标题|title/i.test(s)
+    const target = /标题|title|t[ií]tulo/i.test(s)
       ? 'title'
-      : /还原|重置|reset/i.test(s)
+      : /还原|重置|reset|restablecer|restaurar|reiniciar/i.test(s)
         ? 'reset'
-        : /星|收藏|favorite|star/i.test(s)
+        : /星|收藏|favorite|star|favorit[oa]s?|estrella/i.test(s)
           ? 'star'
-          : theme || (/颜色|主题|色板|colour|color/i.test(s) ? 'swatches' : null)
+          : theme || (/颜色|主题|色板|colour|color|tema|paleta/i.test(s) ? 'swatches' : null)
     const pos = anchors[target]
     if (pos && mark)
       return [
@@ -201,7 +201,7 @@ function single(text, anchors, voice) {
       ]
     if (pos && target === 'title') {
       const value = s
-        .match(/(?:改成|改为|设置为|换成|写上|叫做|title\s+(?:to\s+)?)(.+)$/i)?.[1]
+        .match(/(?:改成|改为|设置为|换成|写上|叫做|title\s+(?:to\s+)?|t[ií]tulo\s+(?:a|por|en|como)\s+)(.+)$/i)?.[1]
         ?.trim()
         .replace(/^[“「"]|[”」"]$/g, '')
       if (value)
@@ -224,12 +224,12 @@ export function planLocal(text, anchors, { voice = false } = {}) {
   // Leave separators in quoted field values intact.
   const parts = []
   let start = 0
-  const separator = /"[^"]*"|“[^”]*”|「[^」]*」|\s*[;；]\s*|，?然后|,?\s+then,?\s+/gi
+  const separator = /"[^"]*"|“[^”]*”|「[^」]*」|\s*[;；]\s*|，?然后|,?\s+(?:then|y\s+luego),?\s+/gi
   for (const match of text.matchAll(separator)) {
     if (/^["“「]/.test(match[0])) continue
     // A comma after “then” can be ASR punctuation in a key sequence,
     // but is also ordinary prose in a dictated value.
-    if (/\bthen,/i.test(match[0]) && (!voice || /^\s*(type |输入)/i.test(text.slice(start)))) continue
+    if (/\b(?:then|y\s+luego),/i.test(match[0]) && (!voice || /^\s*(type |输入)/i.test(text.slice(start)))) continue
     parts.push(text.slice(start, match.index))
     start = match.index + match[0].length
   }
